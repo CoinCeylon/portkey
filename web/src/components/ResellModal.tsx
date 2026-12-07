@@ -115,7 +115,7 @@ export function ResellModal({
                 onChange={(e) => handleNumericChange(e.target.value)}
                 onBlur={handleBlur}
                 className={cx(
-                  "type-data h-11 w-full rounded-control border bg-canvas pr-3 text-right text-[16px] font-bold text-ink-primary focus:border-strong focus:outline-none",
+                  "type-data h-11 w-full rounded-control border bg-canvas pr-3 text-right text-[16px] font-bold text-ink-primary focus:border-strong focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
                   currency === "LKR" ? "pl-11" : "pl-14",
                   clampedWarn ? "border-accent-amber" : "border-subtle",
                 )}

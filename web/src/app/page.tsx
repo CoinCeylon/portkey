@@ -62,7 +62,7 @@ export default function EventsPage() {
               Upcoming
             </h2>
           </div>
-          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0 md:pb-0">
+          <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0 md:pb-0">
             {FILTERS.map((f) => (
               <button
                 key={f}

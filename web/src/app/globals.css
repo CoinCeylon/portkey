@@ -119,6 +119,14 @@ body {
   outline-offset: 2px;
 }
 
+/* Hide scrollbar for horizontal filter strip */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Range input — flat matte track, square thumb */
 input[type="range"].pk-range {
   -webkit-appearance: none;

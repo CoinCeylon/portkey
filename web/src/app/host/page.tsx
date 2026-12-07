@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { ChevronDown, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { CreateEventDrawer } from "@/components/CreateEventDrawer";
 import { Badge, Button, EmptyState, MicroLabel, Price, cx } from "@/components/ui";
@@ -52,19 +52,22 @@ export default function HostPage() {
           <h1 className="type-display mt-1">Host</h1>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <select
-            aria-label="Event KPI scope"
-            value={scope}
-            onChange={(e) => setScope(e.target.value)}
-            className="type-button h-10 rounded-control border border-subtle bg-surface px-3 text-ink-primary focus:border-strong focus:outline-none"
-          >
-            {events.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.shortTitle}
-              </option>
-            ))}
-            <option value="all">All events</option>
-          </select>
+          <div className="relative">
+            <select
+              aria-label="Event KPI scope"
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+              className="type-button h-10 appearance-none rounded-control border border-subtle bg-surface pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none"
+            >
+              {events.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.shortTitle}
+                </option>
+              ))}
+              <option value="all">All events</option>
+            </select>
+            <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+          </div>
           <Button onClick={() => setDrawerOpen(true)}>
             <Plus size={16} />
             Create event

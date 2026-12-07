@@ -134,7 +134,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const connect = useCallback(
     (id: WalletId) => {
       const w = WALLETS.find((x) => x.id === id)!;
-      patch({ wallet: { id, short: w.short, tag: "8f4a" } });
+      const tags: Record<WalletId, string> = { lace: "3b9c", "1am": "8f4a", eternl: "e21d" };
+      patch({ wallet: { id, short: w.short, tag: tags[id] } });
       setWalletModalOpen(false);
       const cb = afterConnect.current;
       afterConnect.current = null;

@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, Check, TriangleAlert, X } from "lucide-react";
+import { Camera, Check, ChevronDown, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, EmptyState, cx } from "@/components/ui";
 import { useStore, type ScanEntry, type ScanStatus } from "@/lib/store";
@@ -43,19 +43,22 @@ export default function ScanPage() {
   return (
     <div className="mx-auto flex w-full max-w-[1168px] flex-col items-center px-4 pb-16 pt-6 md:px-6 md:pt-10">
       {/* Compact top bar */}
-      <div className="flex w-full max-w-[520px] flex-wrap items-center justify-between gap-3 border-b border-subtle pb-4">
-        <select
-          aria-label="Select event to scan"
-          value={selectedEvent?.id ?? ""}
-          onChange={(e) => setEventId(e.target.value)}
-          className="type-button h-10 min-w-0 flex-1 rounded-control border border-subtle bg-elevated px-3 text-ink-primary focus:border-strong focus:outline-none"
-        >
-          {events.map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.shortTitle}
-            </option>
-          ))}
-        </select>
+      <div className="flex w-full max-w-[560px] flex-wrap items-center justify-between gap-3 border-b border-subtle pb-4">
+        <div className="relative min-w-0 flex-1">
+          <select
+            aria-label="Select event to scan"
+            value={selectedEvent?.id ?? ""}
+            onChange={(e) => setEventId(e.target.value)}
+            className="type-button h-10 w-full appearance-none rounded-control border border-subtle bg-elevated pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none"
+          >
+            {events.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.shortTitle}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+        </div>
 
         <div className="type-data inline-flex h-10 shrink-0 items-center gap-2 rounded-control border border-subtle bg-surface px-3 text-ink-primary">
           <span className="h-2 w-2 rounded-full bg-status-green" aria-hidden />
@@ -81,20 +84,20 @@ export default function ScanPage() {
       </div>
 
       {/* 3 demo trigger buttons */}
-      <div className="mt-4 grid w-full max-w-[520px] grid-cols-1 gap-2 sm:grid-cols-3">
-        <Button variant="outline" onClick={() => trigger("valid")}>
+      <div className="mt-4 grid w-full max-w-[560px] grid-cols-1 gap-2 sm:grid-cols-3">
+        <Button variant="outline" className="whitespace-nowrap px-3" onClick={() => trigger("valid")}>
           Simulate Valid
         </Button>
-        <Button variant="outline" onClick={() => trigger("used")}>
+        <Button variant="outline" className="whitespace-nowrap px-3" onClick={() => trigger("used")}>
           Simulate Already Used
         </Button>
-        <Button variant="outline" onClick={() => trigger("expired")}>
+        <Button variant="outline" className="whitespace-nowrap px-3" onClick={() => trigger("expired")}>
           Simulate Expired QR
         </Button>
       </div>
 
       {/* Last 5 scans */}
-      <section className="mt-6 w-full max-w-[520px] rounded-control border border-subtle bg-surface">
+      <section className="mt-6 w-full max-w-[560px] rounded-control border border-subtle bg-surface">
         <div className="flex items-center justify-between border-b border-subtle px-4 py-3">
           <span className="type-micro text-ink-muted">Recent scans</span>
           <span className="type-micro text-ink-muted">Gate A</span>

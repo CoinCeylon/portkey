@@ -69,7 +69,7 @@ export function Price({
   lkr,
   stacked,
   className,
-  primaryClassName,
+  primaryClassName = "text-ink-primary",
 }: {
   lkr: number;
   stacked?: boolean;
@@ -79,7 +79,7 @@ export function Price({
   const { currency } = useStore();
   return (
     <span className={cx(stacked ? "flex flex-col" : "inline-flex items-baseline gap-2", className)}>
-      <span className={cx("type-data text-ink-primary", primaryClassName)}>{formatPrice(lkr, currency)}</span>
+      <span className={cx("type-data", primaryClassName)}>{formatPrice(lkr, currency)}</span>
       <span className="type-micro normal-case tracking-normal text-ink-muted">{formatAlt(lkr, currency)}</span>
     </span>
   );
