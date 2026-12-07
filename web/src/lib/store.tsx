@@ -226,15 +226,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  const validScanSeq = useRef(482);
+
   const recordScan = useCallback((eventId: string, status: ScanStatus) => {
+    const passId =
+      status === "valid"
+        ? `PK-${String(validScanSeq.current++).padStart(4, "0")}`
+        : status === "used"
+          ? "PK-0482"
+          : "PK-0317";
     const entry: ScanEntry = {
       id: randomHex(8),
-      passId:
-        status === "valid"
-          ? `PK-${String(483 + Math.floor(Math.random() * 400)).padStart(4, "0")}`
-          : status === "used"
-            ? "PK-0482"
-            : `PK-${String(100 + Math.floor(Math.random() * 380)).padStart(4, "0")}`,
+      passId,
       time: nowTime(),
       status,
       synced: status !== "valid",
