@@ -41,6 +41,7 @@ type Persisted = {
   verified: boolean;
   events: EventItem[];
   passes: Pass[];
+  claimedCounts: Record<string, number>;
 };
 
 type BuyInput = {
@@ -70,6 +71,7 @@ type Store = Persisted & {
   keepPass: (passId: string) => void;
   addEvent: (e: EventItem) => void;
   recordScan: (eventId: string, status: ScanStatus) => ScanEntry;
+  resetDemo: () => void;
 };
 
 const STORAGE_KEY = "portkey:v1";
@@ -81,6 +83,7 @@ const DEFAULTS: Persisted = {
   verified: false,
   events: SEED_EVENTS,
   passes: SEED_PASSES,
+  claimedCounts: {},
 };
 
 const SEED_SCANS: ScanEntry[] = [
@@ -174,7 +177,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           tiers: e.tiers.map((t) => (t.id === input.tierId ? { ...t, sold: Math.min(t.supply, t.sold + input.qty) } : t)),
         };
       });
-      return { ...s, events, passes: [...created, ...s.passes] };
+      const claimedCounts = input.listingId
+        ? s.claimedCounts
+        : {
+            ...s.claimedCounts,
+            [`${input.eventId}:${tier.studentOnly ? "student" : "person"}`]:
+              (s.claimedCounts[`${input.eventId}:${tier.studentOnly ? "student" : "person"}`] ?? 0) + input.qty,
+          };
+      return { ...s, events, passes: [...created, ...s.passes], claimedCounts };
     });
     return created;
   }, []);
@@ -271,6 +281,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       keepPass,
       addEvent: (e) => patch((s) => ({ events: [...s.events, e] })),
       recordScan,
+      resetDemo: () => {
+        window.localStorage.removeItem(STORAGE_KEY);
+        setState(DEFAULTS);
+        setScans(SEED_SCANS);
+      },
     }),
     [state, hydrated, scans, walletModalOpen, verifyOpen, patch, connect, buy, listPass, keepPass, recordScan],
   );

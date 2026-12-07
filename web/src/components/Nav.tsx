@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useState } from "react";
-import { Compass, LayoutDashboard, LogOut, ScanLine, Ticket } from "lucide-react";
+import { Compass, LayoutDashboard, LogOut, RefreshCw, ScanLine, Ticket } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { cx } from "./ui";
 
@@ -112,6 +112,15 @@ function WalletControl() {
           <div className="fixed inset-0 z-40" onClick={() => setMenu(false)} />
           <div className="absolute right-0 top-11 z-50 w-48 rounded-control border border-strong bg-elevated p-1">
             <p className="type-micro px-3 py-2 normal-case tracking-normal text-ink-muted">addr_test1q9…8f4a</p>
+            <button
+              onClick={() => {
+                setMenu(false);
+                openWalletModal();
+              }}
+              className="type-button flex w-full items-center gap-2 rounded-badge px-3 py-2 text-left text-ink-secondary hover:bg-surface hover:text-ink-primary"
+            >
+              <RefreshCw size={16} /> Switch wallet
+            </button>
             <button
               onClick={() => {
                 disconnect();

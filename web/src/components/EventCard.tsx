@@ -26,6 +26,10 @@ export function EventCard({ event, index }: { event: EventItem; index: number })
           {resaleOpen && <Badge tone="amber">Resale open</Badge>}
           {soldOut && <Badge tone="red">Sold out</Badge>}
         </div>
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-[linear-gradient(to_top,#060B18_0%,transparent_65%)]"
+        />
         <span className="type-micro absolute bottom-2 right-3 text-ink-primary">
           {String(index + 1).padStart(2, "0")}
         </span>

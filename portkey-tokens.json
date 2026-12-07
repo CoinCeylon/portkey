@@ -1,0 +1,113 @@
+{
+  "color": {
+    "bg": {
+      "canvas": {
+        "$value": "#060B18",
+        "$type": "color",
+        "$description": "Primary nocturnal page background and dark text ink on bright buttons"
+      },
+      "surface": {
+        "$value": "#0D1528",
+        "$type": "color",
+        "$description": "Opaque matte cards, ticket stubs, and nav panels"
+      },
+      "elevated": {
+        "$value": "#142038",
+        "$type": "color",
+        "$description": "Opaque modals, drawers, inputs, and hover states"
+      },
+      "qrPaper": {
+        "$value": "#FFFFFF",
+        "$type": "color",
+        "$description": "Pure white background strictly for gate QR code card"
+      }
+    },
+    "border": {
+      "subtle": {
+        "$value": "#1E2E4D",
+        "$type": "color",
+        "$description": "Default 1px structural hairline divider"
+      },
+      "strong": {
+        "$value": "#324A75",
+        "$type": "color",
+        "$description": "Focused inputs, active tabs, outline button stroke"
+      },
+      "tearline": {
+        "$value": "#2A3F66",
+        "$type": "color",
+        "$description": "1px dashed horizontal ticket stub tear-line"
+      }
+    },
+    "ink": {
+      "primary": {
+        "$value": "#F5F2EB",
+        "$type": "color",
+        "$description": "Warm film-white primary headlines and prices"
+      },
+      "secondary": {
+        "$value": "#9FB0CC",
+        "$type": "color",
+        "$description": "Body copy, event dates, and venues"
+      },
+      "muted": {
+        "$value": "#6B7E9E",
+        "$type": "color",
+        "$description": "Converted secondary currency and table column labels"
+      },
+      "onBright": {
+        "$value": "#060B18",
+        "$type": "color",
+        "$description": "Mandatory dark text ink on orange, amber, and green fills"
+      }
+    },
+    "accent": {
+      "orange": {
+        "$value": "#FF6B1A",
+        "$type": "color",
+        "$description": "Goldfish orange primary CTA fill"
+      },
+      "orangeHover": {
+        "$value": "#E85A0C",
+        "$type": "color",
+        "$description": "Primary CTA hover state"
+      },
+      "amber": {
+        "$value": "#F5A623",
+        "$type": "color",
+        "$description": "Resale cap badges, student tags, royalty metrics, expired QR warning"
+      },
+      "blue": {
+        "$value": "#3B82F6",
+        "$type": "color",
+        "$description": "Active navigation indicator, explorer links, wallet indicator"
+      }
+    },
+    "status": {
+      "green": {
+        "$value": "#10B981",
+        "$type": "color",
+        "$description": "Verified student badge, Valid gate scan, confirmed tx"
+      },
+      "red": {
+        "$value": "#EF4444",
+        "$type": "color",
+        "$description": "Already used gate scan, cap limit error, sold out tag"
+      }
+    }
+  },
+  "radius": {
+    "none": { "$value": "0px", "$type": "dimension" },
+    "badge": { "$value": "2px", "$type": "dimension" },
+    "control": { "$value": "4px", "$type": "dimension" }
+  },
+  "spacing": {
+    "1": { "$value": "4px", "$type": "dimension" },
+    "2": { "$value": "8px", "$type": "dimension" },
+    "3": { "$value": "12px", "$type": "dimension" },
+    "4": { "$value": "16px", "$type": "dimension" },
+    "5": { "$value": "20px", "$type": "dimension" },
+    "6": { "$value": "24px", "$type": "dimension" },
+    "8": { "$value": "32px", "$type": "dimension" }
+  }
+}
