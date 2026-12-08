@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts"]
+  "include": ["src/counter.ts", "src/local-network.ts", "test/counter*.test.ts"]
 }

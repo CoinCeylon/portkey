@@ -4,6 +4,8 @@ Portkey is a UniHack 2026 project for privacy-preserving, anti-scalping universi
 
 The Midnight counter has a fast [in-memory smoke test](docs/midnight-smoke-test.md) and a separate [Ledger 9 devnet integration test](docs/midnight-local-integration.md) that deploys the contract, proves an increment, and reads the resulting state through the indexer.
 
+Portkey's Midnight credential contract registers student commitments and proves event eligibility with a private Merkle path. A contract- and event-scoped nullifier enforces one claim per credential per event. [Credential architecture and verification](docs/midnight-credentials.md)
+
 | Directory | Purpose |
 | --- | --- |
 | `apps/frontend/` | Separate Next.js app and wallet interactions |
