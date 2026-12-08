@@ -1,0 +1,9 @@
+pragma language_version 0.29;
+
+import CompactStandardLibrary;
+
+export ledger count: Counter;
+
+export circuit increment(): [] {
+  count.increment(1);
+}

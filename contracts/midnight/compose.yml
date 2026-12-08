@@ -1,0 +1,47 @@
+name: portkey-midnight-local
+
+# Ledger 9 devnet based on midnightntwrk/example-hello-world.
+# The TypeScript client connects separately to the existing proof server.
+services:
+  node:
+    image: midnightntwrk/midnight-node:2.1.101
+    ports:
+      - '127.0.0.1:${PORTKEY_MIDNIGHT_NODE_PORT:-19944}:9944'
+    environment:
+      CFG_PRESET: dev
+      SIDECHAIN_BLOCK_BENEFICIARY: 04bcf7ad3be7a5c790460be82a713af570f22e0f801f6659ab8e84a52be6969e
+    healthcheck:
+      # The indexer's SPO worker needs the chain to have advanced past genesis.
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS -H 'Content-Type: application/json'
+          -d '{"jsonrpc":"2.0","id":1,"method":"chain_getHeader","params":[]}'
+          http://127.0.0.1:9944 | grep -Eq '"number":"0x[1-9a-f][0-9a-f]*"'
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+
+  indexer:
+    image: midnightntwrk/indexer-standalone:4.4.101
+    ports:
+      - '127.0.0.1:${PORTKEY_MIDNIGHT_INDEXER_PORT:-18088}:8088'
+    environment:
+      APP__APPLICATION__NETWORK_ID: undeployed
+      APP__INFRA__NODE__URL: ws://node:9944
+      APP__INFRA__SPO_NODE__URL: ws://node:9944
+      APP__INFRA__SPO_NODE__BLOCKFROST_ID: e2e-test-dummy-id
+      APP__INFRA__STORAGE__PASSWORD: ${PORTKEY_MIDNIGHT_INDEXER_SECRET:?generate a local indexer secret}
+      APP__INFRA__PUB_SUB__PASSWORD: ${PORTKEY_MIDNIGHT_INDEXER_SECRET:?generate a local indexer secret}
+      APP__INFRA__LEDGER_STATE_STORAGE__PASSWORD: ${PORTKEY_MIDNIGHT_INDEXER_SECRET:?generate a local indexer secret}
+      APP__INFRA__SECRET: ${PORTKEY_MIDNIGHT_INDEXER_SECRET:?generate a local indexer secret}
+    depends_on:
+      node:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, cat, /var/run/indexer-standalone/running]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
