@@ -2,7 +2,7 @@
 
 ## Architecture and ownership
 
-- `apps/frontend/` is a separate Next.js app. The frontend and Cardano teammate owns it and `contracts/cardano/`, including CIP-68 ticket issuance, ownership, capped resale, royalties, and redemption.
+- `web/` is the existing Next.js app. The frontend and Cardano teammate owns it and `contracts/cardano/`, including CIP-68 ticket issuance, ownership, capped resale, royalties, and redemption.
 - The Midnight and backend owner owns `contracts/midnight/` and `apps/backend/`, including private student credentials, eligibility circuits, event-specific nullifiers, anti-bulk purchase rules, permits, authentication, the cross-chain relay, and gate security. Keep backend features in modules within one Node.js service.
 - Coordinate interface changes across both owners. Put reusable client code in `packages/sdk/`, public interface types in `packages/shared-types/`, cross-component tests in `tests/`, and developer runbooks in `docs/`.
 
