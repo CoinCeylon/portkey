@@ -6,9 +6,11 @@ The Midnight counter has a fast [in-memory smoke test](docs/midnight-smoke-test.
 
 Portkey's Midnight credential contract registers student commitments and proves event eligibility with a private Merkle path. A contract- and event-scoped nullifier enforces one claim per credential per event. [Credential architecture and verification](docs/midnight-credentials.md)
 
+The Node.js backend provides shared email sign-in, organiser drafts, and event-scoped staff access. [Backend setup and API runbook](apps/backend/README.md) · [OpenAPI specification](apps/backend/openapi.json)
+
 | Directory | Purpose |
 | --- | --- |
-| `apps/frontend/` | Separate Next.js app and wallet interactions |
+| `web/` | Existing Next.js frontend and wallet interactions |
 | `apps/backend/` | Modular Node.js and TypeScript backend for authentication, the cross-chain relay, and gate security |
 | `contracts/midnight/` | Compact contracts and package-local tests |
 | `contracts/cardano/` | Cardano ticket contracts |
