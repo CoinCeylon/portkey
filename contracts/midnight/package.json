@@ -1,0 +1,30 @@
+{
+  "name": "@portkey/midnight",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": "22.x",
+    "npm": "10.x"
+  },
+  "packageManager": "npm@10.9.9",
+  "scripts": {
+    "compile": "compact compile +0.37.0 counter.compact managed/counter",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/counter.test.ts",
+    "test:integration": "node --test test/counter.integration.test.ts"
+  },
+  "dependencies": {
+    "@midnight-ntwrk/compact-runtime": "0.22.0"
+  },
+  "devDependencies": {
+    "@midnightntwrk/midnight-js": "6.0.0",
+    "@midnightntwrk/midnight-js-http-client-proof-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-indexer-public-data-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-node-zk-config-provider": "6.0.0",
+    "@midnightntwrk/testkit-js": "6.0.0",
+    "@types/node": "22.15.3",
+    "typescript": "5.9.3"
+  }
+}
