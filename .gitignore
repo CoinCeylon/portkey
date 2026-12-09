@@ -16,3 +16,11 @@ npm-debug.log*
 
 .DS_Store
 Thumbs.db
+
+# Impeccable local/runtime state (keep config.json and surfaces/ tracked)
+.impeccable/config.local.json
+.impeccable/questions/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/live/sessions/
+.impeccable/live/inject-journal.json
