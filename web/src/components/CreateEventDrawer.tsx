@@ -100,6 +100,7 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
       venue: cleanVenue,
       city: city.trim() || "Colombo",
       category,
+      visibility: "listed",
       poster,
       description:
         description.trim() ||

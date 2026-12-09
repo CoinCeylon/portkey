@@ -112,7 +112,7 @@ export function ManageEventClient() {
   const totalSupply = event.tiers.reduce((s, t) => s + t.supply, 0);
   const primaryRevLkr = event.tiers.reduce((s, t) => s + t.sold * t.priceLkr, 0);
 
-  const handleAddStaff = (e: React.FormEvent) => {
+  const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = staffName.trim();
     const cleanEmail = staffEmail.trim().toLowerCase();
@@ -124,7 +124,7 @@ export function ManageEventClient() {
       setFormError("That email already has scanner access for this event.");
       return;
     }
-    const created = addEventStaff(event.id, { name: cleanName, email: cleanEmail, gate });
+    const created = await addEventStaff(event.id, { name: cleanName, email: cleanEmail, gate });
     if (created) {
       setJustAdded({ name: created.name, code: created.accessCode });
       setStaffName("");

@@ -1,12 +1,15 @@
 /**
- * Demo data & account presets for Portkey. Frontend-only state — no chain calls.
- * Prices are stored in LKR; ADA is derived at the display rate.
+ * Demo & backend-compatible data structures for Portkey.
+ * Prices are stored in LKR; ADA (and lovelace for backend API) are derived at 1 tADA = Rs. 200.
  */
 
 export const LKR_PER_ADA = 200;
+export const LOVELACE_PER_ADA = 1_000_000;
 export const NETWORK_FEE_ADA = 0.18;
 
 export type Category = "Campus" | "Concerts";
+export type EventVisibility = "draft" | "listed";
+export type StaffRole = "scanner" | "registration";
 
 export type Tier = {
   id: string;
@@ -35,11 +38,22 @@ export type Rules = {
 
 export type StaffMember = {
   id: string;
+  userId?: string;
   name: string;
   email: string;
+  role: StaffRole;
   gate: string;
   accessCode: string;
   addedAt: string;
+};
+
+export type StaffInvitation = {
+  id: string;
+  email: string;
+  role: StaffRole;
+  gate: string | null;
+  expiresAt: string;
+  status: "accepted" | "revoked" | "expired" | "pending" | "sending";
 };
 
 export type EventItem = {
@@ -47,9 +61,12 @@ export type EventItem = {
   title: string;
   shortTitle: string;
   dateLabel: string;
+  startsAt?: string;
+  endsAt?: string;
   venue: string;
   city: string;
   category: Category;
+  visibility: EventVisibility;
   poster: string;
   description: string;
   creatorId: string;
@@ -57,11 +74,13 @@ export type EventItem = {
   creatorEmail: string;
   doorsNote?: string;
   staff: StaffMember[];
+  invitations?: StaffInvitation[];
   tiers: Tier[];
   rules: Rules;
   resale: Listing[];
   royaltiesLkr: number;
   checkedIn: number;
+  fromApi?: boolean;
 };
 
 export type PassStatus = "active" | "listed" | "past";
@@ -84,15 +103,37 @@ export const POSTER_PRESETS = [
   { id: "rooftop", label: "Rooftop", src: "/posters/rooftop.jpg" },
 ] as const;
 
+export const GATE_OPTIONS = [
+  { value: "gate-a", label: "Gate A" },
+  { value: "gate-b", label: "Gate B" },
+  { value: "north-door", label: "North Door" },
+  { value: "main-door", label: "Main Door" },
+  { value: "vip-gate", label: "VIP Gate" },
+  { value: "", label: "All gates" },
+] as const;
+
+export function formatGateLabel(gate: string | null | undefined): string {
+  if (!gate) return "All gates";
+  const matched = GATE_OPTIONS.find((g) => g.value === gate);
+  if (matched) return matched.label;
+  return gate
+    .split("-")
+    .map((part) => (part.length === 1 ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)))
+    .join(" ");
+}
+
 export const SEED_EVENTS: EventItem[] = [
   {
     id: "kelaniya-night-26",
     title: "Kelaniya Night '26",
     shortTitle: "Kelaniya Night '26",
     dateLabel: "SAT 19 DEC · 19:00",
+    startsAt: "2026-12-19T19:00:00+05:30",
+    endsAt: "2026-12-19T23:00:00+05:30",
     venue: "FCT Auditorium, Univ. of Kelaniya",
     city: "Kelaniya",
     category: "Campus",
+    visibility: "listed",
     poster: "/posters/kelaniya.jpg",
     description:
       "The faculty's end-of-year night. Four campus bands, one headliner, and the big tree lit up till late. Student tickets are capped at one per verified student.",
@@ -105,7 +146,8 @@ export const SEED_EVENTS: EventItem[] = [
         id: "st-k1",
         name: "Nimal Perera",
         email: "nimal@staff.kln.ac.lk",
-        gate: "Gate A",
+        role: "scanner",
+        gate: "gate-a",
         accessCode: "KLN-GATEA",
         addedAt: "Assigned",
       },
@@ -128,9 +170,12 @@ export const SEED_EVENTS: EventItem[] = [
     title: "Colombo Underground: Park Street",
     shortTitle: "Colombo Underground",
     dateLabel: "FRI 25 DEC · 21:00",
+    startsAt: "2026-12-25T21:00:00+05:30",
+    endsAt: "2026-12-26T01:00:00+05:30",
     venue: "Park Street Mews, Colombo 02",
     city: "Colombo",
     category: "Concerts",
+    visibility: "listed",
     poster: "/posters/colombo.jpg",
     description:
       "Three local acts in the Park Street courtyard. Loud guitars, late finish. Early Entry sold out — resale is open at capped prices.",
@@ -156,9 +201,12 @@ export const SEED_EVENTS: EventItem[] = [
     title: "Mora Unplugged",
     shortTitle: "Mora Unplugged",
     dateLabel: "SAT 02 JAN · 18:30",
+    startsAt: "2027-01-02T18:30:00+05:30",
+    endsAt: "2027-01-02T22:00:00+05:30",
     venue: "Open Air Theatre, Univ. of Moratuwa",
     city: "Moratuwa",
     category: "Campus",
+    visibility: "listed",
     poster: "/posters/mora.jpg",
     description:
       "Acoustic sets at the Open Air Theatre as the sun goes down. Bring a mat. Resale is locked to face value.",

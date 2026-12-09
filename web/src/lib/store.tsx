@@ -11,13 +11,42 @@ import {
   type ReactNode,
 } from "react";
 import {
+  acceptApiInvitation,
+  checkBackendHealth,
+  createApiEvent,
+  createApiInvitation,
+  fetchMe,
+  getOrganiserProfile,
+  listApiEvents,
+  listApiInvitations,
+  listApiScannerEvents,
+  listApiStaff,
+  logoutApi,
+  patchApiEvent,
+  putOrganiserProfile,
+  requestOtp,
+  revokeApiInvitation,
+  revokeApiStaff,
+  verifyOtp,
+  type BackendEvent,
+  type BackendPortal,
+  type BackendScannerEvent,
+} from "./api";
+import {
+  LKR_PER_ADA,
+  LOVELACE_PER_ADA,
+  POSTER_PRESETS,
   SEED_EVENTS,
   SEED_PASSES,
   WALLETS,
+  formatGateLabel,
+  isUniversityEmail,
   randomHex,
   type EventItem,
+  type EventVisibility,
   type Pass,
   type StaffMember,
+  type StaffRole,
   type WalletId,
 } from "./data";
 import type { Currency } from "./format";
@@ -72,14 +101,18 @@ type BuyInput = {
 type Store = Persisted & {
   role: Role;
   hydrated: boolean;
+  apiOnline: boolean;
   scans: ScanEntry[];
+  scannerEvents: BackendScannerEvent[];
   walletModalOpen: boolean;
   verifyOpen: boolean;
   setCurrency: (c: Currency) => void;
   setVerified: (v: boolean) => void;
   loginAs: (session: UserSession, opts?: { walletId?: WalletId; verified?: boolean }) => void;
+  requestEmailOtp: (email: string, role: Role) => Promise<void>;
+  verifyEmailOtp: (input: { email: string; code: string; role: Role; displayName?: string; walletId?: WalletId }) => Promise<void>;
   continueAsGuest: () => void;
-  logout: () => void;
+  logout: () => Promise<void>;
   connect: (id: WalletId) => void;
   disconnect: () => void;
   openWalletModal: (then?: () => void) => void;
@@ -89,17 +122,24 @@ type Store = Persisted & {
   getEvent: (id: string) => EventItem | undefined;
   canManageEvent: (event: EventItem) => boolean;
   getScanAuthorization: (event: EventItem) => ScanAuth;
-  addEventStaff: (eventId: string, input: { name: string; email: string; gate: string }) => StaffMember | null;
-  removeEventStaff: (eventId: string, staffId: string) => void;
+  refreshEventManagement: (eventId: string) => Promise<void>;
+  addEventStaff: (
+    eventId: string,
+    input: { name: string; email: string; gate: string; role?: StaffRole },
+  ) => Promise<StaffMember | null>;
+  removeEventStaff: (eventId: string, staffId: string) => Promise<void>;
+  revokeInvitation: (eventId: string, invitationId: string) => Promise<void>;
+  acceptStaffInvitation: (token: string) => Promise<{ eventId: string; gate: string | null }>;
+  updateEventVisibility: (eventId: string, visibility: EventVisibility) => Promise<void>;
   buy: (input: BuyInput) => Pass[];
   listPass: (passId: string, priceLkr: number) => void;
   keepPass: (passId: string) => void;
-  addEvent: (e: EventItem) => void;
+  addEvent: (e: EventItem) => Promise<EventItem>;
   recordScan: (eventId: string, status: ScanStatus, gateLabel?: string) => ScanEntry;
   resetDemo: () => void;
 };
 
-const STORAGE_KEY = "portkey:v2";
+const STORAGE_KEY = "portkey:v3";
 
 const DEFAULTS: Persisted = {
   currency: "LKR",
@@ -131,15 +171,76 @@ function walletFromId(id: WalletId): Wallet {
   return { id, short: w.short, tag: tags[id] };
 }
 
+function roleToPortal(role: Role): BackendPortal {
+  return role === "host" ? "organiser" : role === "scan" ? "scanner" : "consumer";
+}
+
+function formatIsoDateLabel(iso: string, timeZone: string): string {
+  try {
+    const d = new Date(iso);
+    const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone }).format(d).toUpperCase();
+    const day = new Intl.DateTimeFormat("en-US", { day: "2-digit", timeZone }).format(d);
+    const month = new Intl.DateTimeFormat("en-US", { month: "short", timeZone }).format(d).toUpperCase();
+    const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone }).format(d);
+    return `${weekday} ${day} ${month} · ${time}`;
+  } catch {
+    return iso.slice(0, 16);
+  }
+}
+
+function mapBackendEvent(ev: BackendEvent, owner: { id: string; name: string; email: string }): EventItem {
+  const posterIdx = ev.category === "Concerts" ? 1 : 0;
+  return {
+    id: ev.id,
+    title: ev.title,
+    shortTitle: ev.title.slice(0, 24),
+    dateLabel: formatIsoDateLabel(ev.startsAt, ev.timeZone),
+    startsAt: ev.startsAt,
+    endsAt: ev.endsAt,
+    venue: ev.venue,
+    city: ev.city,
+    category: ev.category,
+    visibility: ev.visibility,
+    poster: POSTER_PRESETS[posterIdx].src,
+    description: ev.description,
+    creatorId: owner.id,
+    creatorName: owner.name,
+    creatorEmail: owner.email,
+    staff: [],
+    invitations: [],
+    tiers: ev.tiers.map((t) => ({
+      id: t.id,
+      name: t.name,
+      priceLkr: Math.round((t.priceLovelace / LOVELACE_PER_ADA) * LKR_PER_ADA),
+      supply: t.supply,
+      sold: 0,
+      studentOnly: t.studentOnly,
+    })),
+    rules: {
+      limit: ev.studentClaimLimit || 1,
+      limitUnit: ev.tiers.some((t) => t.studentOnly) ? "student" : "person",
+      capPct: Math.round(ev.resaleCapBps / 100),
+      royaltyPct: Math.round(ev.royaltyBps / 100),
+    },
+    resale: [],
+    royaltiesLkr: 0,
+    checkedIn: 0,
+    fromApi: true,
+  };
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Persisted>(DEFAULTS);
   const [hydrated, setHydrated] = useState(false);
+  const [apiOnline, setApiOnline] = useState(false);
   const [scans, setScans] = useState<ScanEntry[]>(SEED_SCANS);
+  const [scannerEvents, setScannerEvents] = useState<BackendScannerEvent[]>([]);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const afterConnect = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    let active = true;
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
@@ -151,6 +252,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       /* ignore corrupt storage */
     }
     setHydrated(true);
+
+    // Probe apps/backend non-blockingly so the app enhances seamlessly when the API server is running.
+    checkBackendHealth().then(async (healthy) => {
+      if (!active || !healthy) return;
+      setApiOnline(true);
+      try {
+        const [me, publicEvs] = await Promise.all([fetchMe(), listApiEvents("public")]);
+        if (!active) return;
+
+        let ownedEvs: BackendEvent[] = [];
+        let orgName = me?.account.email ?? "Organizer";
+        if (me?.account.portals.organiser) {
+          const [prof, owned] = await Promise.all([getOrganiserProfile(), listApiEvents("owned")]);
+          ownedEvs = owned;
+          if (prof?.displayName) orgName = prof.displayName;
+        }
+        if (me?.account.portals.scanner) {
+          listApiScannerEvents()
+            .then((rows) => active && setScannerEvents(rows))
+            .catch(() => {});
+        }
+
+        setState((s) => {
+          const mappedPublic = publicEvs.map((ev) =>
+            mapBackendEvent(ev, { id: "api-public", name: "Portkey Event", email: "events@portkey.lk" }),
+          );
+          const mappedOwned = ownedEvs.map((ev) =>
+            mapBackendEvent(ev, { id: me!.account.id, name: orgName, email: me!.account.email }),
+          );
+          const byId = new Map<string, EventItem>();
+          s.events.forEach((e) => byId.set(e.id, e));
+          mappedPublic.forEach((e) => byId.set(e.id, { ...byId.get(e.id), ...e }));
+          mappedOwned.forEach((e) => byId.set(e.id, { ...byId.get(e.id), ...e }));
+          return { ...s, events: Array.from(byId.values()) };
+        });
+      } catch {
+        /* ignore optional API hydration failure */
+      }
+    });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -185,6 +329,59 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [patch],
   );
 
+  const requestEmailOtp = useCallback(async (email: string, role: Role) => {
+    await requestOtp(email.trim().toLowerCase(), roleToPortal(role));
+  }, []);
+
+  const verifyEmailOtp = useCallback(
+    async (input: { email: string; code: string; role: Role; displayName?: string; walletId?: WalletId }) => {
+      const cleanEmail = input.email.trim().toLowerCase();
+      const { account } = await verifyOtp(cleanEmail, input.code.trim(), roleToPortal(input.role));
+      let name = input.displayName?.trim() || cleanEmail.split("@")[0];
+
+      if (input.role === "host") {
+        if (input.displayName?.trim()) {
+          const prof = await putOrganiserProfile(input.displayName.trim());
+          name = prof.displayName;
+        } else {
+          const existing = await getOrganiserProfile();
+          if (existing?.displayName) name = existing.displayName;
+        }
+        const owned = await listApiEvents("owned");
+        const mappedOwned = owned.map((ev) => mapBackendEvent(ev, { id: account.id, name, email: account.email }));
+        setState((s) => {
+          const byId = new Map<string, EventItem>();
+          s.events.forEach((e) => byId.set(e.id, e));
+          mappedOwned.forEach((e) => byId.set(e.id, e));
+          return { ...s, events: Array.from(byId.values()) };
+        });
+      }
+
+      if (input.role === "scan" || account.portals.scanner) {
+        try {
+          const scanEvs = await listApiScannerEvents();
+          setScannerEvents(scanEvs);
+        } catch {
+          setScannerEvents([]);
+        }
+      }
+
+      loginAs(
+        { id: account.id, role: input.role, name, email: account.email },
+        { walletId: input.walletId, verified: input.role === "attendee" && isUniversityEmail(cleanEmail) },
+      );
+    },
+    [loginAs],
+  );
+
+  const logout = useCallback(async () => {
+    if (apiOnline) {
+      await logoutApi().catch(() => {});
+    }
+    setScannerEvents([]);
+    patch({ session: null, guestBrowsing: false, wallet: null });
+  }, [apiOnline, patch]);
+
   const stateRef = useRef(state);
   useEffect(() => {
     stateRef.current = state;
@@ -194,10 +391,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (event: EventItem) => {
       const s = state.session;
       if (!s || s.role !== "host") return false;
-      return (
-        event.creatorId === s.id ||
-        event.creatorEmail.toLowerCase() === s.email.trim().toLowerCase()
-      );
+      return event.creatorId === s.id || event.creatorEmail.toLowerCase() === s.email.trim().toLowerCase();
     },
     [state.session],
   );
@@ -212,6 +406,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ) {
         return { allowed: true, badge: "Event creator", gate: "All gates" };
       }
+      const apiMatch = scannerEvents.find((se) => se.id === event.id);
+      if (apiMatch) {
+        return {
+          allowed: true,
+          badge: apiMatch.authorisedAs === "owner" ? "Event creator" : "Authorized staff",
+          gate: formatGateLabel(apiMatch.gate),
+        };
+      }
       if (s.role === "scan" || s.role === "host") {
         const emailLower = s.email.trim().toLowerCase();
         const codeUpper = s.staffCode?.trim().toUpperCase();
@@ -221,16 +423,54 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             (codeUpper && st.accessCode.toUpperCase() === codeUpper),
         );
         if (match) {
-          return { allowed: true, badge: "Authorized staff", gate: match.gate };
+          return { allowed: true, badge: "Authorized staff", gate: formatGateLabel(match.gate) };
         }
       }
       return { allowed: false };
     },
-    [state.session],
+    [state.session, scannerEvents],
+  );
+
+  const refreshEventManagement = useCallback(
+    async (eventId: string) => {
+      if (!apiOnline) return;
+      const target = stateRef.current.events.find((e) => e.id === eventId);
+      if (!target || !target.fromApi) return;
+      try {
+        const [staffRows, invRows] = await Promise.all([listApiStaff(eventId), listApiInvitations(eventId)]);
+        setState((s) => ({
+          ...s,
+          events: s.events.map((e) =>
+            e.id !== eventId
+              ? e
+              : {
+                  ...e,
+                  staff: staffRows.map((row) => ({
+                    id: `${row.userId}:${row.role}`,
+                    userId: row.userId,
+                    name: row.email.split("@")[0],
+                    email: row.email,
+                    role: row.role,
+                    gate: row.gate ?? "",
+                    accessCode: "INVITED",
+                    addedAt: "Accepted",
+                  })),
+                  invitations: invRows,
+                },
+          ),
+        }));
+      } catch {
+        /* ignore if event is local-only */
+      }
+    },
+    [apiOnline],
   );
 
   const addEventStaff = useCallback(
-    (eventId: string, input: { name: string; email: string; gate: string }): StaffMember | null => {
+    async (
+      eventId: string,
+      input: { name: string; email: string; gate: string; role?: StaffRole },
+    ): Promise<StaffMember | null> => {
       const currentSession = stateRef.current.session;
       const target = stateRef.current.events.find((e) => e.id === eventId);
       if (
@@ -243,11 +483,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return null;
       }
 
+      const staffRole = input.role ?? "scanner";
+      const cleanEmail = input.email.trim().toLowerCase();
+
+      if (apiOnline && target.fromApi) {
+        const inv = await createApiInvitation(eventId, {
+          email: cleanEmail,
+          role: staffRole,
+          gate: input.gate ? input.gate : undefined,
+        });
+        setState((s) => ({
+          ...s,
+          events: s.events.map((e) =>
+            e.id === eventId ? { ...e, invitations: [inv, ...(e.invitations ?? [])] } : e,
+          ),
+        }));
+        return {
+          id: inv.id,
+          name: input.name.trim() || cleanEmail.split("@")[0],
+          email: cleanEmail,
+          role: staffRole,
+          gate: input.gate,
+          accessCode: "EMAILD-OTP",
+          addedAt: "Invited",
+        };
+      }
+
       const member: StaffMember = {
         id: `st-${randomHex(6)}`,
         name: input.name.trim(),
-        email: input.email.trim().toLowerCase(),
-        gate: input.gate.trim() || "Gate A",
+        email: cleanEmail,
+        role: staffRole,
+        gate: input.gate.trim(),
         accessCode: `PK-${randomHex(4).toUpperCase()}`,
         addedAt: "Just now",
       };
@@ -258,29 +525,131 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }));
       return member;
     },
-    [],
+    [apiOnline],
   );
 
-  const removeEventStaff = useCallback((eventId: string, staffId: string) => {
-    setState((s) => {
-      const target = s.events.find((e) => e.id === eventId);
-      const sess = s.session;
-      if (
-        !sess ||
-        sess.role !== "host" ||
-        !target ||
-        (target.creatorId !== sess.id && target.creatorEmail.toLowerCase() !== sess.email.trim().toLowerCase())
-      ) {
-        return s;
+  const removeEventStaff = useCallback(
+    async (eventId: string, staffId: string) => {
+      const target = stateRef.current.events.find((e) => e.id === eventId);
+      const member = target?.staff.find((st) => st.id === staffId);
+      if (apiOnline && target?.fromApi && member?.userId) {
+        await revokeApiStaff(eventId, member.userId, member.role);
       }
-      return {
+      setState((s) => ({
         ...s,
         events: s.events.map((e) =>
           e.id === eventId ? { ...e, staff: e.staff.filter((st) => st.id !== staffId) } : e,
         ),
-      };
-    });
-  }, []);
+      }));
+    },
+    [apiOnline],
+  );
+
+  const revokeInvitation = useCallback(
+    async (eventId: string, invitationId: string) => {
+      const target = stateRef.current.events.find((e) => e.id === eventId);
+      if (apiOnline && target?.fromApi) {
+        await revokeApiInvitation(eventId, invitationId);
+      }
+      setState((s) => ({
+        ...s,
+        events: s.events.map((e) =>
+          e.id === eventId
+            ? {
+                ...e,
+                invitations: (e.invitations ?? []).map((inv) =>
+                  inv.id === invitationId ? { ...inv, status: "revoked" } : inv,
+                ),
+              }
+            : e,
+        ),
+      }));
+    },
+    [apiOnline],
+  );
+
+  const acceptStaffInvitation = useCallback(
+    async (token: string): Promise<{ eventId: string; gate: string | null }> => {
+      const trimmed = token.trim();
+      if (apiOnline) {
+        const accepted = await acceptApiInvitation(trimmed);
+        const scanEvs = await listApiScannerEvents().catch(() => []);
+        setScannerEvents(scanEvs);
+        return { eventId: accepted.eventId, gate: accepted.gate };
+      }
+      // Offline fallback: match local access code on any event
+      const upper = trimmed.toUpperCase();
+      for (const ev of stateRef.current.events) {
+        const st = ev.staff.find((m) => m.accessCode.toUpperCase() === upper);
+        if (st) {
+          loginAs({
+            id: st.id,
+            role: "scan",
+            name: st.name,
+            email: st.email,
+            gate: formatGateLabel(st.gate),
+            staffCode: st.accessCode,
+          });
+          return { eventId: ev.id, gate: st.gate };
+        }
+      }
+      throw new Error("Invitation token or code not found.");
+    },
+    [apiOnline, loginAs],
+  );
+
+  const updateEventVisibility = useCallback(
+    async (eventId: string, visibility: EventVisibility) => {
+      const target = stateRef.current.events.find((e) => e.id === eventId);
+      if (apiOnline && target?.fromApi) {
+        await patchApiEvent(eventId, { visibility });
+      }
+      setState((s) => ({
+        ...s,
+        events: s.events.map((e) => (e.id === eventId ? { ...e, visibility } : e)),
+      }));
+    },
+    [apiOnline],
+  );
+
+  const addEvent = useCallback(
+    async (e: EventItem): Promise<EventItem> => {
+      if (apiOnline && stateRef.current.session) {
+        try {
+          const created = await createApiEvent({
+            title: e.title,
+            description: e.description,
+            venue: e.venue,
+            city: e.city,
+            category: e.category,
+            startsAt: e.startsAt ?? "2027-01-16T19:30:00+05:30",
+            endsAt: e.endsAt ?? "2027-01-16T23:00:00+05:30",
+            timeZone: "Asia/Colombo",
+            resaleCapBps: e.rules.capPct * 100,
+            royaltyBps: e.rules.royaltyPct * 100,
+            tiers: e.tiers.map((t) => ({
+              name: t.name,
+              priceLovelace: Math.round((t.priceLkr / LKR_PER_ADA) * LOVELACE_PER_ADA),
+              supply: t.supply,
+              studentOnly: !!t.studentOnly,
+            })),
+          });
+          const mapped = mapBackendEvent(created, {
+            id: stateRef.current.session.id,
+            name: stateRef.current.session.name,
+            email: stateRef.current.session.email,
+          });
+          patch((s) => ({ events: [mapped, ...s.events] }));
+          return mapped;
+        } catch {
+          /* fall back to local state if user used offline preview organizer */
+        }
+      }
+      patch((s) => ({ events: [...s.events, e] }));
+      return e;
+    },
+    [apiOnline, patch],
+  );
 
   const buy = useCallback((input: BuyInput) => {
     const current = stateRef.current.events.find((e) => e.id === input.eventId);
@@ -395,14 +764,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ...state,
       role: state.session?.role ?? "attendee",
       hydrated,
+      apiOnline,
       scans,
+      scannerEvents,
       walletModalOpen,
       verifyOpen,
       setCurrency: (currency) => patch({ currency }),
       setVerified: (verified) => patch({ verified }),
       loginAs,
+      requestEmailOtp,
+      verifyEmailOtp,
       continueAsGuest: () => patch({ session: null, guestBrowsing: true }),
-      logout: () => patch({ session: null, guestBrowsing: false, wallet: null }),
+      logout,
       connect,
       disconnect: () => patch({ wallet: null }),
       openWalletModal: (then) => {
@@ -418,12 +791,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       getEvent: (id) => state.events.find((e) => e.id === id),
       canManageEvent,
       getScanAuthorization,
+      refreshEventManagement,
       addEventStaff,
       removeEventStaff,
+      revokeInvitation,
+      acceptStaffInvitation,
+      updateEventVisibility,
       buy,
       listPass,
       keepPass,
-      addEvent: (e) => patch((s) => ({ events: [...s.events, e] })),
+      addEvent,
       recordScan,
       resetDemo: () => {
         window.localStorage.removeItem(STORAGE_KEY);
@@ -434,19 +811,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [
       state,
       hydrated,
+      apiOnline,
       scans,
+      scannerEvents,
       walletModalOpen,
       verifyOpen,
       patch,
       loginAs,
+      requestEmailOtp,
+      verifyEmailOtp,
+      logout,
       connect,
       canManageEvent,
       getScanAuthorization,
+      refreshEventManagement,
       addEventStaff,
       removeEventStaff,
+      revokeInvitation,
+      acceptStaffInvitation,
+      updateEventVisibility,
       buy,
       listPass,
       keepPass,
+      addEvent,
       recordScan,
     ],
   );
