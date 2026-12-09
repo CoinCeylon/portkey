@@ -3,17 +3,20 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Camera, Check, ChevronDown, ShieldAlert, ShieldCheck, TriangleAlert, X } from "lucide-react";
-import { Badge, Button, EmptyState, cx } from "@/components/ui";
+import { Camera, Check, ShieldAlert, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import { Badge, Button, EmptyState, SelectMenu, cx } from "@/components/ui";
 import { useStore, type ScanEntry, type ScanStatus } from "@/lib/store";
 
 export function ScanClient() {
   const searchParams = useSearchParams();
   const requestedId = searchParams.get("event");
 
-  const { hydrated, session, events, scans, getScanAuthorization, recordScan } = useStore();
+  const { hydrated, session, events, scans, getScanAuthorization, recordScan, acceptStaffInvitation } = useStore();
   const [selectedId, setSelectedId] = useState<string>("");
   const [verdict, setVerdict] = useState<ScanEntry | null>(null);
+  const [inviteToken, setInviteToken] = useState("");
+  const [inviteSubmitting, setInviteSubmitting] = useState(false);
+  const [inviteStatus, setInviteStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   const authorizedEvents = useMemo(
     () => events.filter((e) => getScanAuthorization(e).allowed),
@@ -83,10 +86,59 @@ export function ScanClient() {
     );
   }
 
+  const handleAcceptInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const token = inviteToken.trim();
+    if (!token) {
+      setInviteStatus({ ok: false, text: "Paste the invitation token or staff code." });
+      return;
+    }
+    setInviteSubmitting(true);
+    setInviteStatus(null);
+    try {
+      const res = await acceptStaffInvitation(token);
+      setSelectedId(res.eventId);
+      setInviteToken("");
+      setInviteStatus({ ok: true, text: `Access active for event ${res.eventId}.` });
+    } catch (err) {
+      setInviteStatus({ ok: false, text: err instanceof Error ? err.message : "Could not accept invitation." });
+    } finally {
+      setInviteSubmitting(false);
+    }
+  };
+
+  const invitationPanel = (
+    <details className="w-full max-w-[560px] rounded-control border border-subtle bg-surface p-3.5">
+      <summary className="type-button cursor-pointer text-ink-primary">
+        Accept a staff invitation token
+      </summary>
+      <form onSubmit={handleAcceptInvite} className="mt-3 flex flex-col gap-2 sm:flex-row">
+        <input
+          type="text"
+          value={inviteToken}
+          onChange={(e) => {
+            setInviteToken(e.target.value);
+            setInviteStatus(null);
+          }}
+          placeholder="Paste invitation token or code (e.g. KLN-GATEA)"
+          className="h-11 flex-1 rounded-control border border-subtle bg-canvas px-3 font-mono text-[14px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10"
+        />
+        <Button type="submit" disabled={inviteSubmitting}>
+          {inviteSubmitting ? "Applying..." : "Activate"}
+        </Button>
+      </form>
+      {inviteStatus && (
+        <p className={cx("type-body mt-2 text-[13px]", inviteStatus.ok ? "text-status-green" : "text-status-red")}>
+          {inviteStatus.text}
+        </p>
+      )}
+    </details>
+  );
+
   if (authorizedEvents.length === 0) {
     return (
-      <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
-        <div className="max-w-[540px] rounded-control border border-subtle bg-surface p-6">
+      <div className="mx-auto flex w-full max-w-[1168px] flex-col gap-4 px-4 py-12 md:px-6">
+        <div className="max-w-[560px] rounded-control border border-subtle bg-surface p-6">
           <div className="flex items-start gap-3">
             <ShieldAlert size={22} className="mt-0.5 shrink-0 text-accent-amber" />
             <div>
@@ -112,6 +164,7 @@ export function ScanClient() {
             </div>
           </div>
         </div>
+        {invitationPanel}
       </div>
     );
   }
@@ -140,20 +193,13 @@ export function ScanClient() {
       {/* Compact top bar */}
       <div className="flex w-full max-w-[560px] flex-col gap-3 border-b border-subtle pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="relative min-w-0 flex-1">
-            <select
-              aria-label="Select authorized event to scan"
+          <div className="min-w-0 flex-1">
+            <SelectMenu
+              ariaLabel="Select authorized event to scan"
               value={activeEvent?.id ?? ""}
-              onChange={(e) => setSelectedId(e.target.value)}
-              className="pk-select type-button h-11 w-full rounded-control border border-subtle bg-elevated pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none md:h-10"
-            >
-              {authorizedEvents.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.shortTitle}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+              onChange={setSelectedId}
+              options={authorizedEvents.map((e) => ({ value: e.id, label: e.shortTitle }))}
+            />
           </div>
 
           <div className="type-data inline-flex h-11 shrink-0 items-center gap-2 rounded-control border border-subtle bg-surface px-3 text-ink-primary md:h-10">
@@ -170,6 +216,8 @@ export function ScanClient() {
           <Badge tone="green">Verified access</Badge>
         </div>
       </div>
+
+      <div className="mt-4 w-full max-w-[560px]">{invitationPanel}</div>
 
       {/* Viewfinder container */}
       <div className="relative mt-5 flex aspect-square w-full max-w-[340px] flex-col items-center justify-center rounded-control border border-subtle bg-surface p-6 sm:max-w-[380px] sm:p-8">

@@ -25,8 +25,13 @@ export function EventCard({ event }: { event: EventItem }) {
           className="object-cover transition-transform duration-500 group-hover:scale-[1.02]"
         />
         <div className="absolute left-2.5 top-2.5 flex flex-wrap gap-1.5">
+          {event.visibility === "draft" && <Badge tone="neutral">Draft</Badge>}
           {resaleOpen && <Badge tone="amber">Resale open</Badge>}
-          {hasStudent && !soldOut && <Badge tone="neutral" className="bg-canvas text-ink-primary">Student tier</Badge>}
+          {hasStudent && !soldOut && (
+            <Badge tone="neutral" className="border-strong bg-surface text-ink-primary">
+              Student tier
+            </Badge>
+          )}
           {soldOut && <Badge tone="red">Sold out</Badge>}
         </div>
       </div>

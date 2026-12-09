@@ -87,7 +87,10 @@ function EventView({ event }: { event: EventItem }) {
             )}
           </div>
 
-          <h1 className="type-display mt-6 md:text-[42px] md:leading-[46px]">{event.title}</h1>
+          <div className="mt-6 flex flex-wrap items-center gap-2.5">
+            <h1 className="type-display md:text-[42px] md:leading-[46px]">{event.title}</h1>
+            {event.visibility === "draft" && <Badge tone="neutral">Draft · Unlisted</Badge>}
+          </div>
           <p className="type-body mt-2 text-ink-secondary">Hosted by {event.creatorName}</p>
 
           <div className="mt-5 flex flex-col gap-2.5 text-ink-secondary">
@@ -142,7 +145,7 @@ function EventView({ event }: { event: EventItem }) {
       </div>
 
       {/* Mobile sticky buy bar */}
-      <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-30 flex items-center justify-between gap-4 border-t border-subtle bg-elevated px-4 py-3 lg:hidden">
+      <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-30 flex items-center justify-between gap-4 border-t border-strong bg-surface px-4 py-3 lg:hidden">
         <div className="flex flex-col">
           <span className="type-micro text-ink-muted">{minTier.name}</span>
           <Price lkr={minTier.priceLkr} primaryClassName="text-[15px] font-bold" />

@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronDown, Plus, ScanLine, Settings, Users } from "lucide-react";
+import { Plus, ScanLine, Settings, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 import { CreateEventDrawer } from "@/components/CreateEventDrawer";
-import { Badge, Button, EmptyState, MicroLabel, Price, cx } from "@/components/ui";
+import { Badge, Button, EmptyState, MicroLabel, Price, SelectMenu, cx } from "@/components/ui";
 import { useStore } from "@/lib/store";
 
 export default function HostPage() {
@@ -77,21 +77,16 @@ export default function HostPage() {
 
         <div className="flex flex-wrap items-center gap-3">
           {myEvents.length > 0 && (
-            <div className="relative flex-1 sm:flex-initial">
-              <select
-                aria-label="Filter KPIs by event"
+            <div className="min-w-[200px] flex-1 sm:flex-initial">
+              <SelectMenu
+                ariaLabel="Filter ledger by event"
                 value={activeScope}
-                onChange={(e) => setScope(e.target.value)}
-                className="pk-select type-button h-11 w-full rounded-control border border-subtle bg-surface pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none md:h-10"
-              >
-                <option value="all">All my events ({myEvents.length})</option>
-                {myEvents.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.shortTitle}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+                onChange={setScope}
+                options={[
+                  { value: "all", label: `All my events (${myEvents.length})` },
+                  ...myEvents.map((e) => ({ value: e.id, label: e.shortTitle })),
+                ]}
+              />
             </div>
           )}
           <Button onClick={() => setDrawerOpen(true)} className="flex-1 sm:flex-initial">
@@ -101,36 +96,43 @@ export default function HostPage() {
         </div>
       </div>
 
-      {/* 4 KPI cards */}
-      <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="flex flex-col justify-between gap-2 rounded-control border border-subtle bg-surface p-4 sm:p-5">
+      {/* Horizontal typographic ledger strip */}
+      <section
+        aria-label="Ledger totals"
+        className="mt-6 grid grid-cols-2 border-y border-strong bg-surface sm:grid-cols-4"
+      >
+        <div className="border-b border-r border-subtle px-4 py-3.5 sm:border-b-0">
           <MicroLabel>Tickets Sold</MicroLabel>
-          <p className="font-mono text-[22px] font-bold leading-[26px] tabular-nums text-ink-primary sm:text-[24px]">
-            {kpis.sold} <span className="text-[14px] font-medium text-ink-muted">/ {kpis.supply}</span>
+          <p className="mt-1.5 font-mono text-[20px] font-bold leading-[24px] tabular-nums text-ink-primary sm:text-[22px]">
+            {kpis.sold} <span className="text-[13px] font-medium text-ink-muted">/ {kpis.supply}</span>
           </p>
         </div>
 
-        <div className="flex flex-col justify-between gap-2 rounded-control border border-subtle bg-surface p-4 sm:p-5">
+        <div className="border-b border-subtle px-4 py-3.5 sm:border-b-0 sm:border-r">
           <MicroLabel>Primary Revenue</MicroLabel>
-          <Price lkr={kpis.revenueLkr} stacked primaryClassName="text-[20px] sm:text-[24px] leading-[26px] font-bold" />
+          <div className="mt-1.5">
+            <Price lkr={kpis.revenueLkr} stacked primaryClassName="text-[18px] sm:text-[22px] leading-[24px] font-bold" />
+          </div>
         </div>
 
-        <div className="flex flex-col justify-between gap-2 rounded-control border border-accent-amber bg-surface p-4 sm:p-5">
+        <div className="border-r border-subtle px-4 py-3.5">
           <MicroLabel className="text-accent-amber">Resale Royalties</MicroLabel>
-          <Price
-            lkr={kpis.royaltiesLkr}
-            stacked
-            primaryClassName="text-[20px] sm:text-[24px] leading-[26px] font-bold text-accent-amber"
-          />
+          <div className="mt-1.5">
+            <Price
+              lkr={kpis.royaltiesLkr}
+              stacked
+              primaryClassName="text-[18px] sm:text-[22px] leading-[24px] font-bold text-accent-amber"
+            />
+          </div>
         </div>
 
-        <div className="flex flex-col justify-between gap-2 rounded-control border border-subtle bg-surface p-4 sm:p-5">
+        <div className="px-4 py-3.5">
           <MicroLabel>Checked In</MicroLabel>
-          <p className="font-mono text-[22px] font-bold leading-[26px] tabular-nums text-ink-primary sm:text-[24px]">
-            {kpis.checkedIn} <span className="text-[14px] font-medium text-ink-muted">/ {kpis.sold}</span>
+          <p className="mt-1.5 font-mono text-[20px] font-bold leading-[24px] tabular-nums text-ink-primary sm:text-[22px]">
+            {kpis.checkedIn} <span className="text-[13px] font-medium text-ink-muted">/ {kpis.sold}</span>
           </p>
         </div>
-      </div>
+      </section>
 
       {/* Owned Events */}
       <section className="mt-8">
@@ -160,7 +162,11 @@ export default function HostPage() {
                         <h3 className="type-card-title mt-1">{e.title}</h3>
                         <p className="type-body mt-0.5 text-[13px] text-ink-secondary">{e.venue}</p>
                       </div>
-                      <Badge tone="green">Creator</Badge>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone={e.visibility === "listed" ? "green" : "neutral"}>
+                          {e.visibility === "listed" ? "Listed" : "Draft"}
+                        </Badge>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-3 gap-2 border-y border-subtle py-3">
@@ -222,7 +228,12 @@ export default function HostPage() {
                     return (
                       <tr key={e.id} className={cx("transition-colors hover:bg-elevated", selectedRow && "bg-elevated")}>
                         <td className="px-5 py-4">
-                          <p className="type-section text-[14px] text-ink-primary">{e.title}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="type-section text-[14px] text-ink-primary">{e.title}</p>
+                            <Badge tone={e.visibility === "listed" ? "green" : "neutral"}>
+                              {e.visibility === "listed" ? "Listed" : "Draft"}
+                            </Badge>
+                          </div>
                           <p className="type-mono-micro mt-0.5 uppercase text-ink-muted">{e.dateLabel}</p>
                         </td>
                         <td className="type-data px-5 py-4 text-ink-primary">

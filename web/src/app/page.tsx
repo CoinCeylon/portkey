@@ -3,10 +3,10 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { ChevronDown, Compass, GraduationCap, Music, Repeat, Search, Ticket, X } from "lucide-react";
+import { Compass, GraduationCap, Music, Repeat, Search, Ticket, X } from "lucide-react";
 import { RoleSelection } from "@/app/login/LoginClient";
 import { EventCard } from "@/components/EventCard";
-import { Badge, cx } from "@/components/ui";
+import { Badge, SelectMenu, cx } from "@/components/ui";
 import { minPriceLkr } from "@/lib/data";
 import { useStore } from "@/lib/store";
 
@@ -19,10 +19,10 @@ const CATEGORIES = [
 ] as const;
 
 const TABS = [
-  { id: "all", label: "All shows" },
-  { id: "student", label: "Student access" },
-  { id: "dec", label: "December" },
-  { id: "jan", label: "January" },
+  { id: "all", label: "All" },
+  { id: "student", label: "Student" },
+  { id: "dec", label: "Dec" },
+  { id: "jan", label: "Jan" },
 ] as const;
 
 type CatFilter = (typeof CATEGORIES)[number]["id"];
@@ -35,14 +35,16 @@ export default function EventsPage() {
   const [tab, setTab] = useState<TabFilter>("all");
   const [query, setQuery] = useState("");
 
+  const listedEvents = useMemo(() => events.filter((e) => e.visibility !== "draft"), [events]);
+
   const cities = useMemo(() => {
-    const uniq = Array.from(new Set(events.map((e) => e.city)));
+    const uniq = Array.from(new Set(listedEvents.map((e) => e.city)));
     return ["All", ...uniq];
-  }, [events]);
+  }, [listedEvents]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return events.filter((e) => {
+    return listedEvents.filter((e) => {
       if (cat === "Campus" && e.category !== "Campus") return false;
       if (cat === "Concerts" && e.category !== "Concerts") return false;
       if (cat === "Under 2k" && minPriceLkr(e) >= 2000) return false;
@@ -60,13 +62,13 @@ export default function EventsPage() {
       }
       return true;
     });
-  }, [events, cat, city, tab, query]);
+  }, [listedEvents, cat, city, tab, query]);
 
   // Show minimal shell until localStorage session hydrates so returning users don't flash.
   if (!hydrated) {
     return (
       <div className="mx-auto w-full max-w-[1168px] px-4 py-8 md:px-6">
-        <div className="h-[260px] w-full rounded-control bg-surface" />
+        <div className="h-[260px] w-full rounded-control border border-subtle bg-surface" />
       </div>
     );
   }
@@ -76,15 +78,15 @@ export default function EventsPage() {
     return <RoleSelection />;
   }
 
-  const featured = events[0];
+  const featured = listedEvents[0];
   const locationTitle = city === "All" ? "Sri Lanka" : city;
 
   return (
     <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 md:px-6">
-      {/* Featured Concert Hero Banner (full-bleed on mobile) */}
+      {/* Featured Concert Hero Banner (full-bleed photo + opaque paper placard) */}
       {featured && (
-        <section className="relative -mx-4 overflow-hidden border-b border-subtle sm:mx-0 sm:mt-6 sm:rounded-control sm:border">
-          <div className="relative min-h-[250px] w-full sm:min-h-[300px]">
+        <section className="relative -mx-4 overflow-hidden border-b border-strong sm:mx-0 sm:mt-6 sm:rounded-control sm:border">
+          <div className="relative flex min-h-[280px] w-full items-end p-4 sm:min-h-[320px] sm:p-6">
             <Image
               src={featured.poster}
               alt=""
@@ -93,19 +95,15 @@ export default function EventsPage() {
               sizes="(min-width: 1168px) 1120px, 100vw"
               className="object-cover"
             />
-            <div
-              aria-hidden
-              className="absolute inset-0 bg-[linear-gradient(to_top,#060B18_0%,rgba(6,11,24,0.72)_55%,rgba(6,11,24,0.22)_100%)]"
-            />
-            <div className="relative z-10 flex min-h-[250px] flex-col justify-end p-5 sm:min-h-[300px] sm:p-8">
-              <div className="flex items-center gap-2">
-                <Badge tone="amber">Featured campus night</Badge>
+            <div className="relative z-10 w-full max-w-[500px] rounded-control border border-strong bg-canvas p-4 sm:p-6">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone="amber">Campus headliner</Badge>
                 <span className="type-mono-micro uppercase text-ink-secondary">{featured.dateLabel}</span>
               </div>
-              <h1 className="type-display mt-3 max-w-[540px] sm:text-[42px] sm:leading-[46px]">
+              <h1 className="type-display mt-3 sm:text-[42px] sm:leading-[46px]">
                 Live nights, fair tickets.
               </h1>
-              <p className="type-body mt-2 max-w-[440px] text-ink-secondary">
+              <p className="type-body mt-2 max-w-[420px] text-ink-secondary">
                 One ticket per verified student. Capped resale. Live gate QR.
               </p>
               <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -139,8 +137,8 @@ export default function EventsPage() {
                   className={cx(
                     "flex h-12 w-12 items-center justify-center rounded-full border transition-colors",
                     active
-                      ? "border-accent-orange bg-accent-orange text-ink-on-bright"
-                      : "border-subtle bg-surface text-ink-secondary group-hover:border-strong group-hover:text-ink-primary",
+                      ? "border-strong bg-accent-orange text-ink-on-bright"
+                      : "border-subtle bg-surface text-ink-primary group-hover:border-strong",
                   )}
                 >
                   <Icon size={20} strokeWidth={1.75} />
@@ -161,23 +159,18 @@ export default function EventsPage() {
 
       {/* Location Switcher + Search Row */}
       <section className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="type-body text-ink-secondary">Browsing events in</span>
-          <div className="relative inline-flex items-center">
-            <select
-              aria-label="Filter by location"
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              className="pk-select type-button h-10 rounded-control border border-subtle bg-surface pl-3 pr-8 text-accent-blue focus:border-strong focus:outline-none"
-            >
-              {cities.map((c) => (
-                <option key={c} value={c}>
-                  {c === "All" ? "All Sri Lanka" : c}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-accent-blue" />
-          </div>
+          <SelectMenu
+            variant="inline"
+            ariaLabel="Filter by location"
+            value={city}
+            onChange={setCity}
+            options={cities.map((c) => ({
+              value: c,
+              label: c === "All" ? "All Sri Lanka" : c,
+            }))}
+          />
         </div>
 
         <div className="relative w-full sm:w-72">

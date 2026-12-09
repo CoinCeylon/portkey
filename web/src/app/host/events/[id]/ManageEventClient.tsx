@@ -2,30 +2,40 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
-import { ArrowLeft, Check, ChevronDown, Copy, ExternalLink, Plus, ScanLine, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
-import { Badge, Button, EmptyState, MicroLabel, Price, RulesStrip } from "@/components/ui";
+import { useEffect, useState } from "react";
+import { ArrowLeft, Check, Copy, ExternalLink, Plus, ScanLine, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { Badge, Button, EmptyState, MicroLabel, Price, RulesStrip, SelectMenu } from "@/components/ui";
+import { GATE_OPTIONS, formatGateLabel, type StaffRole } from "@/lib/data";
 import { useStore } from "@/lib/store";
-
-const GATES = ["Gate A", "Gate B", "Main Door", "VIP Gate"] as const;
 
 export function ManageEventClient() {
   const { id } = useParams<{ id: string }>();
   const {
     hydrated,
     session,
+    apiOnline,
     getEvent,
     canManageEvent,
+    refreshEventManagement,
     addEventStaff,
     removeEventStaff,
+    revokeInvitation,
+    updateEventVisibility,
   } = useStore();
 
   const [staffName, setStaffName] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
-  const [gate, setGate] = useState<string>("Gate B");
+  const [gate, setGate] = useState<string>("gate-b");
+  const [role, setRole] = useState<StaffRole>("scanner");
+  const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [justAdded, setJustAdded] = useState<{ name: string; code: string } | null>(null);
+  const [justAdded, setJustAdded] = useState<{ name: string; code: string; email: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!hydrated || session?.role !== "host" || !id) return;
+    void refreshEventManagement(id);
+  }, [hydrated, session?.role, id, refreshEventManagement]);
 
   if (!hydrated) {
     return (
@@ -124,12 +134,19 @@ export function ManageEventClient() {
       setFormError("That email already has scanner access for this event.");
       return;
     }
-    const created = await addEventStaff(event.id, { name: cleanName, email: cleanEmail, gate });
-    if (created) {
-      setJustAdded({ name: created.name, code: created.accessCode });
-      setStaffName("");
-      setStaffEmail("");
-      setFormError(null);
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const created = await addEventStaff(event.id, { name: cleanName, email: cleanEmail, gate, role });
+      if (created) {
+        setJustAdded({ name: created.name, code: created.accessCode, email: created.email });
+        setStaffName("");
+        setStaffEmail("");
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Could not add staff member.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -152,14 +169,25 @@ export function ManageEventClient() {
       {/* Event header */}
       <div className="mt-4 flex flex-col gap-4 border-b border-subtle pb-6 md:flex-row md:items-end md:justify-between">
         <div>
-          <p className="type-mono-micro uppercase text-ink-secondary">{event.dateLabel}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="type-mono-micro uppercase text-ink-secondary">{event.dateLabel}</p>
+            <Badge tone={event.visibility === "listed" ? "green" : "neutral"}>
+              {event.visibility === "listed" ? "Listed publicly" : "Draft · Unlisted"}
+            </Badge>
+          </div>
           <h1 className="type-display mt-1.5">{event.title}</h1>
           <p className="type-body mt-1 text-ink-secondary">{event.venue}</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => void updateEventVisibility(event.id, event.visibility === "listed" ? "draft" : "listed")}
+          >
+            {event.visibility === "listed" ? "Move to draft" : "Publish listing"}
+          </Button>
           <Link
             href={`/events/${event.id}`}
-            className="type-button inline-flex h-11 items-center gap-1.5 rounded-control border border-strong px-4 text-ink-primary hover:bg-elevated md:h-10"
+            className="type-button inline-flex h-11 items-center gap-1.5 rounded-control border border-strong bg-surface px-4 text-ink-primary hover:bg-elevated md:h-10"
           >
             Public page <ExternalLink size={14} />
           </Link>
@@ -172,33 +200,33 @@ export function ManageEventClient() {
         </div>
       </div>
 
-      {/* KPIs */}
-      <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-control border border-subtle bg-surface p-4">
+      {/* Horizontal typographic ledger strip */}
+      <section aria-label="Event ledger totals" className="mt-6 grid grid-cols-2 border-y border-strong bg-surface sm:grid-cols-4">
+        <div className="border-b border-r border-subtle px-4 py-3.5 sm:border-b-0">
           <MicroLabel>Sold</MicroLabel>
-          <p className="mt-1.5 font-mono text-[22px] font-bold tabular-nums text-ink-primary">
-            {totalSold} <span className="text-[14px] font-medium text-ink-muted">/ {totalSupply}</span>
+          <p className="mt-1.5 font-mono text-[20px] font-bold tabular-nums text-ink-primary sm:text-[22px]">
+            {totalSold} <span className="text-[13px] font-medium text-ink-muted">/ {totalSupply}</span>
           </p>
         </div>
-        <div className="rounded-control border border-subtle bg-surface p-4">
+        <div className="border-b border-subtle px-4 py-3.5 sm:border-b-0 sm:border-r">
           <MicroLabel>Primary Revenue</MicroLabel>
           <div className="mt-1.5">
-            <Price lkr={primaryRevLkr} stacked primaryClassName="text-[20px] font-bold" />
+            <Price lkr={primaryRevLkr} stacked primaryClassName="text-[18px] sm:text-[20px] font-bold" />
           </div>
         </div>
-        <div className="rounded-control border border-accent-amber bg-surface p-4">
+        <div className="border-r border-subtle px-4 py-3.5">
           <MicroLabel className="text-accent-amber">Resale Royalties</MicroLabel>
           <div className="mt-1.5">
-            <Price lkr={event.royaltiesLkr} stacked primaryClassName="text-[20px] font-bold text-accent-amber" />
+            <Price lkr={event.royaltiesLkr} stacked primaryClassName="text-[18px] sm:text-[20px] font-bold text-accent-amber" />
           </div>
         </div>
-        <div className="rounded-control border border-subtle bg-surface p-4">
+        <div className="px-4 py-3.5">
           <MicroLabel>Checked In</MicroLabel>
-          <p className="mt-1.5 font-mono text-[22px] font-bold tabular-nums text-ink-primary">
-            {event.checkedIn} <span className="text-[14px] font-medium text-ink-muted">/ {totalSold}</span>
+          <p className="mt-1.5 font-mono text-[20px] font-bold tabular-nums text-ink-primary sm:text-[22px]">
+            {event.checkedIn} <span className="text-[13px] font-medium text-ink-muted">/ {totalSold}</span>
           </p>
         </div>
-      </div>
+      </section>
 
       {/* Main grid: Gate Staff Access (left 7 cols) + Tiers & Rules (right 5 cols) */}
       <div className="mt-8 grid gap-6 lg:grid-cols-12">
@@ -242,7 +270,8 @@ export function ManageEventClient() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="type-section text-[14px]">{st.name}</span>
-                        <Badge tone="amber">{st.gate}</Badge>
+                        <Badge tone="amber">{formatGateLabel(st.gate)}</Badge>
+                        <Badge tone="neutral">{st.role === "registration" ? "Registration" : "Scanner"}</Badge>
                       </div>
                       <p className="type-data mt-0.5 truncate text-[12px] text-ink-muted">{st.email}</p>
                     </div>
@@ -271,9 +300,55 @@ export function ManageEventClient() {
             )}
           </div>
 
+          {/* Pending / historical invitations (from backend staff workflow) */}
+          {(event.invitations?.length ?? 0) > 0 && (
+            <div className="flex flex-col gap-2 border-t border-subtle pt-4">
+              <div className="flex items-center justify-between">
+                <span className="type-micro text-ink-muted">Staff invitations</span>
+                <span className="type-data text-[12px] text-ink-muted">{event.invitations?.length ?? 0} total</span>
+              </div>
+              <ul className="divide-y divide-subtle rounded-control border border-subtle bg-canvas">
+                {event.invitations?.map((inv) => (
+                  <li key={inv.id} className="flex flex-wrap items-center justify-between gap-2 p-3.5">
+                    <div className="min-w-0">
+                      <p className="type-data truncate text-[13px] text-ink-primary">{inv.email}</p>
+                      <p className="type-micro mt-0.5 text-ink-muted">
+                        {inv.role === "registration" ? "Registration" : "Scanner"} · {formatGateLabel(inv.gate)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        tone={
+                          inv.status === "accepted"
+                            ? "green"
+                            : inv.status === "revoked" || inv.status === "expired"
+                              ? "red"
+                              : "amber"
+                        }
+                      >
+                        {inv.status}
+                      </Badge>
+                      {(inv.status === "pending" || inv.status === "sending") && (
+                        <button
+                          type="button"
+                          onClick={() => void revokeInvitation(event.id, inv.id)}
+                          className="type-micro rounded-control border border-subtle px-2.5 py-1 text-status-red hover:border-status-red hover:bg-surface"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* Add staff form */}
           <form onSubmit={handleAddStaff} className="flex flex-col gap-4 border-t border-subtle pt-5">
-            <h3 className="type-section text-[15px]">Grant scanner access</h3>
+            <h3 className="type-section text-[15px]">
+              {apiOnline && event.fromApi ? "Invite door or registration staff" : "Grant scanner access"}
+            </h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1.5">
                 <span className="type-body text-[13px] font-medium">Staff name</span>
@@ -303,26 +378,34 @@ export function ManageEventClient() {
               </label>
             </div>
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <label className="flex flex-1 flex-col gap-1.5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
                 <span className="type-body text-[13px] font-medium">Assigned gate</span>
-                <div className="relative">
-                  <select
-                    value={gate}
-                    onChange={(e) => setGate(e.target.value)}
-                    className="pk-select type-button h-11 w-full rounded-control border border-subtle bg-canvas pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none md:h-10"
-                  >
-                    {GATES.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted" />
-                </div>
-              </label>
-              <Button type="submit" className="sm:w-auto">
-                <Plus size={16} /> Grant scanner access
+                <SelectMenu
+                  ariaLabel="Assigned gate"
+                  value={gate}
+                  onChange={setGate}
+                  options={GATE_OPTIONS.map((g) => ({ value: g.value, label: g.label }))}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <span className="type-body text-[13px] font-medium">Staff role</span>
+                <SelectMenu
+                  ariaLabel="Staff role"
+                  value={role}
+                  onChange={(v) => setRole(v as StaffRole)}
+                  options={[
+                    { value: "scanner", label: "Gate Scanner" },
+                    { value: "registration", label: "Registration Desk" },
+                  ]}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <Button type="submit" disabled={submitting} className="w-full sm:w-auto">
+                <Plus size={16} />
+                {submitting ? "Sending..." : apiOnline && event.fromApi ? "Send staff invite" : "Grant scanner access"}
               </Button>
             </div>
 
@@ -332,7 +415,7 @@ export function ManageEventClient() {
               <div className="flex flex-col gap-2 rounded-control border border-status-green bg-canvas p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <p className="type-body font-medium text-status-green">
-                    Access granted to {justAdded.name}
+                    {apiOnline && event.fromApi ? `Invitation emailed to ${justAdded.email}` : `Access granted to ${justAdded.name}`}
                   </p>
                   <p className="type-data text-[12px] text-ink-secondary">
                     Staff code: <span className="text-ink-primary">{justAdded.code}</span>

@@ -87,7 +87,7 @@ export function GateQrModal({
       className="fixed inset-0 z-50 flex flex-col bg-canvas"
     >
       {/* Top header */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-subtle px-4 md:px-6">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-subtle bg-surface px-4 md:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <span className="type-section truncate">{event.shortTitle}</span>
           <Badge tone="amber">{pass.tierName}</Badge>
@@ -128,12 +128,12 @@ export function GateQrModal({
             </div>
 
             {/* Pure white QR card — minimum 20px quiet zone padding (p-5 = 20px), zero text inside */}
-            <div className="rounded-control bg-qr-paper p-5 sm:p-6">
+            <div className="rounded-control border border-strong bg-qr-paper p-5 sm:p-6">
               <QRCodeSVG
                 value={payload}
                 size={232}
                 bgColor="#FFFFFF"
-                fgColor="#060B18"
+                fgColor="#141413"
                 level="M"
                 marginSize={0}
               />

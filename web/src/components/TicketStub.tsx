@@ -57,7 +57,7 @@ export function TicketStub({
       <div className="flex flex-wrap items-center justify-between gap-3 p-4 md:px-5">
         {pass.status === "active" && (
           <>
-            <span className="type-micro text-ink-muted">Ready for gate</span>
+            <span className="type-mono-micro uppercase text-ink-secondary">Counterfoil · Ready for gate</span>
             <div className="flex w-full items-center gap-2 sm:w-auto">
               <Button variant="outline" className="flex-1 sm:flex-initial" onClick={onResell}>
                 Resell
