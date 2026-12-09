@@ -63,7 +63,7 @@ export function ScanClient() {
         <div className="max-w-[520px]">
           <EmptyState
             title="Scanner sign in required"
-            body="Only an event's creator or authorized door staff can scan tickets at the gate."
+            body="Only an event's creator or authorized door staff can scan tickets at the\u00A0gate."
             action={
               <div className="flex flex-wrap gap-2">
                 <Link

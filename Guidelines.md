@@ -5,7 +5,7 @@
 * Always use semantic tokens below instead of raw hex values.
 * Base spacing grid is strictly 4px / 8px (use explicit px units: 4px, 8px, 12px, 16px, 24px, 32px).
 * Mobile-first responsive PWA layout: design cleanly at 390px width (`0px` horizontal overflow) and scale to 1200px desktop (max content width 1168px).
-* High-contrast paper stamps: pair dark warm-paper ink (`#141413` / `#45433E` / `#5F5C55`) with light paper grounds (`#F6F4EE` / `#FFFFFF` / `#ECE8DF`), and crisp white ink (`#FFFFFF`) on vivid Signal Vermilion (`#D63A1E`), Forest Green (`#146C43`), Warm Amber (`#8A4F00`), and Red (`#B91C1C`) fills for >= 5.5:1 contrast.
+* High-contrast paper stamps: pair dark carbon/slate ink (`#141413` / `#43464D` / `#5A5F6A`) with crisp light paper grounds (`#F6F7F9` / `#FFFFFF` / `#ECEFF4`), and crisp white ink (`#FFFFFF`) on vivid Signal Vermilion (`#D63A1E`), Forest Green (`#146C43`), Warm Amber (`#8A4F00`), and Red (`#B91C1C`) fills for >= 5.5:1 contrast.
 * QR code integrity: Always render carbon-ink QR modules (`#141413`) inside a solid pure white card (`#FFFFFF`) bordered by `1px solid #141413` with at least 20px of empty white padding on all four sides. Keep any countdown bar or helper text strictly outside the white box.
 
 ## 2. STRICTLY FORBIDDEN (DO NOT DO)
@@ -24,21 +24,21 @@ Aesthetic: **Campus Print & Ticket Ledger** — tactile uncoated warm paper stoc
 
 ### Page Canvas & Opaque Surfaces
 
-* `bg-canvas`: `#F6F4EE` — Warm uncoated paper ground across all pages
+* `bg-canvas`: `#F6F7F9` — Crisp archival paper ground across all pages
 * `bg-surface`: `#FFFFFF` — Event cards, ticket stubs, ledger strips, panels
-* `bg-elevated`: `#ECE8DF` — Stone wash active pills, secondary panels, rules strips, table hover rows
+* `bg-elevated`: `#ECEFF4` — Cool slate wash active pills, secondary panels, rules strips, table hover rows
 
 ### Structural Borders
 
-* `border-subtle`: `#DDD8CE` — Default 1px solid hairline frame on cards, nav bars, inputs, and table dividers
+* `border-subtle`: `#DCDFE6` — Default 1px solid hairline frame on cards, nav bars, inputs, and table dividers
 * `border-strong`: `#141413` — Focused inputs, placard frames, outline button borders, ledger rules
-* `border-tearline`: `#B8B1A3` — 1px dashed horizontal tear-line separating ticket stub info from actions
+* `border-tearline`: `#B4BAC7` — 1px dashed horizontal tear-line separating ticket stub info from actions
 
 ### Text Hierarchy (all >= 5.5:1 against canvas & surface)
 
 * `ink-primary`: `#141413` — Carbon ink for headings, event titles, primary prices
-* `ink-secondary`: `#45433E` — Dates, venues, body copy, navigation links
-* `ink-muted`: `#5F5C55` — Secondary converted prices, table headers, inactive tab labels
+* `ink-secondary`: `#43464D` — Dates, venues, body copy, navigation links
+* `ink-muted`: `#5A5F6A` — Secondary converted prices, table headers, inactive tab labels
 * `ink-on-bright`: `#FFFFFF` — White ink strictly inside Signal Vermilion / status solid buttons and overlays
 
 ### Brand & Interactive Accents
@@ -72,9 +72,9 @@ Load Google Fonts via `next/font/google`: `Bricolage Grotesque`, `Schibsted Grot
 ## 5. LAYOUT, BACKEND INTEGRATION & COMPONENT BEHAVIOR
 
 * **Role-First Entry & OTP Login (`/login`)**: Three ruled editorial index rows (`01 Attendee`, `02 Event Organiser`, `03 Gate Scanner`), real 2-step Email -> 6-digit OTP sign-in wired to `/api/v1/auth/otp/*`, plus a collapsible `"Instant preview accounts"` drawer for offline walkthroughs.
-* **Top Nav Bar**: Fixed 56px height, solid `#F6F4EE`, `1px solid #DDD8CE` bottom border, `API connected` / `Offline preview` indicator, segmented `LKR | ADA` toggle, and Account chip.
-* **Mobile Bottom Bar (`<768px`)**: Fixed 60px height + `env(safe-area-inset-bottom)`, solid `#FFFFFF`, `1px solid #DDD8CE` top border, Lucide 18px icons + 11px labels.
-* **Consumer Discovery (`/`)**: Full-bleed featured banner with an opaque `#F6F4EE` editorial placard, 5 circular category buttons (`All`, `Campus`, `Concerts`, `Under 2k`, `Resale`), inline `<SelectMenu>` location switcher, search bar, and 4 concise underline tabs (`All`, `Student`, `Dec`, `Jan`). Only `listed` events appear publicly.
+* **Top Nav Bar**: Fixed 56px height, solid `#F6F7F9`, `1px solid #DCDFE6` bottom border, `API connected` / `Offline preview` indicator, segmented `LKR | ADA` toggle, and Account chip.
+* **Mobile Bottom Bar (`<768px`)**: Fixed 60px height + `env(safe-area-inset-bottom)`, solid `#FFFFFF`, `1px solid #DCDFE6` top border, Lucide 18px icons + 11px labels.
+* **Consumer Discovery (`/`)**: Full-bleed featured banner with an opaque `#F6F7F9` editorial placard, 5 circular category buttons (`All`, `Campus`, `Concerts`, `Under 2k`, `Resale`), inline `<SelectMenu>` location switcher, search bar, and 4 concise underline tabs (`All`, `Student`, `Dec`, `Jan`). Only `listed` events appear publicly.
 * **Organiser Studio (`/host` & `/host/events/[id]`)**: Totals appear in a horizontal typographic ledger strip (`border-y border-strong`). Creators can toggle `Listed` / `Draft` visibility, review `Staff invitations` (revoking pending invites), and invite gate/registration staff on backend gate slugs (`gate-a`, `gate-b`, `north-door`, `main-door`, `vip-gate`, `""`).
 * **Gate Scanner (`/scan`)**: Scoped strictly to creators or invited staff. Includes custom `<SelectMenu>` event selector and `"Accept a staff invitation token"` disclosure wired to `/api/v1/invitations/accept`.
 

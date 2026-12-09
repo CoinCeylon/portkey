@@ -2,23 +2,23 @@
 
 /*
  * PORTKEY — Campus Print & Ticket Ledger design tokens.
- * Warm uncoated ticket-stock paper ground, carbon ink, signal vermilion & forest stamp accents.
+ * Crisp cool archival stock canvas, carbon ink, signal vermilion & forest stamp accents.
  */
 @theme {
   /* Paper & surface hierarchy */
-  --color-canvas: #f6f4ee;
+  --color-canvas: #f6f7f9;
   --color-surface: #ffffff;
-  --color-elevated: #ece8df;
+  --color-elevated: #eceff4;
 
   /* Structural borders */
-  --color-subtle: #ddd8ce;
+  --color-subtle: #dcdfe6;
   --color-strong: #141413;
-  --color-tearline: #b8b1a3;
+  --color-tearline: #b4bac7;
 
   /* Text hierarchy (all >= 5.5:1 against canvas and surface) */
   --color-ink-primary: #141413;
-  --color-ink-secondary: #45433e;
-  --color-ink-muted: #5f5c55;
+  --color-ink-secondary: #43464d;
+  --color-ink-muted: #5a5f6a;
   --color-ink-on-bright: #ffffff;
 
   /* Stamp & interactive accents */
@@ -71,6 +71,7 @@
   font-weight: 400;
   font-size: 14px;
   line-height: 20px;
+  text-wrap: pretty;
 }
 @utility type-button {
   font-family: var(--font-sans);

@@ -35,7 +35,7 @@ export function TicketStub({
             <MicroLabel className="truncate text-ink-secondary">{event.dateLabel}</MicroLabel>
             <span className="type-mono-micro shrink-0 text-ink-muted">#{pass.id}</span>
           </div>
-          <h3 className="type-card-title mt-1 line-clamp-2">{event.title}</h3>
+          <h2 className="type-card-title mt-1 line-clamp-2">{event.title}</h2>
           <p className="type-body mt-1 line-clamp-1 text-[13px] text-ink-secondary">{event.venue}</p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Badge tone={tier?.studentOnly ? "amber" : "neutral"}>{pass.tierName}</Badge>
