@@ -1,0 +1,375 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useState } from "react";
+import { ArrowLeft, Check, Copy, ExternalLink, Plus, ScanLine, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { Badge, Button, EmptyState, MicroLabel, Price, RulesStrip } from "@/components/ui";
+import { useStore } from "@/lib/store";
+
+const GATES = ["Gate A", "Gate B", "Main Door", "VIP Gate"] as const;
+
+export function ManageEventClient() {
+  const { id } = useParams<{ id: string }>();
+  const {
+    hydrated,
+    session,
+    getEvent,
+    canManageEvent,
+    addEventStaff,
+    removeEventStaff,
+  } = useStore();
+
+  const [staffName, setStaffName] = useState("");
+  const [staffEmail, setStaffEmail] = useState("");
+  const [gate, setGate] = useState<string>("Gate B");
+  const [formError, setFormError] = useState<string | null>(null);
+  const [justAdded, setJustAdded] = useState<{ name: string; code: string } | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  if (!hydrated) {
+    return (
+      <div className="mx-auto w-full max-w-[1168px] px-4 py-10 md:px-6">
+        <div className="h-10 w-64 rounded-control bg-surface" />
+      </div>
+    );
+  }
+
+  const event = getEvent(id);
+
+  if (!event) {
+    return (
+      <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
+        <EmptyState
+          title="Event not found"
+          body="This event doesn't exist or was removed."
+          action={
+            <Link href="/host" className="type-button text-accent-blue hover:underline">
+              Back to My Events
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (session?.role !== "host") {
+    return (
+      <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
+        <div className="max-w-[480px]">
+          <EmptyState
+            title="Organizer sign in required"
+            body="Sign in as the event creator to manage staff and scanner access."
+            action={
+              <Link
+                href={`/login?role=host&next=/host/events/${event.id}`}
+                className="type-button inline-flex h-11 items-center justify-center rounded-control bg-accent-orange px-4 text-ink-on-bright hover:bg-accent-orange-hover md:h-10"
+              >
+                Sign in as Event Organizer
+              </Link>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (!canManageEvent(event)) {
+    return (
+      <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
+        <div className="max-w-[540px] rounded-control border border-status-red bg-surface p-6">
+          <div className="flex items-start gap-3">
+            <ShieldAlert size={22} className="mt-0.5 shrink-0 text-status-red" />
+            <div>
+              <h1 className="type-card-title">Access denied</h1>
+              <p className="type-body mt-2 text-ink-secondary">
+                Only <span className="font-medium text-ink-primary">{event.creatorName}</span> (
+                <span className="type-data">{event.creatorEmail}</span>) can manage{" "}
+                <span className="font-medium text-ink-primary">{event.title}</span> or grant door scanner access.
+              </p>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <Link
+                  href="/host"
+                  className="type-button inline-flex h-10 items-center rounded-control border border-strong px-4 text-ink-primary hover:bg-elevated"
+                >
+                  Back to My Events
+                </Link>
+                <Link
+                  href="/login?role=host"
+                  className="type-button inline-flex h-10 items-center rounded-control bg-accent-orange px-4 text-ink-on-bright hover:bg-accent-orange-hover"
+                >
+                  Switch organizer account
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const totalSold = event.tiers.reduce((s, t) => s + t.sold, 0);
+  const totalSupply = event.tiers.reduce((s, t) => s + t.supply, 0);
+  const primaryRevLkr = event.tiers.reduce((s, t) => s + t.sold * t.priceLkr, 0);
+
+  const handleAddStaff = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = staffName.trim();
+    const cleanEmail = staffEmail.trim().toLowerCase();
+    if (!cleanName || !cleanEmail.includes("@")) {
+      setFormError("Enter the staff member's full name and email address.");
+      return;
+    }
+    if (event.staff.some((s) => s.email.toLowerCase() === cleanEmail)) {
+      setFormError("That email already has scanner access for this event.");
+      return;
+    }
+    const created = addEventStaff(event.id, { name: cleanName, email: cleanEmail, gate });
+    if (created) {
+      setJustAdded({ name: created.name, code: created.accessCode });
+      setStaffName("");
+      setStaffEmail("");
+      setFormError(null);
+    }
+  };
+
+  const copyCode = async (staffId: string, code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      /* clipboard optional */
+    }
+    setCopiedId(staffId);
+    window.setTimeout(() => setCopiedId((cur) => (cur === staffId ? null : cur)), 1500);
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 pt-6 md:px-6 md:pt-8">
+      <Link href="/host" className="type-button inline-flex min-h-10 items-center gap-2 text-ink-secondary hover:text-ink-primary">
+        <ArrowLeft size={16} /> My Events
+      </Link>
+
+      {/* Event header */}
+      <div className="mt-4 flex flex-col gap-4 border-b border-subtle pb-6 md:flex-row md:items-end md:justify-between">
+        <div>
+          <p className="type-mono-micro uppercase text-ink-secondary">{event.dateLabel}</p>
+          <h1 className="type-display mt-1.5">{event.title}</h1>
+          <p className="type-body mt-1 text-ink-secondary">{event.venue}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href={`/events/${event.id}`}
+            className="type-button inline-flex h-11 items-center gap-1.5 rounded-control border border-strong px-4 text-ink-primary hover:bg-elevated md:h-10"
+          >
+            Public page <ExternalLink size={14} />
+          </Link>
+          <Link
+            href={`/scan?event=${event.id}`}
+            className="type-button inline-flex h-11 items-center gap-1.5 rounded-control bg-accent-orange px-4 text-ink-on-bright hover:bg-accent-orange-hover md:h-10"
+          >
+            <ScanLine size={16} /> Open Gate Scanner
+          </Link>
+        </div>
+      </div>
+
+      {/* KPIs */}
+      <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-control border border-subtle bg-surface p-4">
+          <MicroLabel>Sold</MicroLabel>
+          <p className="mt-1.5 font-mono text-[22px] font-bold tabular-nums text-ink-primary">
+            {totalSold} <span className="text-[14px] font-medium text-ink-muted">/ {totalSupply}</span>
+          </p>
+        </div>
+        <div className="rounded-control border border-subtle bg-surface p-4">
+          <MicroLabel>Primary Revenue</MicroLabel>
+          <div className="mt-1.5">
+            <Price lkr={primaryRevLkr} stacked primaryClassName="text-[20px] font-bold" />
+          </div>
+        </div>
+        <div className="rounded-control border border-accent-amber bg-surface p-4">
+          <MicroLabel className="text-accent-amber">Resale Royalties</MicroLabel>
+          <div className="mt-1.5">
+            <Price lkr={event.royaltiesLkr} stacked primaryClassName="text-[20px] font-bold text-accent-amber" />
+          </div>
+        </div>
+        <div className="rounded-control border border-subtle bg-surface p-4">
+          <MicroLabel>Checked In</MicroLabel>
+          <p className="mt-1.5 font-mono text-[22px] font-bold tabular-nums text-ink-primary">
+            {event.checkedIn} <span className="text-[14px] font-medium text-ink-muted">/ {totalSold}</span>
+          </p>
+        </div>
+      </div>
+
+      {/* Main grid: Gate Staff Access (left 7 cols) + Tiers & Rules (right 5 cols) */}
+      <div className="mt-8 grid gap-6 lg:grid-cols-12">
+        <section className="flex flex-col gap-5 rounded-control border border-subtle bg-surface p-5 sm:p-6 lg:col-span-7">
+          <div>
+            <h2 className="type-card-title">Gate staff &amp; scanner access</h2>
+            <p className="type-body mt-1 text-ink-secondary">
+              Only you (the event creator) and the authorized staff listed here can scan tickets for {event.shortTitle}.
+            </p>
+          </div>
+
+          {/* Creator permission row */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-subtle bg-canvas p-4">
+            <div className="min-w-0">
+              <p className="type-section flex items-center gap-2 text-[14px]">
+                <ShieldCheck size={16} className="shrink-0 text-status-green" />
+                {event.creatorName}
+              </p>
+              <p className="type-data mt-0.5 truncate text-[12px] text-ink-muted">
+                {event.creatorEmail} · All gates
+              </p>
+            </div>
+            <Badge tone="green">Creator · Full access</Badge>
+          </div>
+
+          {/* Staff roster */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="type-micro text-ink-muted">Authorized scanners</span>
+              <span className="type-data text-[12px] text-ink-muted">{event.staff.length} assigned</span>
+            </div>
+
+            {event.staff.length === 0 ? (
+              <p className="type-body rounded-control border border-subtle bg-canvas p-4 text-[13px] text-ink-muted">
+                No extra door staff added yet. Right now only your creator account can scan tickets at the gate.
+              </p>
+            ) : (
+              <ul className="divide-y divide-subtle rounded-control border border-subtle bg-canvas">
+                {event.staff.map((st) => (
+                  <li key={st.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="type-section text-[14px]">{st.name}</span>
+                        <Badge tone="amber">{st.gate}</Badge>
+                      </div>
+                      <p className="type-data mt-0.5 truncate text-[12px] text-ink-muted">{st.email}</p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => copyCode(st.id, st.accessCode)}
+                        className="type-data inline-flex h-9 items-center gap-1.5 rounded-control border border-subtle bg-surface px-2.5 text-[12px] text-ink-primary hover:border-strong"
+                      >
+                        {copiedId === st.id ? <Check size={13} className="text-status-green" /> : <Copy size={13} />}
+                        {st.accessCode}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Revoke access for ${st.name}`}
+                        onClick={() => removeEventStaff(event.id, st.id)}
+                        className="inline-flex h-9 items-center gap-1 rounded-control border border-subtle px-2.5 text-[12px] font-semibold text-status-red hover:border-status-red hover:bg-surface"
+                      >
+                        <Trash2 size={13} /> Revoke
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Add staff form */}
+          <form onSubmit={handleAddStaff} className="flex flex-col gap-4 border-t border-subtle pt-5">
+            <h3 className="type-section text-[15px]">Grant scanner access</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-1.5">
+                <span className="type-body text-[13px] font-medium">Staff name</span>
+                <input
+                  type="text"
+                  value={staffName}
+                  onChange={(e) => {
+                    setStaffName(e.target.value);
+                    setFormError(null);
+                  }}
+                  placeholder="Sahan Silva"
+                  className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                />
+              </label>
+              <label className="flex flex-col gap-1.5">
+                <span className="type-body text-[13px] font-medium">Staff email</span>
+                <input
+                  type="email"
+                  value={staffEmail}
+                  onChange={(e) => {
+                    setStaffEmail(e.target.value);
+                    setFormError(null);
+                  }}
+                  placeholder="sahan@kln.ac.lk"
+                  className="h-11 rounded-control border border-subtle bg-canvas px-3 font-mono text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <label className="flex flex-1 flex-col gap-1.5">
+                <span className="type-body text-[13px] font-medium">Assigned gate</span>
+                <select
+                  value={gate}
+                  onChange={(e) => setGate(e.target.value)}
+                  className="type-button h-11 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none md:h-10"
+                >
+                  {GATES.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button type="submit" className="sm:w-auto">
+                <Plus size={16} /> Grant scanner access
+              </Button>
+            </div>
+
+            {formError && <p className="type-body text-[13px] text-status-red">{formError}</p>}
+
+            {justAdded && (
+              <div className="flex flex-col gap-2 rounded-control border border-status-green bg-canvas p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="type-body font-medium text-status-green">
+                    Access granted to {justAdded.name}
+                  </p>
+                  <p className="type-data text-[12px] text-ink-secondary">
+                    Staff code: <span className="text-ink-primary">{justAdded.code}</span>
+                  </p>
+                </div>
+                <Link href="/login?role=scan&next=/scan" className="type-button text-accent-blue hover:underline">
+                  Test in Door Staff login →
+                </Link>
+              </div>
+            )}
+          </form>
+        </section>
+
+        {/* Tiers & rules summary */}
+        <aside className="flex flex-col gap-4 rounded-control border border-subtle bg-surface p-5 sm:p-6 lg:col-span-5 lg:self-start">
+          <h2 className="type-card-title">Tiers &amp; rules</h2>
+          <RulesStrip
+            limit={event.rules.limit}
+            limitUnit={event.rules.limitUnit}
+            capPct={event.rules.capPct}
+            royaltyPct={event.rules.royaltyPct}
+          />
+          <ul className="flex flex-col gap-2">
+            {event.tiers.map((t) => (
+              <li key={t.id} className="flex items-center justify-between gap-3 rounded-control border border-subtle bg-canvas p-3">
+                <div>
+                  <p className="type-section flex items-center gap-2 text-[14px]">
+                    {t.name}
+                    {t.studentOnly && <Badge tone="amber">Student</Badge>}
+                  </p>
+                  <p className="type-data mt-0.5 text-[12px] text-ink-muted">
+                    {t.sold} / {t.supply} sold
+                  </p>
+                </div>
+                <Price lkr={t.priceLkr} stacked className="items-end" />
+              </li>
+            ))}
+          </ul>
+        </aside>
+      </div>
+    </div>
+  );
+}

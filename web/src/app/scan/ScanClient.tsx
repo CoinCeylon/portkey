@@ -1,0 +1,294 @@
+"use client";
+
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { Camera, Check, ChevronDown, ShieldAlert, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import { Badge, Button, EmptyState, cx } from "@/components/ui";
+import { useStore, type ScanEntry, type ScanStatus } from "@/lib/store";
+
+export function ScanClient() {
+  const searchParams = useSearchParams();
+  const requestedId = searchParams.get("event");
+
+  const { hydrated, session, events, scans, getScanAuthorization, recordScan } = useStore();
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [verdict, setVerdict] = useState<ScanEntry | null>(null);
+
+  const authorizedEvents = useMemo(
+    () => events.filter((e) => getScanAuthorization(e).allowed),
+    [events, getScanAuthorization],
+  );
+
+  const requestedEvent = useMemo(
+    () => (requestedId ? events.find((e) => e.id === requestedId) : undefined),
+    [events, requestedId],
+  );
+  const requestedDenied = !!requestedEvent && !getScanAuthorization(requestedEvent).allowed;
+
+  const activeEvent = useMemo(() => {
+    if (requestedEvent && getScanAuthorization(requestedEvent).allowed) {
+      return requestedEvent;
+    }
+    if (selectedId) {
+      const found = authorizedEvents.find((e) => e.id === selectedId);
+      if (found) return found;
+    }
+    return authorizedEvents[0];
+  }, [authorizedEvents, requestedEvent, selectedId, getScanAuthorization]);
+
+  const activeAuth = activeEvent ? getScanAuthorization(activeEvent) : { allowed: false };
+  const totalSold = activeEvent?.tiers.reduce((s, t) => s + t.sold, 0) ?? 0;
+
+  useEffect(() => {
+    if (!verdict) return;
+    const t = window.setTimeout(() => setVerdict(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [verdict]);
+
+  if (!hydrated) {
+    return (
+      <div className="mx-auto w-full max-w-[560px] px-4 py-10">
+        <div className="h-96 rounded-control bg-surface" />
+      </div>
+    );
+  }
+
+  if (!session || (session.role !== "scan" && session.role !== "host")) {
+    return (
+      <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
+        <div className="max-w-[520px]">
+          <EmptyState
+            title="Scanner sign in required"
+            body="Only an event's creator or authorized door staff can scan tickets at the gate."
+            action={
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href="/login?role=scan&next=/scan"
+                  className="type-button inline-flex h-11 items-center justify-center rounded-control bg-accent-orange px-4 text-ink-on-bright hover:bg-accent-orange-hover md:h-10"
+                >
+                  Sign in as Door Staff
+                </Link>
+                <Link
+                  href="/login?role=host&next=/scan"
+                  className="type-button inline-flex h-11 items-center justify-center rounded-control border border-strong px-4 text-ink-primary hover:bg-elevated md:h-10"
+                >
+                  Sign in as Event Creator
+                </Link>
+              </div>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (authorizedEvents.length === 0) {
+    return (
+      <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
+        <div className="max-w-[540px] rounded-control border border-subtle bg-surface p-6">
+          <div className="flex items-start gap-3">
+            <ShieldAlert size={22} className="mt-0.5 shrink-0 text-accent-amber" />
+            <div>
+              <h1 className="type-card-title">No events assigned to scan</h1>
+              <p className="type-body mt-2 text-ink-secondary">
+                Signed in as <span className="font-medium text-ink-primary">{session.name}</span> ({session.email}).
+                Only the creator of an event or staff granted access in <span className="font-medium text-ink-primary">Manage Event</span> can open its gate scanner.
+              </p>
+              <div className="mt-5 flex flex-wrap gap-2">
+                <Link
+                  href="/login?role=scan"
+                  className="type-button inline-flex h-10 items-center rounded-control bg-accent-orange px-4 text-ink-on-bright hover:bg-accent-orange-hover"
+                >
+                  Switch staff account
+                </Link>
+                <Link
+                  href="/host"
+                  className="type-button inline-flex h-10 items-center rounded-control border border-strong px-4 text-ink-primary hover:bg-elevated"
+                >
+                  Organizer events
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const trigger = (status: ScanStatus) => {
+    if (!activeEvent) return;
+    const entry = recordScan(activeEvent.id, status, activeAuth.gate);
+    setVerdict(entry);
+  };
+
+  return (
+    <div className="mx-auto flex w-full max-w-[1168px] flex-col items-center px-4 pb-16 pt-5 md:px-6 md:pt-8">
+      {requestedDenied && requestedEvent && (
+        <div
+          role="alert"
+          className="mb-4 flex w-full max-w-[560px] items-start gap-3 rounded-control border border-status-red bg-surface p-4 text-status-red"
+        >
+          <ShieldAlert size={18} className="mt-0.5 shrink-0" />
+          <p className="type-body text-[13px]">
+            You don&apos;t have permission to scan <span className="font-semibold">{requestedEvent.title}</span>. Only{" "}
+            {requestedEvent.creatorName} or staff added in Manage Event can scan it.
+          </p>
+        </div>
+      )}
+
+      {/* Compact top bar */}
+      <div className="flex w-full max-w-[560px] flex-col gap-3 border-b border-subtle pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="relative min-w-0 flex-1">
+            <select
+              aria-label="Select authorized event to scan"
+              value={activeEvent?.id ?? ""}
+              onChange={(e) => setSelectedId(e.target.value)}
+              className="type-button h-11 w-full appearance-none rounded-control border border-subtle bg-elevated pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none md:h-10"
+            >
+              {authorizedEvents.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.shortTitle}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+          </div>
+
+          <div className="type-data inline-flex h-11 shrink-0 items-center gap-2 rounded-control border border-subtle bg-surface px-3 text-ink-primary md:h-10">
+            <span className="h-2 w-2 rounded-full bg-status-green" aria-hidden />
+            {activeEvent?.checkedIn ?? 0} / {totalSold} in
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="type-body flex items-center gap-1.5 text-[12px] text-ink-secondary">
+            <ShieldCheck size={14} className="text-status-green" />
+            {activeAuth.badge} · {activeAuth.gate}
+          </span>
+          <Badge tone="green">Verified access</Badge>
+        </div>
+      </div>
+
+      {/* Viewfinder container */}
+      <div className="relative mt-5 flex aspect-square w-full max-w-[340px] flex-col items-center justify-center rounded-control border border-subtle bg-surface p-6 sm:max-w-[380px] sm:p-8">
+        <span aria-hidden className="absolute left-5 top-5 h-7 w-7 border-l-2 border-t-2 border-ink-primary sm:left-6 sm:top-6" />
+        <span aria-hidden className="absolute right-5 top-5 h-7 w-7 border-r-2 border-t-2 border-ink-primary sm:right-6 sm:top-6" />
+        <span aria-hidden className="absolute bottom-5 left-5 h-7 w-7 border-b-2 border-l-2 border-ink-primary sm:bottom-6 sm:left-6" />
+        <span aria-hidden className="absolute bottom-5 right-5 h-7 w-7 border-b-2 border-r-2 border-ink-primary sm:bottom-6 sm:right-6" />
+
+        <div className="flex flex-col items-center gap-2 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-control border border-strong bg-elevated text-ink-secondary">
+            <Camera size={22} />
+          </span>
+          <p className="type-section mt-1 text-[14px] text-ink-primary">
+            {activeAuth.gate === "All gates" ? "Gate A" : activeAuth.gate} · Ready
+          </p>
+          <p className="type-body text-[13px] text-ink-muted">Hold attendee&apos;s live QR inside the frame</p>
+        </div>
+      </div>
+
+      {/* 3 demo trigger buttons */}
+      <div className="mt-4 grid w-full max-w-[560px] grid-cols-1 gap-2 sm:grid-cols-3">
+        <Button variant="outline" className="whitespace-nowrap px-3" onClick={() => trigger("valid")}>
+          Simulate Valid
+        </Button>
+        <Button variant="outline" className="whitespace-nowrap px-3" onClick={() => trigger("used")}>
+          Simulate Already Used
+        </Button>
+        <Button variant="outline" className="whitespace-nowrap px-3" onClick={() => trigger("expired")}>
+          Simulate Expired QR
+        </Button>
+      </div>
+
+      {/* Last 5 scans */}
+      <section className="mt-6 w-full max-w-[560px] rounded-control border border-subtle bg-surface">
+        <div className="flex items-center justify-between border-b border-subtle px-4 py-3">
+          <span className="type-micro text-ink-muted">Recent scans</span>
+          <span className="type-micro text-ink-muted">
+            {activeAuth.gate === "All gates" ? "Gate A" : activeAuth.gate}
+          </span>
+        </div>
+        <ul className="divide-y divide-subtle">
+          {scans.map((s) => (
+            <li key={s.id} className="type-data flex items-center justify-between gap-3 px-4 py-3">
+              <div className="flex items-center gap-3">
+                <span
+                  aria-hidden
+                  className={cx(
+                    "h-2 w-2 rounded-full",
+                    s.status === "valid" && "bg-status-green",
+                    s.status === "used" && "bg-status-red",
+                    s.status === "expired" && "bg-accent-amber",
+                  )}
+                />
+                <span className="text-ink-primary">#{s.passId}</span>
+                <span className="text-ink-muted">{s.time}</span>
+              </div>
+              <span
+                className={cx(
+                  "text-[12px]",
+                  s.status === "valid" && (s.synced ? "text-status-green" : "text-accent-amber"),
+                  s.status === "used" && "text-status-red",
+                  s.status === "expired" && "text-accent-amber",
+                )}
+              >
+                {s.status === "valid"
+                  ? s.synced
+                    ? "Redeemed · Synced"
+                    : "Syncing"
+                  : s.status === "used"
+                    ? "Duplicate · Blocked"
+                    : "Expired · Retry"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {/* Full-screen Verdict Overlay */}
+      {verdict && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Scan verdict"
+          onClick={() => setVerdict(null)}
+          className={cx(
+            "fixed inset-0 z-50 flex cursor-pointer flex-col items-center justify-center p-6 text-center",
+            verdict.status === "valid" && "bg-status-green text-ink-on-bright",
+            verdict.status === "used" && "bg-status-red text-white",
+            verdict.status === "expired" && "bg-accent-amber text-ink-on-bright",
+          )}
+        >
+          {verdict.status === "valid" && (
+            <>
+              <Check size={72} strokeWidth={2.5} />
+              <p className="mt-4 font-display text-[44px] font-bold leading-[48px] tracking-[-0.02em]">Valid</p>
+              <p className="type-section mt-3 text-ink-on-bright">Student GA · Admit 1</p>
+              <p className="type-data mt-2 text-ink-on-bright">
+                #{verdict.passId} · {verdict.gate}
+              </p>
+            </>
+          )}
+          {verdict.status === "used" && (
+            <>
+              <X size={72} strokeWidth={2.5} />
+              <p className="mt-4 font-display text-[44px] font-bold leading-[48px] tracking-[-0.02em]">Already used</p>
+              <p className="type-section mt-3 text-white">First scanned at 19:42 · {verdict.gate}</p>
+              <p className="type-data mt-2 text-white">#{verdict.passId}</p>
+            </>
+          )}
+          {verdict.status === "expired" && (
+            <>
+              <TriangleAlert size={72} strokeWidth={2.25} />
+              <p className="mt-4 font-display text-[44px] font-bold leading-[48px] tracking-[-0.02em]">QR expired</p>
+              <p className="type-section mt-3 text-ink-on-bright">Ask attendee to show live screen</p>
+            </>
+          )}
+          <p className="type-micro mt-10">Tap anywhere to dismiss</p>
+        </div>
+      )}
+    </div>
+  );
+}
