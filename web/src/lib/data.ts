@@ -1,5 +1,5 @@
 /**
- * Demo data (guidelines §7). Frontend-only mock — no chain calls.
+ * Demo data & account presets for Portkey. Frontend-only state — no chain calls.
  * Prices are stored in LKR; ADA is derived at the display rate.
  */
 
@@ -33,6 +33,15 @@ export type Rules = {
   royaltyPct: number;
 };
 
+export type StaffMember = {
+  id: string;
+  name: string;
+  email: string;
+  gate: string;
+  accessCode: string;
+  addedAt: string;
+};
+
 export type EventItem = {
   id: string;
   title: string;
@@ -43,6 +52,11 @@ export type EventItem = {
   category: Category;
   poster: string;
   description: string;
+  creatorId: string;
+  creatorName: string;
+  creatorEmail: string;
+  doorsNote?: string;
+  staff: StaffMember[];
   tiers: Tier[];
   rules: Rules;
   resale: Listing[];
@@ -77,11 +91,25 @@ export const SEED_EVENTS: EventItem[] = [
     shortTitle: "Kelaniya Night '26",
     dateLabel: "SAT 19 DEC · 19:00",
     venue: "FCT Auditorium, Univ. of Kelaniya",
-    city: "Gampaha",
+    city: "Kelaniya",
     category: "Campus",
     poster: "/posters/kelaniya.jpg",
     description:
       "The faculty's end-of-year night. Four campus bands, one headliner, and the big tree lit up till late. Student tickets are capped at one per verified student.",
+    creatorId: "org-kelaniya",
+    creatorName: "FCT Student Union",
+    creatorEmail: "host@kln.ac.lk",
+    doorsNote: "Doors 18:15 · Live phone QR only (screenshots won't scan)",
+    staff: [
+      {
+        id: "st-k1",
+        name: "Nimal Perera",
+        email: "nimal@staff.kln.ac.lk",
+        gate: "Gate A",
+        accessCode: "KLN-GATEA",
+        addedAt: "Assigned",
+      },
+    ],
     tiers: [
       { id: "student-ga", name: "Student GA", priceLkr: 1500, supply: 150, sold: 128, studentOnly: true },
       { id: "general", name: "General", priceLkr: 2500, supply: 50, sold: 44 },
@@ -106,6 +134,11 @@ export const SEED_EVENTS: EventItem[] = [
     poster: "/posters/colombo.jpg",
     description:
       "Three local acts in the Park Street courtyard. Loud guitars, late finish. Early Entry sold out — resale is open at capped prices.",
+    creatorId: "org-parkstreet",
+    creatorName: "Park Street Live",
+    creatorEmail: "bookings@parkstreet.lk",
+    doorsNote: "Doors 20:30 · 18+ Courtyard Stage",
+    staff: [],
     tiers: [
       { id: "early-entry", name: "Early Entry", priceLkr: 3500, supply: 80, sold: 80 },
       { id: "general", name: "General", priceLkr: 4500, supply: 200, sold: 180 },
@@ -129,6 +162,11 @@ export const SEED_EVENTS: EventItem[] = [
     poster: "/posters/mora.jpg",
     description:
       "Acoustic sets at the Open Air Theatre as the sun goes down. Bring a mat. Resale is locked to face value.",
+    creatorId: "org-kelaniya",
+    creatorName: "FCT & Mora Music Soc",
+    creatorEmail: "host@kln.ac.lk",
+    doorsNote: "Doors 17:45 · Open lawn seating",
+    staff: [],
     tiers: [
       { id: "student-ga", name: "Student GA", priceLkr: 1200, supply: 120, sold: 90, studentOnly: true },
       { id: "alumni", name: "Alumni", priceLkr: 2000, supply: 60, sold: 30 },
@@ -186,6 +224,47 @@ export const WALLETS = [
 ] as const;
 
 export type WalletId = (typeof WALLETS)[number]["id"];
+
+export const ATTENDEE_PRESETS = [
+  {
+    id: "stu-kasun",
+    name: "Kasun Perera",
+    email: "kasun@stu.cmb.ac.lk",
+    label: "Verified Student · stu.cmb.ac.lk",
+    walletId: "1am" as WalletId,
+    verified: true,
+  },
+  {
+    id: "con-amaya",
+    name: "Amaya Fernando",
+    email: "amaya@gmail.com",
+    label: "Concertgoer · General tickets",
+    walletId: "lace" as WalletId,
+    verified: false,
+  },
+] as const;
+
+export const ORGANIZER_PRESETS = [
+  {
+    id: "org-kelaniya",
+    name: "FCT Student Union",
+    email: "host@kln.ac.lk",
+    label: "Owns Kelaniya Night '26 & Mora Unplugged",
+    walletId: "lace" as WalletId,
+  },
+  {
+    id: "org-parkstreet",
+    name: "Park Street Live",
+    email: "bookings@parkstreet.lk",
+    label: "Owns Colombo Underground: Park Street",
+    walletId: "eternl" as WalletId,
+  },
+] as const;
+
+export function isUniversityEmail(email: string) {
+  const domain = email.trim().toLowerCase().split("@")[1];
+  return !!domain && STUDENT_DOMAINS.includes(domain);
+}
 
 export function minPriceLkr(e: EventItem) {
   return Math.min(...e.tiers.map((t) => t.priceLkr));

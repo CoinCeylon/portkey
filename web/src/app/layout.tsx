@@ -33,12 +33,13 @@ export const viewport: Viewport = {
   themeColor: "#060B18",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${fraunces.variable} ${jakarta.variable} ${jetbrains.variable} h-full`}>
-      <body className="flex min-h-full flex-col pb-[60px] pt-14 md:pb-0">
+      <body className="flex min-h-full flex-col pb-[calc(60px+env(safe-area-inset-bottom))] pt-14 md:pb-0">
         <StoreProvider>
           <TopNav />
           <main className="flex flex-1 flex-col">{children}</main>

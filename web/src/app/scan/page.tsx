@@ -1,12 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { Camera, Check, ChevronDown, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, EmptyState, cx } from "@/components/ui";
 import { useStore, type ScanEntry, type ScanStatus } from "@/lib/store";
 
 export default function ScanPage() {
-  const { role, setRole, events, scans, recordScan } = useStore();
+  const { role, events, scans, recordScan } = useStore();
   const [eventId, setEventId] = useState(events[0]?.id ?? "kelaniya-night-26");
   const [verdict, setVerdict] = useState<ScanEntry | null>(null);
 
@@ -27,7 +28,14 @@ export default function ScanPage() {
           <EmptyState
             title="Scanner access required"
             body="Switch to the Scan demo role to check rotating gate passes and inspect live check-in verdicts."
-            action={<Button onClick={() => setRole("scan")}>Switch to Scan view</Button>}
+            action={
+              <Link
+                href="/login?role=scan&next=/scan"
+                className="type-button inline-flex h-10 items-center justify-center rounded-control bg-accent-orange px-4 text-ink-on-bright hover:bg-accent-orange-hover"
+              >
+                Sign in as Door Staff
+              </Link>
+            }
           />
         </div>
       </div>

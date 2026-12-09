@@ -17,11 +17,21 @@ import {
   randomHex,
   type EventItem,
   type Pass,
+  type StaffMember,
   type WalletId,
 } from "./data";
 import type { Currency } from "./format";
 
 export type Role = "attendee" | "host" | "scan";
+
+export type UserSession = {
+  id: string;
+  role: Role;
+  name: string;
+  email: string;
+  gate?: string;
+  staffCode?: string;
+};
 
 export type Wallet = { id: WalletId; short: string; tag: string };
 
@@ -30,13 +40,21 @@ export type ScanEntry = {
   id: string;
   passId: string;
   time: string;
+  gate: string;
   status: ScanStatus;
   synced: boolean;
 };
 
+export type ScanAuth = {
+  allowed: boolean;
+  badge?: "Event creator" | "Authorized staff";
+  gate?: string;
+};
+
 type Persisted = {
   currency: Currency;
-  role: Role;
+  session: UserSession | null;
+  guestBrowsing: boolean;
   wallet: Wallet | null;
   verified: boolean;
   events: EventItem[];
@@ -52,13 +70,16 @@ type BuyInput = {
 };
 
 type Store = Persisted & {
+  role: Role;
   hydrated: boolean;
   scans: ScanEntry[];
   walletModalOpen: boolean;
   verifyOpen: boolean;
   setCurrency: (c: Currency) => void;
-  setRole: (r: Role) => void;
   setVerified: (v: boolean) => void;
+  loginAs: (session: UserSession, opts?: { walletId?: WalletId; verified?: boolean }) => void;
+  continueAsGuest: () => void;
+  logout: () => void;
   connect: (id: WalletId) => void;
   disconnect: () => void;
   openWalletModal: (then?: () => void) => void;
@@ -66,19 +87,24 @@ type Store = Persisted & {
   openVerify: () => void;
   closeVerify: () => void;
   getEvent: (id: string) => EventItem | undefined;
+  canManageEvent: (event: EventItem) => boolean;
+  getScanAuthorization: (event: EventItem) => ScanAuth;
+  addEventStaff: (eventId: string, input: { name: string; email: string; gate: string }) => StaffMember | null;
+  removeEventStaff: (eventId: string, staffId: string) => void;
   buy: (input: BuyInput) => Pass[];
   listPass: (passId: string, priceLkr: number) => void;
   keepPass: (passId: string) => void;
   addEvent: (e: EventItem) => void;
-  recordScan: (eventId: string, status: ScanStatus) => ScanEntry;
+  recordScan: (eventId: string, status: ScanStatus, gateLabel?: string) => ScanEntry;
   resetDemo: () => void;
 };
 
-const STORAGE_KEY = "portkey:v1";
+const STORAGE_KEY = "portkey:v2";
 
 const DEFAULTS: Persisted = {
   currency: "LKR",
-  role: "attendee",
+  session: null,
+  guestBrowsing: false,
   wallet: null,
   verified: false,
   events: SEED_EVENTS,
@@ -87,16 +113,22 @@ const DEFAULTS: Persisted = {
 };
 
 const SEED_SCANS: ScanEntry[] = [
-  { id: "s4", passId: "PK-0476", time: "19:41:52", status: "valid", synced: true },
-  { id: "s3", passId: "PK-0451", time: "19:41:07", status: "valid", synced: true },
-  { id: "s2", passId: "PK-0399", time: "19:40:33", status: "used", synced: true },
-  { id: "s1", passId: "PK-0388", time: "19:39:58", status: "valid", synced: true },
+  { id: "s4", passId: "PK-0476", time: "19:41:52", gate: "Gate A", status: "valid", synced: true },
+  { id: "s3", passId: "PK-0451", time: "19:41:07", gate: "Gate A", status: "valid", synced: true },
+  { id: "s2", passId: "PK-0399", time: "19:40:33", gate: "Gate A", status: "used", synced: true },
+  { id: "s1", passId: "PK-0388", time: "19:39:58", gate: "Gate A", status: "valid", synced: true },
 ];
 
 const StoreContext = createContext<Store | null>(null);
 
 function nowTime() {
   return new Date().toLocaleTimeString("en-GB", { hour12: false });
+}
+
+function walletFromId(id: WalletId): Wallet {
+  const w = WALLETS.find((x) => x.id === id)!;
+  const tags: Record<WalletId, string> = { lace: "3b9c", "1am": "8f4a", eternl: "e21d" };
+  return { id, short: w.short, tag: tags[id] };
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -107,7 +139,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [verifyOpen, setVerifyOpen] = useState(false);
   const afterConnect = useRef<(() => void) | null>(null);
 
-  // Load persisted demo state once on the client.
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -133,9 +164,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const connect = useCallback(
     (id: WalletId) => {
-      const w = WALLETS.find((x) => x.id === id)!;
-      const tags: Record<WalletId, string> = { lace: "3b9c", "1am": "8f4a", eternl: "e21d" };
-      patch({ wallet: { id, short: w.short, tag: tags[id] } });
+      patch({ wallet: walletFromId(id) });
       setWalletModalOpen(false);
       const cb = afterConnect.current;
       afterConnect.current = null;
@@ -144,10 +173,114 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [patch],
   );
 
+  const loginAs = useCallback(
+    (session: UserSession, opts?: { walletId?: WalletId; verified?: boolean }) => {
+      patch((s) => ({
+        session,
+        guestBrowsing: false,
+        wallet: opts?.walletId ? walletFromId(opts.walletId) : session.role === "scan" ? null : s.wallet,
+        verified: opts?.verified !== undefined ? opts.verified : session.role === "attendee" ? s.verified : false,
+      }));
+    },
+    [patch],
+  );
+
   const stateRef = useRef(state);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+
+  const canManageEvent = useCallback(
+    (event: EventItem) => {
+      const s = state.session;
+      if (!s || s.role !== "host") return false;
+      return (
+        event.creatorId === s.id ||
+        event.creatorEmail.toLowerCase() === s.email.trim().toLowerCase()
+      );
+    },
+    [state.session],
+  );
+
+  const getScanAuthorization = useCallback(
+    (event: EventItem): ScanAuth => {
+      const s = state.session;
+      if (!s) return { allowed: false };
+      if (
+        s.role === "host" &&
+        (event.creatorId === s.id || event.creatorEmail.toLowerCase() === s.email.trim().toLowerCase())
+      ) {
+        return { allowed: true, badge: "Event creator", gate: "All gates" };
+      }
+      if (s.role === "scan" || s.role === "host") {
+        const emailLower = s.email.trim().toLowerCase();
+        const codeUpper = s.staffCode?.trim().toUpperCase();
+        const match = event.staff.find(
+          (st) =>
+            (emailLower && st.email.toLowerCase() === emailLower) ||
+            (codeUpper && st.accessCode.toUpperCase() === codeUpper),
+        );
+        if (match) {
+          return { allowed: true, badge: "Authorized staff", gate: match.gate };
+        }
+      }
+      return { allowed: false };
+    },
+    [state.session],
+  );
+
+  const addEventStaff = useCallback(
+    (eventId: string, input: { name: string; email: string; gate: string }): StaffMember | null => {
+      const currentSession = stateRef.current.session;
+      const target = stateRef.current.events.find((e) => e.id === eventId);
+      if (
+        !currentSession ||
+        currentSession.role !== "host" ||
+        !target ||
+        (target.creatorId !== currentSession.id &&
+          target.creatorEmail.toLowerCase() !== currentSession.email.trim().toLowerCase())
+      ) {
+        return null;
+      }
+
+      const member: StaffMember = {
+        id: `st-${randomHex(6)}`,
+        name: input.name.trim(),
+        email: input.email.trim().toLowerCase(),
+        gate: input.gate.trim() || "Gate A",
+        accessCode: `PK-${randomHex(4).toUpperCase()}`,
+        addedAt: "Just now",
+      };
+
+      setState((s) => ({
+        ...s,
+        events: s.events.map((e) => (e.id === eventId ? { ...e, staff: [...e.staff, member] } : e)),
+      }));
+      return member;
+    },
+    [],
+  );
+
+  const removeEventStaff = useCallback((eventId: string, staffId: string) => {
+    setState((s) => {
+      const target = s.events.find((e) => e.id === eventId);
+      const sess = s.session;
+      if (
+        !sess ||
+        sess.role !== "host" ||
+        !target ||
+        (target.creatorId !== sess.id && target.creatorEmail.toLowerCase() !== sess.email.trim().toLowerCase())
+      ) {
+        return s;
+      }
+      return {
+        ...s,
+        events: s.events.map((e) =>
+          e.id === eventId ? { ...e, staff: e.staff.filter((st) => st.id !== staffId) } : e,
+        ),
+      };
+    });
+  }, []);
 
   const buy = useCallback((input: BuyInput) => {
     const current = stateRef.current.events.find((e) => e.id === input.eventId);
@@ -229,7 +362,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const validScanSeq = useRef(482);
 
-  const recordScan = useCallback((eventId: string, status: ScanStatus) => {
+  const recordScan = useCallback((eventId: string, status: ScanStatus, gateLabel?: string) => {
     const passId =
       status === "valid"
         ? `PK-${String(validScanSeq.current++).padStart(4, "0")}`
@@ -240,6 +373,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       id: randomHex(8),
       passId,
       time: nowTime(),
+      gate: gateLabel && gateLabel !== "All gates" ? gateLabel : "Gate A",
       status,
       synced: status !== "valid",
     };
@@ -249,7 +383,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ...s,
         events: s.events.map((e) => (e.id === eventId ? { ...e, checkedIn: e.checkedIn + 1 } : e)),
       }));
-      // Simulate the batched on-chain redemption settling later.
       setTimeout(() => {
         setScans((list) => list.map((x) => (x.id === entry.id ? { ...x, synced: true } : x)));
       }, 4000);
@@ -260,13 +393,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Store>(
     () => ({
       ...state,
+      role: state.session?.role ?? "attendee",
       hydrated,
       scans,
       walletModalOpen,
       verifyOpen,
       setCurrency: (currency) => patch({ currency }),
-      setRole: (role) => patch({ role }),
       setVerified: (verified) => patch({ verified }),
+      loginAs,
+      continueAsGuest: () => patch({ session: null, guestBrowsing: true }),
+      logout: () => patch({ session: null, guestBrowsing: false, wallet: null }),
       connect,
       disconnect: () => patch({ wallet: null }),
       openWalletModal: (then) => {
@@ -280,6 +416,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       openVerify: () => setVerifyOpen(true),
       closeVerify: () => setVerifyOpen(false),
       getEvent: (id) => state.events.find((e) => e.id === id),
+      canManageEvent,
+      getScanAuthorization,
+      addEventStaff,
+      removeEventStaff,
       buy,
       listPass,
       keepPass,
@@ -291,7 +431,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setScans(SEED_SCANS);
       },
     }),
-    [state, hydrated, scans, walletModalOpen, verifyOpen, patch, connect, buy, listPass, keepPass, recordScan],
+    [
+      state,
+      hydrated,
+      scans,
+      walletModalOpen,
+      verifyOpen,
+      patch,
+      loginAs,
+      connect,
+      canManageEvent,
+      getScanAuthorization,
+      addEventStaff,
+      removeEventStaff,
+      buy,
+      listPass,
+      keepPass,
+      recordScan,
+    ],
   );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

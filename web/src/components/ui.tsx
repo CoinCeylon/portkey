@@ -80,7 +80,7 @@ export function Price({
   return (
     <span className={cx(stacked ? "flex flex-col" : "inline-flex items-baseline gap-2", className)}>
       <span className={cx("type-data", primaryClassName)}>{formatPrice(lkr, currency)}</span>
-      <span className="type-micro normal-case tracking-normal text-ink-muted">{formatAlt(lkr, currency)}</span>
+      <span className="type-mono-micro text-ink-muted">{formatAlt(lkr, currency)}</span>
     </span>
   );
 }
@@ -217,7 +217,7 @@ export function Drawer({
 /* ───────── Misc ───────── */
 
 export function MicroLabel({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={cx("type-micro text-ink-muted", className)}>{children}</p>;
+  return <p className={cx("type-mono-micro uppercase text-ink-muted", className)}>{children}</p>;
 }
 
 export function RulesStrip({ limit, limitUnit, capPct, royaltyPct }: { limit: number; limitUnit: string; capPct: number; royaltyPct: number }) {

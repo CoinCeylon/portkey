@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ChevronDown, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { CreateEventDrawer } from "@/components/CreateEventDrawer";
@@ -7,7 +8,7 @@ import { Badge, Button, EmptyState, MicroLabel, Price, cx } from "@/components/u
 import { useStore } from "@/lib/store";
 
 export default function HostPage() {
-  const { role, setRole, events } = useStore();
+  const { role, events } = useStore();
   const [scope, setScope] = useState<string>("kelaniya-night-26");
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -36,7 +37,14 @@ export default function HostPage() {
           <EmptyState
             title="Host access required"
             body="Switch to the Host demo role to manage events, monitor primary sales, and inspect resale royalties."
-            action={<Button onClick={() => setRole("host")}>Switch to Host view</Button>}
+            action={
+              <Link
+                href="/login?role=host&next=/host"
+                className="type-button inline-flex h-10 items-center justify-center rounded-control bg-accent-orange px-4 text-ink-on-bright hover:bg-accent-orange-hover"
+              >
+                Sign in as Event Organizer
+              </Link>
+            }
           />
         </div>
       </div>

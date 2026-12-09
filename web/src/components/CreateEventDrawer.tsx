@@ -21,7 +21,7 @@ const INITIAL_TIERS: TierDraft[] = [
 ];
 
 export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { addEvent } = useStore();
+  const { addEvent, session } = useStore();
   const [title, setTitle] = useState("");
   const [dateLabel, setDateLabel] = useState("SAT 16 JAN · 19:30");
   const [venue, setVenue] = useState("");
@@ -104,6 +104,10 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
       description:
         description.trim() ||
         "Campus and live room night published on Portkey. Student caps and resale rules are enforced automatically.",
+      creatorId: session?.id ?? "org-kelaniya",
+      creatorName: session?.name ?? "Organizer",
+      creatorEmail: session?.email ?? "host@portkey.lk",
+      staff: [],
       tiers: parsedTiers,
       rules: {
         limit: Math.max(1, Math.round(Number(limit) || 1)),
