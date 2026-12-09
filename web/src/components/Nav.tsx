@@ -28,7 +28,7 @@ function useNavItems(): NavItem[] {
   return useMemo(() => {
     if (session?.role === "host") {
       return [
-        { href: "/host", label: "My Events", mobileLabel: "Events", icon: LayoutDashboard },
+        { href: "/host", label: "Organiser", mobileLabel: "Events", icon: LayoutDashboard },
         { href: "/scan", label: "Scanner", mobileLabel: "Scan", icon: ScanLine },
         { href: "/", label: "Explore", mobileLabel: "Explore", icon: Compass },
         { href: "/passes", label: "Passes", mobileLabel: "Passes", icon: Ticket },
@@ -56,8 +56,7 @@ export function Wordmark({ className }: { className?: string }) {
   return (
     <Link
       href="/"
-      className={cx("font-display text-[20px] font-bold leading-none tracking-[-0.02em] text-ink-primary", className)}
-      style={{ fontVariationSettings: '"SOFT" 0, "opsz" 72' }}
+      className={cx("font-display text-[20px] font-extrabold leading-none tracking-[-0.03em] text-ink-primary", className)}
     >
       PORTKEY<span className="text-accent-orange">.</span>
     </Link>
@@ -76,7 +75,7 @@ function DesktopLinks({ pathname }: { pathname: string | null }) {
             href={n.href}
             className={cx(
               "type-button flex items-center border-b-2 px-3 pt-0.5 transition-colors",
-              active ? "border-accent-blue text-ink-primary" : "border-transparent text-ink-muted hover:text-ink-secondary",
+              active ? "border-strong text-ink-primary" : "border-transparent text-ink-secondary hover:text-ink-primary",
             )}
           >
             {n.label}
@@ -94,7 +93,7 @@ function ActiveDesktopLinks() {
 export function CurrencyToggle() {
   const { currency, setCurrency } = useStore();
   return (
-    <div role="group" aria-label="Display currency" className="flex rounded-control border border-subtle bg-surface p-0.5">
+    <div role="group" aria-label="Display currency" className="flex rounded-control border border-subtle bg-elevated p-0.5">
       {(["LKR", "ADA"] as const).map((c) => (
         <button
           key={c}
@@ -102,7 +101,7 @@ export function CurrencyToggle() {
           onClick={() => setCurrency(c)}
           className={cx(
             "type-mono-micro h-7 rounded-badge px-2 transition-colors sm:px-2.5",
-            currency === c ? "bg-elevated text-ink-primary" : "text-ink-muted hover:text-ink-secondary",
+            currency === c ? "border border-subtle bg-surface text-ink-primary" : "text-ink-secondary hover:text-ink-primary",
           )}
         >
           {c}
@@ -125,7 +124,7 @@ function AccountControl() {
             onClick={() => openWalletModal()}
             className="type-data hidden h-9 items-center gap-2 rounded-control border border-subtle bg-surface px-3 text-ink-secondary hover:border-strong sm:flex"
           >
-            <span className="h-1.5 w-1.5 bg-accent-blue" aria-hidden />
+            <span className="h-1.5 w-1.5 rounded-full bg-accent-blue" aria-hidden />
             {wallet.short}
           </button>
         )}
@@ -142,9 +141,9 @@ function AccountControl() {
   const shortName = session.name.split(" ")[0];
   const roleTag =
     session.role === "host"
-      ? "Host"
+      ? "Organiser"
       : session.role === "scan"
-        ? session.gate || "Staff"
+        ? session.gate || "Scanner"
         : verified
           ? "Student"
           : "Attendee";
@@ -162,7 +161,7 @@ function AccountControl() {
     <div className="relative">
       <button
         onClick={() => setMenu((m) => !m)}
-        className="type-button flex h-9 items-center gap-2 rounded-control border border-subtle bg-surface px-2.5 text-ink-primary hover:border-strong sm:px-3"
+        className="type-button flex h-9 items-center gap-2 rounded-control border border-strong bg-surface px-2.5 text-ink-primary hover:bg-elevated sm:px-3"
       >
         <span className={cx("h-2 w-2 shrink-0 rounded-full", dotColor)} aria-hidden />
         <span className="max-w-[92px] truncate">{shortName}</span>
@@ -172,7 +171,7 @@ function AccountControl() {
       {menu && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setMenu(false)} />
-          <div className="absolute right-0 top-11 z-50 w-60 rounded-control border border-strong bg-elevated p-2">
+          <div className="absolute right-0 top-11 z-50 w-60 rounded-control border border-strong bg-surface p-2">
             <div className="border-b border-subtle px-2 pb-2.5 pt-1">
               <p className="type-section text-[14px] text-ink-primary">{session.name}</p>
               <p className="type-data truncate text-[12px] text-ink-muted">{session.email}</p>
@@ -186,7 +185,7 @@ function AccountControl() {
                     setMenu(false);
                     openWalletModal();
                   }}
-                  className="type-button flex min-h-10 w-full items-center justify-between gap-2 rounded-badge px-2.5 py-2 text-left text-ink-secondary hover:bg-surface hover:text-ink-primary"
+                  className="type-button flex min-h-10 w-full items-center justify-between gap-2 rounded-badge px-2.5 py-2 text-left text-ink-secondary hover:bg-elevated hover:text-ink-primary"
                 >
                   <span className="flex items-center gap-2">
                     <Wallet size={15} />
@@ -201,7 +200,7 @@ function AccountControl() {
                     disconnect();
                     setMenu(false);
                   }}
-                  className="type-button flex min-h-10 w-full items-center gap-2 rounded-badge px-2.5 py-2 text-left text-ink-muted hover:bg-surface hover:text-ink-primary"
+                  className="type-button flex min-h-10 w-full items-center gap-2 rounded-badge px-2.5 py-2 text-left text-ink-muted hover:bg-elevated hover:text-ink-primary"
                 >
                   Disconnect wallet
                 </button>
@@ -210,18 +209,18 @@ function AccountControl() {
               <Link
                 href="/login"
                 onClick={() => setMenu(false)}
-                className="type-button flex min-h-10 w-full items-center gap-2 rounded-badge px-2.5 py-2 text-left text-ink-secondary hover:bg-surface hover:text-ink-primary"
+                className="type-button flex min-h-10 w-full items-center gap-2 rounded-badge px-2.5 py-2 text-left text-ink-secondary hover:bg-elevated hover:text-ink-primary"
               >
                 <ArrowLeftRight size={15} /> Switch role
               </Link>
 
               <button
-                onClick={() => {
-                  logout();
+                onClick={async () => {
+                  await logout();
                   setMenu(false);
                   router.push("/login");
                 }}
-                className="type-button flex min-h-10 w-full items-center gap-2 rounded-badge px-2.5 py-2 text-left text-status-red hover:bg-surface"
+                className="type-button flex min-h-10 w-full items-center gap-2 rounded-badge px-2.5 py-2 text-left text-status-red hover:bg-elevated"
               >
                 <LogOut size={15} /> Sign out
               </button>
@@ -241,7 +240,7 @@ function TopCurrencyGuard() {
 
 export function TopNav() {
   return (
-    <header className="fixed inset-x-0 top-0 z-40 h-14 border-b border-subtle bg-canvas">
+    <header className="fixed inset-x-0 top-0 z-40 h-14 border-b border-strong bg-canvas">
       <div className="mx-auto flex h-full max-w-[1168px] items-center justify-between gap-3 px-4 md:px-6">
         <Wordmark />
         <Suspense fallback={<DesktopLinks pathname={null} />}>
@@ -277,7 +276,7 @@ function BottomLinks({ pathname }: { pathname: string | null }) {
               active ? "text-ink-primary" : "text-ink-muted",
             )}
           >
-            {active && <span className="absolute inset-x-5 top-0 h-0.5 bg-accent-blue" aria-hidden />}
+            {active && <span className="absolute inset-x-5 top-0 h-0.5 bg-accent-orange" aria-hidden />}
             <Icon size={18} strokeWidth={1.75} />
             <span className="text-[11px] font-semibold leading-[14px]">{n.mobileLabel}</span>
           </Link>
@@ -290,7 +289,7 @@ function BottomLinks({ pathname }: { pathname: string | null }) {
           accountActive ? "text-ink-primary" : "text-ink-muted",
         )}
       >
-        {accountActive && <span className="absolute inset-x-5 top-0 h-0.5 bg-accent-blue" aria-hidden />}
+        {accountActive && <span className="absolute inset-x-5 top-0 h-0.5 bg-accent-orange" aria-hidden />}
         <UserCheck size={18} strokeWidth={1.75} />
         <span className="text-[11px] font-semibold leading-[14px]">{session ? "Role" : "Sign in"}</span>
       </Link>
@@ -306,7 +305,7 @@ export function BottomBar() {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="fixed inset-x-0 bottom-0 z-40 flex border-t border-subtle bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 flex border-t border-strong bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
     >
       <Suspense fallback={<BottomLinks pathname={null} />}>
         <ActiveBottomLinks />
