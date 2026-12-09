@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { ArrowLeft, Check, Copy, ExternalLink, Plus, ScanLine, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Copy, ExternalLink, Plus, ScanLine, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { Badge, Button, EmptyState, MicroLabel, Price, RulesStrip } from "@/components/ui";
 import { useStore } from "@/lib/store";
 
@@ -306,17 +306,20 @@ export function ManageEventClient() {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <label className="flex flex-1 flex-col gap-1.5">
                 <span className="type-body text-[13px] font-medium">Assigned gate</span>
-                <select
-                  value={gate}
-                  onChange={(e) => setGate(e.target.value)}
-                  className="type-button h-11 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none md:h-10"
-                >
-                  {GATES.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    value={gate}
+                    onChange={(e) => setGate(e.target.value)}
+                    className="pk-select type-button h-11 w-full rounded-control border border-subtle bg-canvas pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none md:h-10"
+                  >
+                    {GATES.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+                </div>
               </label>
               <Button type="submit" className="sm:w-auto">
                 <Plus size={16} /> Grant scanner access

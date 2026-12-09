@@ -168,7 +168,7 @@ export default function EventsPage() {
               aria-label="Filter by location"
               value={city}
               onChange={(e) => setCity(e.target.value)}
-              className="type-button h-9 appearance-none rounded-control border border-subtle bg-surface pl-3 pr-8 text-accent-blue focus:border-strong focus:outline-none"
+              className="pk-select type-button h-10 rounded-control border border-subtle bg-surface pl-3 pr-8 text-accent-blue focus:border-strong focus:outline-none"
             >
               {cities.map((c) => (
                 <option key={c} value={c}>
@@ -203,7 +203,11 @@ export default function EventsPage() {
       </section>
 
       {/* Underline Filter Tabs */}
-      <div role="tablist" aria-label="Schedule filters" className="no-scrollbar -mx-4 flex border-b border-subtle px-4 md:mx-0 md:px-0">
+      <div
+        role="tablist"
+        aria-label="Schedule filters"
+        className="no-scrollbar -mx-4 flex overflow-x-auto border-b border-subtle px-4 md:mx-0 md:px-0"
+      >
         {TABS.map((t) => {
           const active = tab === t.id;
           return (
@@ -213,7 +217,7 @@ export default function EventsPage() {
               aria-selected={active}
               onClick={() => setTab(t.id)}
               className={cx(
-                "type-button -mb-px h-11 shrink-0 border-b-2 px-4 transition-colors",
+                "type-button -mb-px h-11 shrink-0 border-b-2 px-3 transition-colors sm:px-4",
                 active ? "border-accent-blue text-ink-primary" : "border-transparent text-ink-muted hover:text-ink-secondary",
               )}
             >

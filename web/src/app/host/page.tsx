@@ -82,7 +82,7 @@ export default function HostPage() {
                 aria-label="Filter KPIs by event"
                 value={activeScope}
                 onChange={(e) => setScope(e.target.value)}
-                className="type-button h-11 w-full appearance-none rounded-control border border-subtle bg-surface pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none md:h-10"
+                className="pk-select type-button h-11 w-full rounded-control border border-subtle bg-surface pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none md:h-10"
               >
                 <option value="all">All my events ({myEvents.length})</option>
                 {myEvents.map((e) => (

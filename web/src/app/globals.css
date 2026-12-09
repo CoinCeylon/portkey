@@ -127,6 +127,17 @@ body {
   outline-offset: 2px;
 }
 
+/* Native select reset — hides OS dropdown triangle so custom ChevronDown aligns cleanly */
+select.pk-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: none;
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 1.25;
+}
+
 /* Hide scrollbar for horizontal filter strip */
 .no-scrollbar {
   scrollbar-width: none;

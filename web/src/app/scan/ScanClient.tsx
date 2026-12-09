@@ -145,7 +145,7 @@ export function ScanClient() {
               aria-label="Select authorized event to scan"
               value={activeEvent?.id ?? ""}
               onChange={(e) => setSelectedId(e.target.value)}
-              className="type-button h-11 w-full appearance-none rounded-control border border-subtle bg-elevated pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none md:h-10"
+              className="pk-select type-button h-11 w-full rounded-control border border-subtle bg-elevated pl-3 pr-9 text-ink-primary focus:border-strong focus:outline-none md:h-10"
             >
               {authorizedEvents.map((e) => (
                 <option key={e.id} value={e.id}>
@@ -286,7 +286,16 @@ export function ScanClient() {
               <p className="type-section mt-3 text-ink-on-bright">Ask attendee to show live screen</p>
             </>
           )}
-          <p className="type-micro mt-10">Tap anywhere to dismiss</p>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setVerdict(null);
+            }}
+            className="type-micro mt-10 rounded-control border border-current px-4 py-2"
+          >
+            Tap anywhere to dismiss
+          </button>
         </div>
       )}
     </div>

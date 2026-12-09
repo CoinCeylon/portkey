@@ -223,11 +223,15 @@ export function MicroLabel({ children, className }: { children: ReactNode; class
 export function RulesStrip({ limit, limitUnit, capPct, royaltyPct }: { limit: number; limitUnit: string; capPct: number; royaltyPct: number }) {
   const items = [`Limit: ${limit} / ${limitUnit}`, `Resale cap: ${capPct}%`, `Royalty: ${royaltyPct}%`];
   return (
-    <div className="type-data flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-subtle py-3 text-ink-secondary">
+    <div className="type-data flex flex-wrap items-center gap-x-2.5 gap-y-1 border-y border-subtle py-3 text-ink-secondary">
       {items.map((t, i) => (
-        <span key={t} className="flex items-center gap-3">
-          {i > 0 && <span className="text-ink-muted">·</span>}
+        <span key={t} className="inline-flex items-center gap-2.5 whitespace-nowrap">
           {t}
+          {i < items.length - 1 && (
+            <span aria-hidden className="text-ink-muted">
+              ·
+            </span>
+          )}
         </span>
       ))}
     </div>
