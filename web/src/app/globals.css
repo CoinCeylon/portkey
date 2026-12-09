@@ -103,9 +103,75 @@
   font-variant-numeric: tabular-nums;
 }
 
+:root {
+  --badge-amber-bg: #fdecc8;
+  --badge-amber-border: #e5c378;
+  --badge-amber-ink: #6e3f00;
+  --badge-green-bg: #e2f2ea;
+  --badge-green-border: #9fd3b8;
+  --badge-green-ink: #0f5132;
+  --badge-red-bg: #fce8e8;
+  --badge-red-border: #efb4b4;
+  --badge-red-ink: #991b1b;
+  --badge-blue-bg: #e8effd;
+  --badge-blue-border: #b8ccf8;
+  --badge-blue-ink: #1e40af;
+  --badge-neutral-bg: #eceff4;
+  --badge-neutral-border: #dcdfe6;
+  --badge-neutral-ink: #2c2e33;
+}
+
 html {
   background: var(--color-canvas);
   color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Deep aquarium cobalt surfaces */
+  --color-canvas: #060d24;
+  --color-surface: #0b173d;
+  --color-elevated: #122459;
+
+  /* Luminous cobalt tank borders */
+  --color-subtle: #1e377a;
+  --color-strong: #4d7cfe;
+  --color-tearline: #2d4fa3;
+
+  /* Tungsten-lit warm white & ice-cobalt text hierarchy (all >= 6.5:1 even on elevated) */
+  --color-ink-primary: #fff6e8;
+  --color-ink-secondary: #bdd0ff;
+  --color-ink-muted: #91aef2;
+  --color-ink-on-bright: #060d24;
+
+  /* Goldfish vermilion-orange, golden tungsten & electric tank blue */
+  --color-accent-orange: #ff6b24;
+  --color-accent-orange-hover: #ff853d;
+  --color-accent-amber: #ffb534;
+  --color-accent-blue: #5ca0ff;
+
+  /* Semantic & QR (qr-paper stays pure #ffffff in all themes) */
+  --color-status-green: #2ce08b;
+  --color-status-red: #ff6b6b;
+  --color-qr-paper: #ffffff;
+
+  /* Opaque dark cobalt-stamped badges (>= 7:1 contrast) */
+  --badge-amber-bg: #2b1d07;
+  --badge-amber-border: #946210;
+  --badge-amber-ink: #ffc966;
+  --badge-green-bg: #08291e;
+  --badge-green-border: #177a52;
+  --badge-green-ink: #5ef0ad;
+  --badge-red-bg: #2e0d16;
+  --badge-red-border: #9e2a3b;
+  --badge-red-ink: #ff9ea8;
+  --badge-blue-bg: #0f255e;
+  --badge-blue-border: #3b6cf5;
+  --badge-blue-ink: #b8d0ff;
+  --badge-neutral-bg: #122459;
+  --badge-neutral-border: #284694;
+  --badge-neutral-ink: #e4ecff;
 }
 
 body {

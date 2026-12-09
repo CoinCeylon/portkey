@@ -21,12 +21,6 @@ export function Footer() {
         </div>
 
         <nav aria-label="Footer links" className="flex flex-wrap items-center gap-5">
-          <Link href="/" className="type-body text-[13px] text-ink-secondary hover:text-ink-primary">
-            Events
-          </Link>
-          <Link href="/passes" className="type-body text-[13px] text-ink-secondary hover:text-ink-primary">
-            Passes
-          </Link>
           <Link href="/login" className="type-body text-[13px] text-ink-secondary hover:text-ink-primary">
             Switch role
           </Link>

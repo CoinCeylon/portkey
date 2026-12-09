@@ -68,9 +68,9 @@ function EventView({ event }: { event: EventItem }) {
         {isCreator && (
           <Link
             href={`/host/events/${event.id}`}
-            className="type-button inline-flex h-9 items-center gap-2 rounded-control border border-strong bg-surface px-3 text-ink-primary hover:bg-elevated"
+            className="type-button inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-control border border-strong bg-surface px-3 text-center text-ink-primary hover:bg-elevated"
           >
-            <Settings size={15} /> Manage event &amp; staff
+            <Settings size={15} className="shrink-0" /> Manage event &amp; staff
           </Link>
         )}
       </div>

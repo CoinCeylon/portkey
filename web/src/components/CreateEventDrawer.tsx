@@ -315,7 +315,7 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
                     type="checkbox"
                     checked={t.studentOnly}
                     onChange={(e) => updateTier(idx, { studentOnly: e.target.checked })}
-                    className="h-4 w-4 accent-[#D63A1E]"
+                    className="h-4 w-4 accent-[var(--color-accent-orange)]"
                   />
                   Student-only (uni email required)
                 </label>

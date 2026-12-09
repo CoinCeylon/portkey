@@ -109,7 +109,7 @@ export default function EventsPage() {
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 <Link
                   href={`/events/${featured.id}`}
-                  className="type-button inline-flex h-11 items-center rounded-control bg-accent-orange px-4 text-ink-on-bright transition-colors hover:bg-accent-orange-hover md:h-10"
+                  className="type-button inline-flex h-11 items-center justify-center whitespace-nowrap rounded-control bg-accent-orange px-4 text-center text-ink-on-bright transition-colors hover:bg-accent-orange-hover md:h-10"
                 >
                   Get tickets · {featured.shortTitle}
                 </Link>

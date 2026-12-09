@@ -86,16 +86,16 @@ components:
 
 ## Overview
 
-**Creative North Star: "Campus Print & Ticket Ledger"**
+**Creative North Star: "Campus Print & Ticket Ledger" (Light Default) + "Aquarium Cobalt & Goldfish" (Dark Mode)**
 
-Portkey pairs crisp archival paper stock (`#f6f7f9`), white ledger cards (`#ffffff`), and carbon ink (`#141413`) with rubber-stamp Signal Vermilion (`#d63a1e`) and Forest Green (`#146c43`) accents. Every surface is 100% opaque matte, separated by 1px hairline rules and sharp 4px print geometry.
+Portkey defaults to tactile archival paper stock (`#f6f7f9`), crisp white ledger cards (`#ffffff`), and carbon ink (`#141413`) with rubber-stamp Signal Vermilion (`#d63a1e`) and Forest Green (`#146c43`) accents. A header toggle switches cleanly to Dark Mode—inspired by deep aquarium cobalt (`#060d24` / `#0b173d` / `#122459`), tungsten warm white (`#fff6e8`), ice-cobalt secondary ink (`#bdd0ff`), luminous cobalt rules (`#4d7cfe`), and goldfish orange (`#ff6b24`). Every surface in both themes is 100% opaque matte.
 
 ## Colors
 
-- **Primary:** Signal Vermilion (`#d63a1e`, hover `#b52d14`) for primary CTAs (`Sign in`, `Buy`, `Show QR`, `Create event`, `Send staff invite`), always paired with crisp `#ffffff` ink.
-- **Secondary:** Warm Amber (`#8a4f00`) for resale caps, student tags, royalties, and gate labels; Signal Blue (`#1d4ed8`) for active nav underlines, links, and focus accents.
-- **Neutral:** Archival Stock (`#f6f7f9`), White Stock (`#ffffff`), Cool Slate Wash (`#eceff4`), borders (`#dcdfe6`, `#141413`, `#b4bac7`), and Carbon/Slate text (`#141413`, `#43464d`, `#5a5f6a`, all >= 5.5:1 contrast).
-- **Semantic:** Forest Green (`#146c43`, `#ffffff` ink) for verified status, listed events, and valid gate verdicts; Paper Red (`#b91c1c`, `#ffffff` ink) for duplicate/limit errors and sold-out stamps; Pure White (`#ffffff`) with carbon border strictly for the scannable gate QR card.
+- **Primary:** Signal Vermilion (`#d63a1e`, hover `#b52d14`) in Light mode with `#ffffff` ink; Goldfish Orange (`#ff6b24`, hover `#ff853d`) in Dark mode with `#060d24` deep cobalt ink.
+- **Secondary:** Warm Amber (`#8a4f00` light / `#ffb534` dark) for resale caps, student tags, royalties, and gate labels; Signal Blue (`#1d4ed8` light / `#5ca0ff` dark) for active underlines and links.
+- **Neutral:** Light: Archival Stock (`#f6f7f9`), White Stock (`#ffffff`), Cool Slate Wash (`#eceff4`), Carbon Ink (`#141413`). Dark: Abyssal Cobalt (`#060d24`), Cobalt Surface (`#0b173d`), Elevated Cobalt (`#122459`), Warm Tungsten Ink (`#fff6e8`), Ice Cobalt (`#bdd0ff`).
+- **Semantic:** Forest / Mint Green (`#146c43` light / `#2ce08b` dark) for verified/listed/valid verdicts; Red (`#b91c1c` light / `#ff6b6b` dark) for duplicates, limits, and sold-out stamps; Pure White (`#ffffff`) with `#141413` ink strictly preserved for the scannable gate QR card in both themes.
 
 ## Typography
 

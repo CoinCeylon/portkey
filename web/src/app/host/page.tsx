@@ -191,15 +191,15 @@ export default function HostPage() {
                     <div className="grid grid-cols-2 gap-2">
                       <Link
                         href={`/host/events/${e.id}`}
-                        className="type-button inline-flex h-11 items-center justify-center gap-1.5 rounded-control bg-accent-orange px-3 text-ink-on-bright hover:bg-accent-orange-hover"
+                        className="type-button inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-control bg-accent-orange px-3 text-center text-ink-on-bright hover:bg-accent-orange-hover"
                       >
-                        <Settings size={15} /> Manage &amp; Staff
+                        <Settings size={15} className="shrink-0" /> Manage &amp; Staff
                       </Link>
                       <Link
                         href={`/scan?event=${e.id}`}
-                        className="type-button inline-flex h-11 items-center justify-center gap-1.5 rounded-control border border-strong px-3 text-ink-primary hover:bg-elevated"
+                        className="type-button inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-control border border-strong px-3 text-center text-ink-primary hover:bg-elevated"
                       >
-                        <ScanLine size={15} /> Scan gate
+                        <ScanLine size={15} className="shrink-0" /> Scan gate
                       </Link>
                     </div>
                   </article>
@@ -236,32 +236,32 @@ export default function HostPage() {
                           </div>
                           <p className="type-mono-micro mt-0.5 uppercase text-ink-muted">{e.dateLabel}</p>
                         </td>
-                        <td className="type-data px-5 py-4 text-ink-primary">
+                        <td className="type-data whitespace-nowrap px-5 py-4 text-ink-primary">
                           {sold} <span className="text-ink-muted">/ {supply}</span>
                         </td>
-                        <td className="type-data px-5 py-4 text-ink-secondary">{e.rules.capPct}%</td>
-                        <td className="px-5 py-4">
+                        <td className="type-data whitespace-nowrap px-5 py-4 text-ink-secondary">{e.rules.capPct}%</td>
+                        <td className="whitespace-nowrap px-5 py-4">
                           <Price lkr={e.royaltiesLkr} stacked />
                         </td>
-                        <td className="px-5 py-4">
-                          <span className="type-data inline-flex items-center gap-1.5 text-ink-secondary">
-                            <Users size={14} className="text-ink-muted" />
+                        <td className="whitespace-nowrap px-5 py-4">
+                          <span className="type-data inline-flex items-center gap-1.5 whitespace-nowrap text-ink-secondary">
+                            <Users size={14} className="shrink-0 text-ink-muted" />
                             {e.staff.length} staff
                           </span>
                         </td>
-                        <td className="px-5 py-4 text-right">
+                        <td className="whitespace-nowrap px-5 py-4 text-right">
                           <div className="inline-flex items-center gap-2">
                             <Link
                               href={`/host/events/${e.id}`}
-                              className="type-button inline-flex h-9 items-center gap-1.5 rounded-control bg-accent-orange px-3 text-ink-on-bright hover:bg-accent-orange-hover"
+                              className="type-button inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-control bg-accent-orange px-3.5 text-center text-ink-on-bright hover:bg-accent-orange-hover"
                             >
-                              <Settings size={14} /> Manage &amp; Staff
+                              <Settings size={14} className="shrink-0" /> Manage &amp; Staff
                             </Link>
                             <Link
                               href={`/scan?event=${e.id}`}
-                              className="type-button inline-flex h-9 items-center gap-1.5 rounded-control border border-strong px-3 text-ink-primary hover:bg-canvas"
+                              className="type-button inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-control border border-strong px-3.5 text-center text-ink-primary hover:bg-canvas"
                             >
-                              <ScanLine size={14} /> Scan
+                              <ScanLine size={14} className="shrink-0" /> Scan
                             </Link>
                           </div>
                         </td>

@@ -187,15 +187,15 @@ export function ManageEventClient() {
           </Button>
           <Link
             href={`/events/${event.id}`}
-            className="type-button inline-flex h-11 items-center gap-1.5 rounded-control border border-strong bg-surface px-4 text-ink-primary hover:bg-elevated md:h-10"
+            className="type-button inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-control border border-strong bg-surface px-4 text-center text-ink-primary hover:bg-elevated md:h-10"
           >
-            Public page <ExternalLink size={14} />
+            Public page <ExternalLink size={14} className="shrink-0" />
           </Link>
           <Link
             href={`/scan?event=${event.id}`}
-            className="type-button inline-flex h-11 items-center gap-1.5 rounded-control bg-accent-orange px-4 text-ink-on-bright hover:bg-accent-orange-hover md:h-10"
+            className="type-button inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-control bg-accent-orange px-4 text-center text-ink-on-bright hover:bg-accent-orange-hover md:h-10"
           >
-            <ScanLine size={16} /> Open Gate Scanner
+            <ScanLine size={16} className="shrink-0" /> Open Gate Scanner
           </Link>
         </div>
       </div>

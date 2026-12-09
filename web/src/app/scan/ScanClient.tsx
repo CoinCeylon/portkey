@@ -150,13 +150,13 @@ export function ScanClient() {
               <div className="mt-5 flex flex-wrap gap-2">
                 <Link
                   href="/login?role=scan"
-                  className="type-button inline-flex h-10 items-center rounded-control bg-accent-orange px-4 text-ink-on-bright hover:bg-accent-orange-hover"
+                  className="type-button inline-flex h-10 items-center justify-center whitespace-nowrap rounded-control bg-accent-orange px-4 text-center text-ink-on-bright hover:bg-accent-orange-hover"
                 >
                   Switch staff account
                 </Link>
                 <Link
                   href="/host"
-                  className="type-button inline-flex h-10 items-center rounded-control border border-strong px-4 text-ink-primary hover:bg-elevated"
+                  className="type-button inline-flex h-10 items-center justify-center whitespace-nowrap rounded-control border border-strong px-4 text-center text-ink-primary hover:bg-elevated"
                 >
                   Organizer events
                 </Link>
@@ -305,7 +305,7 @@ export function ScanClient() {
           className={cx(
             "fixed inset-0 z-50 flex cursor-pointer flex-col items-center justify-center p-6 text-center",
             verdict.status === "valid" && "bg-status-green text-ink-on-bright",
-            verdict.status === "used" && "bg-status-red text-white",
+            verdict.status === "used" && "bg-status-red text-ink-on-bright",
             verdict.status === "expired" && "bg-accent-amber text-ink-on-bright",
           )}
         >
@@ -323,8 +323,8 @@ export function ScanClient() {
             <>
               <X size={72} strokeWidth={2.5} />
               <p className="mt-4 font-display text-[44px] font-bold leading-[48px] tracking-[-0.02em]">Already used</p>
-              <p className="type-section mt-3 text-white">First scanned at 19:42 · {verdict.gate}</p>
-              <p className="type-data mt-2 text-white">#{verdict.passId}</p>
+              <p className="type-section mt-3 text-ink-on-bright">First scanned at 19:42 · {verdict.gate}</p>
+              <p className="type-data mt-2 text-ink-on-bright">#{verdict.passId}</p>
             </>
           )}
           {verdict.status === "expired" && (

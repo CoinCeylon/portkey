@@ -344,7 +344,7 @@ function RoleLoginForm({ role, nextPath }: { role: Role; nextPath: string | null
             {role !== "scan" && <WalletPicker value={walletId} onChange={setWalletId} label={role === "host" ? "Payout wallet" : "Wallet"} />}
 
             {error && (
-              <p role="alert" className="type-body flex items-start gap-2 rounded-control border border-status-red bg-[#FCE8E8] p-3 text-[13px] text-[#991B1B]">
+              <p role="alert" className="type-body flex items-start gap-2 rounded-control border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] p-3 text-[13px] text-[var(--badge-red-ink)]">
                 <ShieldAlert size={16} className="mt-0.5 shrink-0" />
                 {error}
               </p>
@@ -374,7 +374,7 @@ function RoleLoginForm({ role, nextPath }: { role: Role; nextPath: string | null
               className="h-12 rounded-control border border-strong bg-canvas px-4 text-center font-mono text-[20px] tracking-[0.25em] text-ink-primary focus:outline-none"
             />
             {error && (
-              <p role="alert" className="type-body rounded-control border border-status-red bg-[#FCE8E8] p-3 text-[13px] text-[#991B1B]">
+              <p role="alert" className="type-body rounded-control border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] p-3 text-[13px] text-[var(--badge-red-ink)]">
                 {error}
               </p>
             )}

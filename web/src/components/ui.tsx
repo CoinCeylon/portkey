@@ -49,12 +49,12 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
     <span
       className={cx(
         "type-micro inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-badge px-1.5",
-        tone === "amber" && "border border-[#E5C378] bg-[#FDECC8] text-[#6E3F00]",
-        tone === "orange" && "bg-accent-orange text-white",
-        tone === "green" && "border border-[#9FD3B8] bg-[#E2F2EA] text-[#0F5132]",
-        tone === "red" && "border border-[#EFB4B4] bg-[#FCE8E8] text-[#991B1B]",
-        tone === "blue" && "border border-[#B8CCF8] bg-[#E8EFFD] text-[#1E40AF]",
-        tone === "neutral" && "border border-subtle bg-elevated text-[#363430]",
+        tone === "amber" && "border border-[var(--badge-amber-border)] bg-[var(--badge-amber-bg)] text-[var(--badge-amber-ink)]",
+        tone === "orange" && "bg-accent-orange text-ink-on-bright",
+        tone === "green" && "border border-[var(--badge-green-border)] bg-[var(--badge-green-bg)] text-[var(--badge-green-ink)]",
+        tone === "red" && "border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] text-[var(--badge-red-ink)]",
+        tone === "blue" && "border border-[var(--badge-blue-border)] bg-[var(--badge-blue-bg)] text-[var(--badge-blue-ink)]",
+        tone === "neutral" && "border border-[var(--badge-neutral-border)] bg-[var(--badge-neutral-bg)] text-[var(--badge-neutral-ink)]",
         className,
       )}
     >
@@ -341,7 +341,7 @@ export function RulesStrip({
 export function EmptyState({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-start gap-3 rounded-control border border-strong bg-surface p-6">
-      <h3 className="type-card-title">{title}</h3>
+      <h2 className="type-card-title">{title}</h2>
       {body && <p className="type-body text-ink-secondary">{body}</p>}
       {action}
     </div>

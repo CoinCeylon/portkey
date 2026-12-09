@@ -52,6 +52,7 @@ import {
 import type { Currency } from "./format";
 
 export type Role = "attendee" | "host" | "scan";
+export type ThemeMode = "light" | "dark";
 
 export type UserSession = {
   id: string;
@@ -81,6 +82,7 @@ export type ScanAuth = {
 };
 
 type Persisted = {
+  theme: ThemeMode;
   currency: Currency;
   session: UserSession | null;
   guestBrowsing: boolean;
@@ -106,6 +108,8 @@ type Store = Persisted & {
   scannerEvents: BackendScannerEvent[];
   walletModalOpen: boolean;
   verifyOpen: boolean;
+  setTheme: (t: ThemeMode) => void;
+  toggleTheme: () => void;
   setCurrency: (c: Currency) => void;
   setVerified: (v: boolean) => void;
   loginAs: (session: UserSession, opts?: { walletId?: WalletId; verified?: boolean }) => void;
@@ -142,6 +146,7 @@ type Store = Persisted & {
 const STORAGE_KEY = "portkey:v3";
 
 const DEFAULTS: Persisted = {
+  theme: "light",
   currency: "LKR",
   session: null,
   guestBrowsing: false,
@@ -243,11 +248,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let active = true;
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<Persisted>;
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setState((s) => ({ ...s, ...parsed }));
-      }
+      const parsed = raw ? (JSON.parse(raw) as Partial<Persisted>) : {};
+      const paramTheme = new URLSearchParams(window.location.search).get("theme");
+      const resolvedTheme: ThemeMode =
+        paramTheme === "dark" || paramTheme === "light"
+          ? paramTheme
+          : parsed.theme === "dark"
+            ? "dark"
+            : "light";
+      document.documentElement.dataset.theme = resolvedTheme;
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setState((s) => ({ ...s, ...parsed, theme: resolvedTheme }));
     } catch {
       /* ignore corrupt storage */
     }
@@ -299,6 +310,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
+    document.documentElement.dataset.theme = state.theme;
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }, [state, hydrated]);
 
@@ -769,6 +781,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       scannerEvents,
       walletModalOpen,
       verifyOpen,
+      setTheme: (theme) => patch({ theme }),
+      toggleTheme: () => patch((s) => ({ theme: s.theme === "dark" ? "light" : "dark" })),
       setCurrency: (currency) => patch({ currency }),
       setVerified: (verified) => patch({ verified }),
       loginAs,

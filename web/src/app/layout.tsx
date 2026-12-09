@@ -36,8 +36,18 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${bricolage.variable} ${schibsted.variable} ${azeret.variable} h-full`}>
+    <html
+      lang="en"
+      data-theme="light"
+      suppressHydrationWarning
+      className={`${bricolage.variable} ${schibsted.variable} ${azeret.variable} h-full`}
+    >
       <body className="flex min-h-full flex-col pb-[calc(60px+env(safe-area-inset-bottom))] pt-14 md:pb-0">
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var p=new URLSearchParams(location.search).get("theme");var s=JSON.parse(localStorage.getItem("portkey:v3")||"{}");var t=(p==="dark"||p==="light")?p:(s.theme==="dark"?"dark":"light");document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme="light";}})();`,
+          }}
+        />
         <StoreProvider>
           <TopNav />
           <main className="flex flex-1 flex-col">{children}</main>

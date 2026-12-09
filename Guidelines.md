@@ -22,7 +22,11 @@
 
 Aesthetic: **Campus Print & Ticket Ledger** — tactile uncoated warm paper stock, carbon ink, rubber-stamp vermilion, and forest green. Flat matte surfaces separated by crisp 1px borders.
 
-### Page Canvas & Opaque Surfaces
+### Dual Theme: Light Default + Aquarium Cobalt & Goldfish Dark Mode
+
+Light mode (`html[data-theme="light"]`, default) uses crisp archival paper (`#F6F7F9` / `#FFFFFF`). Clicking the header theme toggle switches to Dark mode (`html[data-theme="dark"]`), composed with opaque deep aquarium cobalt grounds (`#060D24`, `#0B173D`, `#122459`), tungsten warm white (`#FFF6E8`), ice-cobalt secondary text (`#BDD0FF`, `#91AEF2`), luminous cobalt borders (`#4D7CFE`), and goldfish orange (`#FF6B24` with `#060D24` ink). Gate QR cards remain `#FFFFFF` with `#141413` modules in both themes.
+
+### Page Canvas & Opaque Surfaces (Light Default)
 
 * `bg-canvas`: `#F6F7F9` — Crisp archival paper ground across all pages
 * `bg-surface`: `#FFFFFF` — Event cards, ticket stubs, ledger strips, panels
@@ -72,7 +76,8 @@ Load Google Fonts via `next/font/google`: `Bricolage Grotesque`, `Schibsted Grot
 ## 5. LAYOUT, BACKEND INTEGRATION & COMPONENT BEHAVIOR
 
 * **Role-First Entry & OTP Login (`/login`)**: Three ruled editorial index rows (`01 Attendee`, `02 Event Organiser`, `03 Gate Scanner`), real 2-step Email -> 6-digit OTP sign-in wired to `/api/v1/auth/otp/*`, plus a collapsible `"Instant preview accounts"` drawer for offline walkthroughs.
-* **Top Nav Bar**: Fixed 56px height, solid `#F6F7F9`, `1px solid #DCDFE6` bottom border, `API connected` / `Offline preview` indicator, segmented `LKR | ADA` toggle, and Account chip.
+* **Top Nav Bar & Role Scoping**: Fixed 56px height, `1px solid var(--color-strong)` bottom border, segmented `LKR | ADA` toggle, Light/Dark theme toggle button (`Sun`/`Moon`), and Account chip. Links are strictly scoped per role: `Attendee` (`Events`, `Passes`), `Organiser` (`My Events`, `Scanner`), `Gate Scanner` (`Scanner` only).
+* **Footer**: Minimal matte bar with wordmark, backend status badge, and only `Switch role` + `Reset demo` actions.
 * **Mobile Bottom Bar (`<768px`)**: Fixed 60px height + `env(safe-area-inset-bottom)`, solid `#FFFFFF`, `1px solid #DCDFE6` top border, Lucide 18px icons + 11px labels.
 * **Consumer Discovery (`/`)**: Full-bleed featured banner with an opaque `#F6F7F9` editorial placard, 5 circular category buttons (`All`, `Campus`, `Concerts`, `Under 2k`, `Resale`), inline `<SelectMenu>` location switcher, search bar, and 4 concise underline tabs (`All`, `Student`, `Dec`, `Jan`). Only `listed` events appear publicly.
 * **Organiser Studio (`/host` & `/host/events/[id]`)**: Totals appear in a horizontal typographic ledger strip (`border-y border-strong`). Creators can toggle `Listed` / `Draft` visibility, review `Staff invitations` (revoking pending invites), and invite gate/registration staff on backend gate slugs (`gate-a`, `gate-b`, `north-door`, `main-door`, `vip-gate`, `""`).

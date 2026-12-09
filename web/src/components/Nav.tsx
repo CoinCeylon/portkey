@@ -8,7 +8,9 @@ import {
   Compass,
   LayoutDashboard,
   LogOut,
+  Moon,
   ScanLine,
+  Sun,
   Ticket,
   UserCheck,
   Wallet,
@@ -28,16 +30,13 @@ function useNavItems(): NavItem[] {
   return useMemo(() => {
     if (session?.role === "host") {
       return [
-        { href: "/host", label: "Organiser", mobileLabel: "Events", icon: LayoutDashboard },
+        { href: "/host", label: "My Events", mobileLabel: "Events", icon: LayoutDashboard },
         { href: "/scan", label: "Scanner", mobileLabel: "Scan", icon: ScanLine },
-        { href: "/", label: "Explore", mobileLabel: "Explore", icon: Compass },
-        { href: "/passes", label: "Passes", mobileLabel: "Passes", icon: Ticket },
       ];
     }
     if (session?.role === "scan") {
       return [
         { href: "/scan", label: "Scanner", mobileLabel: "Scan", icon: ScanLine },
-        { href: "/", label: "Explore", mobileLabel: "Explore", icon: Compass },
       ];
     }
     return [
@@ -53,9 +52,11 @@ function isActive(pathname: string, href: string) {
 }
 
 export function Wordmark({ className }: { className?: string }) {
+  const { session } = useStore();
+  const homeHref = session?.role === "host" ? "/host" : session?.role === "scan" ? "/scan" : "/";
   return (
     <Link
-      href="/"
+      href={homeHref}
       className={cx("font-display text-[20px] font-extrabold leading-none tracking-[-0.03em] text-ink-primary", className)}
     >
       PORTKEY<span className="text-accent-orange">.</span>
@@ -238,6 +239,22 @@ function TopCurrencyGuard() {
   return <CurrencyToggle />;
 }
 
+function ThemeToggle() {
+  const { theme, toggleTheme } = useStore();
+  const isDark = theme === "dark";
+  return (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+      title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-subtle bg-surface text-ink-primary transition-colors hover:border-strong hover:bg-elevated"
+    >
+      {isDark ? <Sun size={16} /> : <Moon size={16} />}
+    </button>
+  );
+}
+
 export function TopNav() {
   return (
     <header className="fixed inset-x-0 top-0 z-40 h-14 border-b border-strong bg-canvas">
@@ -250,6 +267,7 @@ export function TopNav() {
           <Suspense fallback={null}>
             <TopCurrencyGuard />
           </Suspense>
+          <ThemeToggle />
           <AccountControl />
         </div>
       </div>
