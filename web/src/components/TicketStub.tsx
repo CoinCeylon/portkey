@@ -33,10 +33,10 @@ export function TicketStub({
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-center justify-between gap-2">
             <MicroLabel className="truncate text-ink-secondary">{event.dateLabel}</MicroLabel>
-            <span className="type-micro shrink-0 text-ink-muted">#{pass.id}</span>
+            <span className="type-mono-micro shrink-0 text-ink-muted">#{pass.id}</span>
           </div>
-          <h3 className="type-card-title mt-1 truncate">{event.title}</h3>
-          <p className="type-body mt-1 truncate text-[13px] text-ink-secondary">{event.venue}</p>
+          <h3 className="type-card-title mt-1 line-clamp-2">{event.title}</h3>
+          <p className="type-body mt-1 line-clamp-1 text-[13px] text-ink-secondary">{event.venue}</p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Badge tone={tier?.studentOnly ? "amber" : "neutral"}>{pass.tierName}</Badge>
             {pass.status === "active" && <Badge tone="green">Active</Badge>}
@@ -57,7 +57,7 @@ export function TicketStub({
       <div className="flex flex-wrap items-center justify-between gap-3 p-4 md:px-5">
         {pass.status === "active" && (
           <>
-            <span className="type-micro normal-case tracking-normal text-ink-muted">Ready for gate</span>
+            <span className="type-micro text-ink-muted">Ready for gate</span>
             <div className="flex w-full items-center gap-2 sm:w-auto">
               <Button variant="outline" className="flex-1 sm:flex-initial" onClick={onResell}>
                 Resell

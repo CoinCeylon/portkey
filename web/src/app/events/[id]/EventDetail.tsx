@@ -4,9 +4,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
-import { ArrowLeft, Lock, MapPin, Minus, Plus, TriangleAlert } from "lucide-react";
+import { ArrowLeft, CalendarDays, Lock, MapPin, Minus, Plus, Settings, ShieldCheck, TriangleAlert } from "lucide-react";
 import { CheckoutModal, type CheckoutItem } from "@/components/CheckoutModal";
-import { Badge, Button, EmptyState, MicroLabel, Price, RulesStrip, Tabs, cx } from "@/components/ui";
+import { Badge, Button, EmptyState, Price, RulesStrip, Tabs, cx } from "@/components/ui";
 import { maxResaleLkr, type EventItem, type Listing, type Tier } from "@/lib/data";
 import { formatPrice } from "@/lib/format";
 import { useStore } from "@/lib/store";
@@ -48,19 +48,37 @@ export function EventDetail() {
 }
 
 function EventView({ event }: { event: EventItem }) {
+  const { canManageEvent, currency } = useStore();
   const [tab, setTab] = useState<"tickets" | "resale">("tickets");
   const [checkout, setCheckout] = useState<CheckoutItem | null>(null);
+  const isCreator = canManageEvent(event);
+  const minTier = event.tiers.find((t) => t.sold < t.supply) ?? event.tiers[0];
+
+  const scrollToTickets = () => {
+    setTab("tickets");
+    document.getElementById("tickets-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   return (
-    <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 pt-6 md:px-6">
-      <Link href="/" className="type-button inline-flex items-center gap-2 text-ink-secondary hover:text-ink-primary">
-        <ArrowLeft size={16} /> Events
-      </Link>
+    <div className="mx-auto w-full max-w-[1168px] px-4 pb-28 pt-5 md:px-6 md:pb-16">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link href="/" className="type-button inline-flex min-h-10 items-center gap-2 text-ink-secondary hover:text-ink-primary">
+          <ArrowLeft size={16} /> Events
+        </Link>
+        {isCreator && (
+          <Link
+            href={`/host/events/${event.id}`}
+            className="type-button inline-flex h-9 items-center gap-2 rounded-control border border-strong bg-surface px-3 text-ink-primary hover:bg-elevated"
+          >
+            <Settings size={15} /> Manage event &amp; staff
+          </Link>
+        )}
+      </div>
 
-      <div className="mt-6 grid gap-8 lg:grid-cols-12">
-        {/* Left — poster & details */}
+      <div className="mt-4 grid gap-8 lg:grid-cols-12">
+        {/* Left — poster & practical event details */}
         <div className="lg:col-span-7">
-          <div className="relative aspect-[16/10] w-full overflow-hidden rounded-none border border-subtle">
+          <div className="relative -mx-4 aspect-[16/10] overflow-hidden rounded-none border-y border-subtle sm:mx-0 sm:border">
             <Image src={event.poster} alt="" fill priority sizes="(min-width: 1024px) 640px, 100vw" className="object-cover" />
             {event.resale.length > 0 && (
               <div className="absolute left-3 top-3">
@@ -69,11 +87,17 @@ function EventView({ event }: { event: EventItem }) {
             )}
           </div>
 
-          <MicroLabel className="mt-8 text-accent-orange">{event.dateLabel}</MicroLabel>
-          <h1 className="type-display mt-3 md:text-[44px] md:leading-[48px]">{event.title}</h1>
-          <p className="type-body mt-3 flex items-center gap-2 text-ink-secondary">
-            <MapPin size={16} className="shrink-0 text-ink-muted" /> {event.venue}
-          </p>
+          <h1 className="type-display mt-6 md:text-[42px] md:leading-[46px]">{event.title}</h1>
+          <p className="type-body mt-2 text-ink-secondary">Hosted by {event.creatorName}</p>
+
+          <div className="mt-5 flex flex-col gap-2.5 text-ink-secondary">
+            <p className="type-data flex items-center gap-2.5 text-ink-primary">
+              <CalendarDays size={16} className="shrink-0 text-accent-orange" /> {event.dateLabel}
+            </p>
+            <p className="type-body flex items-center gap-2.5">
+              <MapPin size={16} className="shrink-0 text-ink-muted" /> {event.venue}
+            </p>
+          </div>
 
           <div className="mt-6">
             <RulesStrip
@@ -84,24 +108,18 @@ function EventView({ event }: { event: EventItem }) {
             />
           </div>
 
-          <p className="type-body mt-6 max-w-[560px] text-ink-secondary">{event.description}</p>
+          <p className="type-body mt-6 max-w-[580px] text-ink-secondary">{event.description}</p>
 
-          <div className="mt-8 grid gap-3 sm:grid-cols-3">
-            {[
-              ["One per student", "Checked privately at checkout. Extra wallets don't help."],
-              ["Fair resale", `Resell up to ${event.rules.capPct}% of face value. ${event.rules.royaltyPct}% goes to the host.`],
-              ["Live gate QR", "Your code refreshes every 30s. Screenshots won't work."],
-            ].map(([t, b]) => (
-              <div key={t} className="rounded-control border border-subtle bg-surface p-4">
-                <p className="type-section text-[14px]">{t}</p>
-                <p className="type-body mt-1 text-[13px] text-ink-secondary">{b}</p>
-              </div>
-            ))}
-          </div>
+          {event.doorsNote && (
+            <div className="mt-6 rounded-control border border-subtle bg-surface p-4">
+              <p className="type-section text-[14px]">Entry &amp; doors</p>
+              <p className="type-body mt-1 text-[13px] text-ink-secondary">{event.doorsNote}</p>
+            </div>
+          )}
         </div>
 
         {/* Right — sticky purchase panel */}
-        <div className="lg:col-span-5">
+        <div id="tickets-panel" className="scroll-mt-20 lg:col-span-5">
           <div className="rounded-control border border-subtle bg-surface lg:sticky lg:top-20">
             <Tabs
               className="px-2"
@@ -123,6 +141,17 @@ function EventView({ event }: { event: EventItem }) {
         </div>
       </div>
 
+      {/* Mobile sticky buy bar */}
+      <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-30 flex items-center justify-between gap-4 border-t border-subtle bg-elevated px-4 py-3 lg:hidden">
+        <div className="flex flex-col">
+          <span className="type-micro text-ink-muted">{minTier.name}</span>
+          <Price lkr={minTier.priceLkr} primaryClassName="text-[15px] font-bold" />
+        </div>
+        <Button onClick={scrollToTickets} className="shrink-0">
+          {minTier.sold >= minTier.supply ? "Check resale" : `Get tickets · ${formatPrice(minTier.priceLkr, currency)}`}
+        </Button>
+      </div>
+
       <CheckoutModal item={checkout} onClose={() => setCheckout(null)} />
     </div>
   );
@@ -137,7 +166,6 @@ function useGate(event: EventItem) {
     return claimedCounts[`${event.id}:${scope}`] ?? 0;
   };
 
-  /** Runs `go` once wallet + student checks pass. Returns false if blocked by the limit. */
   const guard = (tier: Tier, qty: number, go: () => void, opts: { checkLimit: boolean; onLimit: () => void }) => {
     const proceed = () => {
       if (tier.studentOnly && !verified) {
@@ -220,7 +248,7 @@ function TicketsPanel({ event, onCheckout }: { event: EventItem; onCheckout: (c:
                     {t.name}
                     {t.studentOnly && <Badge tone="amber">Student</Badge>}
                   </span>
-                  <span className="type-micro normal-case tracking-normal text-ink-muted">
+                  <span className="type-data text-[12px] text-ink-muted">
                     {out ? "Sold out" : `${left} left · ${t.sold}/${t.supply} sold`}
                   </span>
                 </div>
@@ -241,12 +269,12 @@ function TicketsPanel({ event, onCheckout }: { event: EventItem; onCheckout: (c:
       <div className="flex items-center justify-between border-t border-subtle pt-4">
         <div className="flex flex-col">
           <span className="type-body font-medium">Quantity</span>
-          <span className="type-micro normal-case tracking-normal text-ink-muted">
+          <span className="type-body text-[12px] text-ink-muted">
             {tier.studentOnly ? "Limit 1 per student" : `Limit ${event.rules.limit} per ${unit}`}
           </span>
         </div>
         {tier.studentOnly ? (
-          <span className="type-data flex h-9 items-center gap-2 rounded-control border border-subtle px-3 text-ink-secondary">
+          <span className="type-data flex h-11 items-center gap-2 rounded-control border border-subtle px-3 text-ink-secondary md:h-9">
             <Lock size={14} /> 1
           </span>
         ) : (
@@ -255,7 +283,7 @@ function TicketsPanel({ event, onCheckout }: { event: EventItem; onCheckout: (c:
               aria-label="Decrease"
               disabled={effectiveQty <= 1}
               onClick={() => setQty(Math.max(1, effectiveQty - 1))}
-              className="flex h-9 w-9 items-center justify-center text-ink-secondary hover:text-ink-primary disabled:text-ink-muted"
+              className="flex h-11 w-11 items-center justify-center text-ink-secondary hover:text-ink-primary disabled:text-ink-muted md:h-9 md:w-9"
             >
               <Minus size={14} />
             </button>
@@ -264,7 +292,7 @@ function TicketsPanel({ event, onCheckout }: { event: EventItem; onCheckout: (c:
               aria-label="Increase"
               disabled={effectiveQty >= maxQty}
               onClick={() => setQty(Math.min(maxQty, effectiveQty + 1))}
-              className="flex h-9 w-9 items-center justify-center text-ink-secondary hover:text-ink-primary disabled:text-ink-muted"
+              className="flex h-11 w-11 items-center justify-center text-ink-secondary hover:text-ink-primary disabled:text-ink-muted md:h-9 md:w-9"
             >
               <Plus size={14} />
             </button>
@@ -272,10 +300,13 @@ function TicketsPanel({ event, onCheckout }: { event: EventItem; onCheckout: (c:
         )}
       </div>
 
-      {/* Student prompt */}
+      {/* Student prompt (full 1px border + leading icon) */}
       {tier.studentOnly && !verified && (
-        <div className="flex items-center justify-between gap-3 rounded-control border border-subtle border-l-2 border-l-accent-amber bg-canvas p-3">
-          <span className="type-body font-medium">Uni email required</span>
+        <div className="flex items-center justify-between gap-3 rounded-control border border-accent-amber bg-canvas p-3">
+          <span className="type-body flex items-center gap-2 font-medium">
+            <ShieldCheck size={16} className="shrink-0 text-accent-amber" />
+            Uni email required
+          </span>
           <VerifyNowButton />
         </div>
       )}
@@ -293,13 +324,6 @@ function TicketsPanel({ event, onCheckout }: { event: EventItem; onCheckout: (c:
       <Button block disabled={soldOut} onClick={onBuy}>
         {soldOut ? "Sold out" : `Buy · ${formatPrice(tier.priceLkr * effectiveQty, currency)}`}
       </Button>
-
-      <button
-        onClick={() => setLimitHit((v) => !v)}
-        className="type-micro self-center normal-case tracking-normal text-ink-muted underline-offset-4 hover:text-ink-secondary hover:underline"
-      >
-        Demo: {limitHit ? "hide" : "preview"} limit state
-      </button>
     </div>
   );
 }
@@ -309,7 +333,7 @@ function VerifyNowButton() {
   return (
     <button
       onClick={openVerify}
-      className="type-button h-8 shrink-0 rounded-control border border-strong px-3 text-ink-primary hover:bg-elevated"
+      className="type-button h-9 shrink-0 rounded-control border border-strong px-3 text-ink-primary hover:bg-elevated"
     >
       Verify now
     </button>
@@ -367,7 +391,7 @@ function ResalePanel({ event, onCheckout }: { event: EventItem; onCheckout: (c: 
             <li key={l.id} className="flex items-center justify-between gap-3 border-b border-subtle py-4 last:border-b-0">
               <div className="flex min-w-0 flex-col gap-1">
                 <span className="type-section text-[14px]">{l.tierName}</span>
-                <span className="type-micro truncate normal-case tracking-normal text-ink-muted">{l.seller}</span>
+                <span className="type-mono-micro truncate text-ink-muted">{l.seller}</span>
               </div>
               <div className="flex items-center gap-3">
                 <div className="flex flex-col items-end gap-1">
@@ -377,7 +401,7 @@ function ResalePanel({ event, onCheckout }: { event: EventItem; onCheckout: (c: 
                 {l.mine ? (
                   <Badge tone="neutral">Yours</Badge>
                 ) : (
-                  <Button className="h-9 px-3 md:h-9" onClick={() => buyListing(l)}>
+                  <Button className="h-10 px-3 md:h-9" onClick={() => buyListing(l)}>
                     Buy
                   </Button>
                 )}

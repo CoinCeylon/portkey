@@ -100,7 +100,7 @@ export function GateQrModal({
       </header>
 
       {/* Main centered area */}
-      <div className="flex flex-1 flex-col items-center justify-center px-4 py-8">
+      <div className="flex flex-1 flex-col items-center justify-center px-4 py-4 sm:py-8">
         {!activated ? (
           <div className="flex w-full max-w-[360px] flex-col items-center rounded-control border border-subtle bg-surface p-6 text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-control border border-strong bg-elevated text-accent-orange">
@@ -119,7 +119,7 @@ export function GateQrModal({
           </div>
         ) : (
           <div className="flex flex-col items-center">
-            <div className="mb-5 text-center">
+            <div className="mb-4 text-center">
               <MicroLabel className="text-ink-secondary">{event.dateLabel}</MicroLabel>
               <h2 className="type-card-title mt-1">{event.title}</h2>
               <p className="type-data mt-1 text-ink-muted">
@@ -127,11 +127,11 @@ export function GateQrModal({
               </p>
             </div>
 
-            {/* Pure white QR card — minimum 20px quiet zone padding (p-6 = 24px), zero text inside */}
-            <div className="rounded-control bg-qr-paper p-6">
+            {/* Pure white QR card — minimum 20px quiet zone padding (p-5 = 20px), zero text inside */}
+            <div className="rounded-control bg-qr-paper p-5 sm:p-6">
               <QRCodeSVG
                 value={payload}
-                size={260}
+                size={232}
                 bgColor="#FFFFFF"
                 fgColor="#060B18"
                 level="M"
@@ -140,7 +140,7 @@ export function GateQrModal({
             </div>
 
             {/* Countdown bar & timer strictly OUTSIDE the white box */}
-            <div className="mt-5 w-[308px]">
+            <div className="mt-4 w-[272px] sm:w-[280px]">
               <div className="h-1 w-full bg-subtle">
                 <div
                   className="h-full bg-accent-orange transition-[width] duration-300 ease-linear"

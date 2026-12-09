@@ -27,9 +27,9 @@ export default function PassesPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 pt-8 md:px-6 md:pt-12">
-      <div className="flex flex-col gap-2">
-        <p className="type-micro text-accent-orange">Your wallet</p>
+      <div className="flex flex-col gap-1">
         <h1 className="type-display">Passes</h1>
+        <p className="type-body text-ink-secondary">Your active tickets, resale listings, and past entry receipts.</p>
       </div>
 
       <Tabs
