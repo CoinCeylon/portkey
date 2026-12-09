@@ -58,32 +58,36 @@ Load Google Fonts: Fraunces (variable serif, SOFT 0, opsz 72), Plus Jakarta Sans
 
 | Role | Font Family | Weight | Size / Line-Height | Tracking | Usage |
 | --- | --- | --- | --- | --- | --- |
-| Display Hero | Fraunces | 700 | 36px / 40px | -0.02em | Page headers, Event detail title, Gate scan verdict ("Valid") |
+| Display Hero | Fraunces | 700 | 32px / 36px (md 42px / 46px) | -0.02em | Page headers, Event detail title, Gate scan verdict ("Valid") |
 | Card Title | Fraunces | 600 | 20px / 25px | -0.015em | Event card titles, Ticket stub titles, Modal headers |
 | Section Heading | Plus Jakarta Sans | 600 | 16px / 22px | -0.01em | Panel titles, Drawer headers, Table titles |
-| Body & UI | Plus Jakarta Sans | 400–500 | 14px / 20px | 0em | Event descriptions, form labels, helper text |
+| Body & UI | Plus Jakarta Sans | 400–500 | 14px / 20px | 0em | Event descriptions, form labels, helper text (inputs 16px on mobile) |
 | Button & Nav | Plus Jakarta Sans | 600 | 13px / 18px | 0.01em | Buttons (1–3 words), nav links, tab labels |
-| Data & Prices | JetBrains Mono | 500 | 13px / 18px | 0em | Prices (tabular-nums), countdowns, rules strip, wallet addresses |
-| Micro Label | JetBrains Mono | 500 | 11px / 14px | 0.04em | Uppercase dates ("SAT 19 DEC · 19:00"), badges, secondary currency |
+| UI Micro Label | Plus Jakarta Sans | 600 | 11px / 14px | 0.02em | Status badges, table headers, navigation labels |
+| Data & Prices | JetBrains Mono | 500 | 13px / 18px | 0em | Prices (tabular-nums), countdowns, rules strip, access codes |
+| Mono Micro Data | JetBrains Mono | 500 | 11px / 14px | 0.04em | Uppercase dates ("SAT 19 DEC · 19:00"), converted currency |
 
 ## 5. LAYOUT, AUTO LAYOUT & COMPONENT BEHAVIOR
 
+* Role-First Entry & Login (`/login`): First-visit visitors pick one of three roles (`Attendee`, `Event Organizer`, `Door Staff`) and sign into the matching login flow (or browse as guest).
 * Top Nav Bar (Desktop & Mobile): Fixed 56px height, solid #060B18, 1px solid #1E2E4D bottom border.
 * Left: PORTKEY wordmark (Fraunces 700, 20px, #F5F2EB).
-* Center (desktop only): Flat text links (`Events`, `Passes`, plus `Host` and `Scan` based on active role). Active link uses #F5F2EB text + 2px #3B82F6 bottom bar.
-* Right: Segmented `LKR | ADA` toggle (JetBrains Mono 11px) + `Connect wallet` button (or connected chip `1AM · 8f4a` with green `Student` dot when verified).
-
-
-* Mobile Bottom Bar (<768px): Fixed 60px height, solid #0D1528, 1px solid #1E2E4D top border, Lucide 18px icons + 11px labels.
+* Center (desktop only): Role-aware flat text links (`Events`, `Passes` for Attendees; `My Events`, `Scanner`, `Explore`, `Passes` for Organizers; `Scanner`, `Explore` for Door Staff). Active link uses #F5F2EB text + 2px #3B82F6 bottom bar.
+* Right: Segmented `LKR | ADA` toggle (JetBrains Mono 11px) + Account / Role switcher chip (or `Sign in` CTA).
+* Mobile Bottom Bar (<768px): Fixed 60px height + `env(safe-area-inset-bottom)`, solid #0D1528, 1px solid #1E2E4D top border, Lucide 18px icons + 11px labels, minimum 44px touch targets.
+* Mobile Consumer Discovery (`/`): Full-bleed featured concert banner with dark bottom scrim, 5-item circular category icon picker (`All`, `Campus`, `Concerts`, `Under 2k`, `Resale`), inline `"Browsing events in [Location]"` switcher + live search input, and underline schedule tabs (`All shows`, `Student access`, `December`, `January`). No eyebrow kickers or decorative card numbers.
+* Event Detail (`/events/[id]`): 7/5 desktop split + mobile sticky bottom buy bar (`bottom: 60px + safe-area`) on `<1024px`.
+* Creator & Staff Access (`/host`, `/host/events/[id]`, `/scan`): Only an event's creator can manage an event or assign door scanners (`Manage Event`). Only the creator or authorized staff in `event.staff` can open `/scan` for that event.
 * Card Geometry: Solid #0D1528 fill, 1px solid #1E2E4D border, 4px radius, zero shadow. Use dark gradient scrim (`linear-gradient(to top, #060B18 0%, transparent 65%)`) ONLY when text sits directly over a poster photo.
 * Ticket Stub Geometry: Top section holds poster thumb, title, date/venue, tier, and status badge. Separated from the bottom action strip by a 1px dashed #2A3F66 horizontal tear-line with 10px semicircular notch cutouts on the left and right edges matching #060B18.
-* Sizing Intent: Cards fill grid tracks; buttons hug contents on desktop and fill container width on mobile modals/drawers; icons stay fixed 16px–20px.
+* Sizing Intent: Cards fill grid tracks; touch targets at least 44px on mobile; icons stay fixed 16px–20px.
 
 ## 6. APPROVED UI COPY DECK (USE EXACT STRINGS)
 
-* Nav: `Events`, `Passes`, `Host`, `Scan`
-* Header controls: `LKR`, `ADA`, `Connect wallet`
-* Filters: `All`, `Campus`, `Concerts`, `Colombo`, `Resale open`
+* Entry & Auth: `How are you using Portkey?`, `Attendee`, `Event Organizer`, `Door Staff`, `Sign in`, `Switch role`, `Sign out`
+* Nav: `Events`, `Passes`, `My Events`, `Scanner`, `Explore`
+* Header controls: `LKR`, `ADA`, `Sign in`
+* Categories & Filters: `All`, `Campus`, `Concerts`, `Under 2k`, `Resale`, `All shows`, `Student access`, `December`, `January`
 * Rules strip: `Limit: 1 / student` · `Resale cap: 105%` · `Royalty: 5%`
 * Tabs (Event detail): `Tickets`, `Resale (3)`
 * Student prompt: `Uni email required` + button `Verify now`
@@ -95,6 +99,7 @@ Load Google Fonts: Fraunces (variable serif, SOFT 0, opsz 72), Plus Jakarta Sans
 * Passes tabs: `Active`, `Listed`, `Past`
 * Pass actions: `Show QR`, `Resell`, `Keep ticket`, `View receipt`
 * Resale modal: `Set selling price`, `Max Rs. 1,575 (105% cap)`, `Organizer royalty (5%)`, `You receive`, `Your old QR stops working once sold.`, CTA `List for resale`
+* Manage Event (`/host/events/[id]`): `Gate staff & scanner access`, `Grant scanner access`, `Creator · Full access`, `Revoke`
 * Gate QR view: `Activate QR` (first time), `Refreshes in 24s`, `Screenshots won't work`
 * Gate scanner verdicts:
 * Valid: `Valid` · `Student GA · Admit 1`
