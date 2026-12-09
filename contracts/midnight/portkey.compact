@@ -1,0 +1,73 @@
+pragma language_version 0.29;
+
+import CompactStandardLibrary;
+
+export sealed ledger issuerCommitment: Bytes<32>;
+export ledger credentials: MerkleTree<10, Bytes<32>>;
+export ledger registeredCredentials: Set<Bytes<32>>;
+export ledger events: Set<Uint<128>>;
+export ledger consumedNullifiers: Set<Bytes<32>>;
+
+witness issuerSecret(): Bytes<32>;
+witness studentSecret(): Bytes<32>;
+witness membershipPath(): MerkleTreePath<10, Bytes<32>>;
+
+struct NullifierInput {
+  domain: Bytes<32>;
+  address: Bytes<32>;
+  eventId: Uint<128>;
+  secret: Bytes<32>;
+}
+
+circuit deriveIssuerCommitment(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "portkey:issuer:v1"), secret]);
+}
+
+export pure circuit deriveStudentCommitment(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "portkey:student:v1"), secret]);
+}
+
+export pure circuit deriveEventNullifier(
+  address: Bytes<32>, eventId: Uint<128>, secret: Bytes<32>
+): Bytes<32> {
+  return persistentHash<NullifierInput>(NullifierInput {
+    domain: pad(32, "portkey:nullifier:v1"), address: address, eventId: eventId, secret: secret
+  });
+}
+
+constructor() {
+  issuerCommitment = disclose(deriveIssuerCommitment(issuerSecret()));
+}
+
+circuit requireIssuer(): [] {
+  assert(deriveIssuerCommitment(issuerSecret()) == issuerCommitment, "Unauthorized issuer");
+}
+
+export circuit registerCredential(commitment: Bytes<32>): [] {
+  requireIssuer();
+  const leaf = disclose(commitment);
+  assert(!registeredCredentials.member(leaf), "Credential already registered");
+  assert(!credentials.isFull(), "Credential tree is full");
+  credentials.insert(leaf);
+  registeredCredentials.insert(leaf);
+}
+
+export circuit registerEvent(eventId: Uint<128>): [] {
+  requireIssuer();
+  const canonicalId = disclose(eventId);
+  assert(canonicalId != 0, "Invalid event ID");
+  assert(!events.member(canonicalId), "Event already registered");
+  events.insert(canonicalId);
+}
+
+export circuit claimEvent(eventId: Uint<128>): [] {
+  const canonicalId = disclose(eventId);
+  assert(events.member(canonicalId), "Unknown event");
+  const secret = studentSecret();
+  const path = membershipPath();
+  assert(path.leaf == deriveStudentCommitment(secret), "Path leaf does not match student secret");
+  assert(credentials.checkRoot(disclose(merkleTreePathRoot<10, Bytes<32>>(path))), "Invalid credential root");
+  const nullifier = disclose(deriveEventNullifier(kernel.self().bytes, canonicalId, secret));
+  assert(!consumedNullifiers.member(nullifier), "Event already claimed");
+  consumedNullifiers.insert(nullifier);
+}
