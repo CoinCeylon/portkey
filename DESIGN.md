@@ -108,6 +108,7 @@ Portkey defaults to tactile archival paper stock (`#f6f7f9`), crisp white ledger
 - Max width `1168px`, `16px` mobile / `24px` desktop padding.
 - Fixed `56px` top bar (`#f6f7f9`) + mobile `<768px` bottom navigation (`60px` + `env(safe-area-inset-bottom)`).
 - Mobile discovery (`/`) features a full-bleed poster hero with an opaque `#f6f7f9` placard, 5 circular category filters, custom `<SelectMenu>` location picker, and compact underline tabs (`All`, `Student`, `Dec`, `Jan`).
+- Strict role isolation: `Attendee` sees `Events` and `Passes`; `Organiser` sees `Manage` (`/host`, showing only events they organise), guided 3-step `New Event` (`/host/new`), and `Scanner`; `Gate Scanner` sees `Scanner` (`/scan`) only.
 - Organiser views (`/host`, `/host/events/[id]`) summarize totals in a single horizontal typographic ledger strip (`border-y border-strong`) rather than 4-box SaaS KPI card grids.
 
 ## Shapes & Components

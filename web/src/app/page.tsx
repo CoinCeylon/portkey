@@ -2,7 +2,8 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 import { Compass, GraduationCap, Music, Repeat, Search, Ticket, X } from "lucide-react";
 import { RoleSelection } from "@/app/login/LoginClient";
 import { EventCard } from "@/components/EventCard";
@@ -29,11 +30,18 @@ type CatFilter = (typeof CATEGORIES)[number]["id"];
 type TabFilter = (typeof TABS)[number]["id"];
 
 export default function EventsPage() {
+  const router = useRouter();
   const { events, session, guestBrowsing, hydrated } = useStore();
   const [cat, setCat] = useState<CatFilter>("All");
   const [city, setCity] = useState<string>("All");
   const [tab, setTab] = useState<TabFilter>("all");
   const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (!hydrated || !session) return;
+    if (session.role === "host") router.replace("/host");
+    else if (session.role === "scan") router.replace("/scan");
+  }, [hydrated, session, router]);
 
   const listedEvents = useMemo(() => events.filter((e) => e.visibility !== "draft"), [events]);
 
@@ -69,6 +77,19 @@ export default function EventsPage() {
     return (
       <div className="mx-auto w-full max-w-[1168px] px-4 py-8 md:px-6">
         <div className="h-[260px] w-full rounded-control border border-subtle bg-surface" />
+      </div>
+    );
+  }
+
+  // Organiser and Gate Scanner accounts must use their own workspace routes, not Attendee discovery.
+  if (session?.role === "host" || session?.role === "scan") {
+    return (
+      <div className="mx-auto w-full max-w-[1168px] px-4 py-8 md:px-6">
+        <div className="rounded-control border border-subtle bg-surface p-6">
+          <p className="type-body text-ink-secondary">
+            Opening your {session.role === "host" ? "Manage" : "Gate Scanner"} workspace…
+          </p>
+        </div>
       </div>
     );
   }

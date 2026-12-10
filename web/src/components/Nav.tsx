@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LogOut,
   Moon,
+  Plus,
   ScanLine,
   Sun,
   Ticket,
@@ -30,7 +31,8 @@ function useNavItems(): NavItem[] {
   return useMemo(() => {
     if (session?.role === "host") {
       return [
-        { href: "/host", label: "My Events", mobileLabel: "Events", icon: LayoutDashboard },
+        { href: "/host", label: "Manage", mobileLabel: "Manage", icon: LayoutDashboard },
+        { href: "/host/new", label: "New Event", mobileLabel: "New Event", icon: Plus },
         { href: "/scan", label: "Scanner", mobileLabel: "Scan", icon: ScanLine },
       ];
     }
@@ -48,7 +50,8 @@ function useNavItems(): NavItem[] {
 
 function isActive(pathname: string, href: string) {
   if (href === "/") return pathname === "/" || pathname.startsWith("/events");
-  return pathname.startsWith(href);
+  if (href === "/host") return pathname === "/host" || pathname.startsWith("/host/events");
+  return pathname === href || pathname.startsWith(`${href}/`);
 }
 
 export function Wordmark({ className }: { className?: string }) {
@@ -75,7 +78,7 @@ function DesktopLinks({ pathname }: { pathname: string | null }) {
             key={n.href}
             href={n.href}
             className={cx(
-              "type-button flex items-center border-b-2 px-3 pt-0.5 transition-colors",
+              "type-button flex items-center border-b-2 px-3 pt-0.5",
               active ? "border-strong text-ink-primary" : "border-transparent text-ink-secondary hover:text-ink-primary",
             )}
           >
@@ -248,7 +251,7 @@ function ThemeToggle() {
       onClick={toggleTheme}
       aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
       title={isDark ? "Switch to light mode" : "Switch to dark mode"}
-      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-subtle bg-surface text-ink-primary transition-colors hover:border-strong hover:bg-elevated"
+      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-subtle bg-surface text-ink-primary hover:border-strong hover:bg-elevated"
     >
       {isDark ? <Sun size={16} /> : <Moon size={16} />}
     </button>

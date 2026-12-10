@@ -3,17 +3,14 @@
 import Link from "next/link";
 import { Plus, ScanLine, Settings, Users } from "lucide-react";
 import { useMemo, useState } from "react";
-import { CreateEventDrawer } from "@/components/CreateEventDrawer";
-import { Badge, Button, EmptyState, MicroLabel, Price, SelectMenu, cx } from "@/components/ui";
+import { Badge, EmptyState, MicroLabel, Price, SelectMenu, cx } from "@/components/ui";
 import { useStore } from "@/lib/store";
 
 export default function HostPage() {
   const { session, events, canManageEvent, hydrated } = useStore();
   const [scope, setScope] = useState<string>("all");
-  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const myEvents = useMemo(() => events.filter((e) => canManageEvent(e)), [events, canManageEvent]);
-  const otherEvents = useMemo(() => events.filter((e) => !canManageEvent(e)), [events, canManageEvent]);
 
   const activeScope = scope !== "all" && myEvents.some((e) => e.id === scope) ? scope : "all";
 
@@ -68,7 +65,7 @@ export default function HostPage() {
       {/* Header */}
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
-          <h1 className="type-display">My Events</h1>
+          <h1 className="type-display">Manage</h1>
           <p className="type-body mt-1 text-ink-secondary">
             Signed in as <span className="font-medium text-ink-primary">{session.name}</span> ·{" "}
             <span className="type-data text-ink-muted">{session.email}</span>
@@ -89,10 +86,13 @@ export default function HostPage() {
               />
             </div>
           )}
-          <Button onClick={() => setDrawerOpen(true)} className="flex-1 sm:flex-initial">
-            <Plus size={16} />
-            Create event
-          </Button>
+          <Link
+            href="/host/new"
+            className="type-button inline-flex h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-control bg-accent-orange px-4 text-center text-ink-on-bright transition-colors hover:bg-accent-orange-hover sm:flex-initial md:h-10"
+          >
+            <Plus size={16} className="shrink-0" />
+            New event
+          </Link>
         </div>
       </div>
 
@@ -144,8 +144,16 @@ export default function HostPage() {
         {myEvents.length === 0 ? (
           <EmptyState
             title="No events created yet"
-            body="Create your first event to start selling tickets and assigning gate scanners."
-            action={<Button onClick={() => setDrawerOpen(true)}>Create event</Button>}
+            body="Create your first event to configure ticket tiers, resale caps, and gate staff."
+            action={
+              <Link
+                href="/host/new"
+                className="type-button inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control bg-accent-orange px-4 text-center text-ink-on-bright hover:bg-accent-orange-hover md:h-10"
+              >
+                <Plus size={16} className="shrink-0" />
+                New event
+              </Link>
+            }
           />
         ) : (
           <>
@@ -209,15 +217,15 @@ export default function HostPage() {
 
             {/* Desktop table */}
             <div className="hidden overflow-x-auto rounded-control border border-subtle bg-surface md:block">
-              <table className="w-full min-w-[740px] border-collapse text-left">
+              <table className="w-full min-w-[660px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-subtle text-ink-muted">
-                    <th className="type-micro px-5 py-3">Event</th>
-                    <th className="type-micro px-5 py-3">Sold</th>
-                    <th className="type-micro px-5 py-3">Resale Cap</th>
-                    <th className="type-micro px-5 py-3">Royalties</th>
-                    <th className="type-micro px-5 py-3">Gate Staff</th>
-                    <th className="type-micro px-5 py-3 text-right">Actions</th>
+                    <th className="type-micro whitespace-nowrap px-4 py-3">Event</th>
+                    <th className="type-micro whitespace-nowrap px-4 py-3">Sold</th>
+                    <th className="type-micro whitespace-nowrap px-4 py-3">Resale Cap</th>
+                    <th className="type-micro whitespace-nowrap px-4 py-3">Royalties</th>
+                    <th className="type-micro whitespace-nowrap px-4 py-3">Gate Staff</th>
+                    <th className="type-micro whitespace-nowrap px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-subtle">
@@ -227,7 +235,7 @@ export default function HostPage() {
                     const selectedRow = activeScope === e.id;
                     return (
                       <tr key={e.id} className={cx("transition-colors hover:bg-elevated", selectedRow && "bg-elevated")}>
-                        <td className="px-5 py-4">
+                        <td className="px-4 py-4">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="type-section text-[14px] text-ink-primary">{e.title}</p>
                             <Badge tone={e.visibility === "listed" ? "green" : "neutral"}>
@@ -236,20 +244,20 @@ export default function HostPage() {
                           </div>
                           <p className="type-mono-micro mt-0.5 uppercase text-ink-muted">{e.dateLabel}</p>
                         </td>
-                        <td className="type-data whitespace-nowrap px-5 py-4 text-ink-primary">
+                        <td className="type-data whitespace-nowrap px-4 py-4 text-ink-primary">
                           {sold} <span className="text-ink-muted">/ {supply}</span>
                         </td>
-                        <td className="type-data whitespace-nowrap px-5 py-4 text-ink-secondary">{e.rules.capPct}%</td>
-                        <td className="whitespace-nowrap px-5 py-4">
+                        <td className="type-data whitespace-nowrap px-4 py-4 text-ink-secondary">{e.rules.capPct}%</td>
+                        <td className="whitespace-nowrap px-4 py-4">
                           <Price lkr={e.royaltiesLkr} stacked />
                         </td>
-                        <td className="whitespace-nowrap px-5 py-4">
+                        <td className="whitespace-nowrap px-4 py-4">
                           <span className="type-data inline-flex items-center gap-1.5 whitespace-nowrap text-ink-secondary">
                             <Users size={14} className="shrink-0 text-ink-muted" />
                             {e.staff.length} staff
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-5 py-4 text-right">
+                        <td className="whitespace-nowrap px-4 py-4 text-right">
                           <div className="inline-flex items-center gap-2">
                             <Link
                               href={`/host/events/${e.id}`}
@@ -274,33 +282,6 @@ export default function HostPage() {
           </>
         )}
       </section>
-
-      {/* Other organizers' events (read-only notice) */}
-      {otherEvents.length > 0 && (
-        <section className="mt-8 rounded-control border border-subtle bg-surface p-5">
-          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="type-section text-[14px] text-ink-secondary">Other platform events</h2>
-            <p className="type-body text-[12px] text-ink-muted">
-              Only an event&apos;s creator can manage or scan its tickets.
-            </p>
-          </div>
-          <ul className="mt-4 divide-y divide-subtle border-t border-subtle">
-            {otherEvents.map((e) => (
-              <li key={e.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div>
-                  <p className="type-body font-medium text-ink-primary">{e.title}</p>
-                  <p className="type-body text-[12px] text-ink-muted">
-                    Created by {e.creatorName} ({e.creatorEmail})
-                  </p>
-                </div>
-                <Badge tone="neutral">Read-only</Badge>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <CreateEventDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </div>
   );
 }

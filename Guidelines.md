@@ -76,17 +76,17 @@ Load Google Fonts via `next/font/google`: `Bricolage Grotesque`, `Schibsted Grot
 ## 5. LAYOUT, BACKEND INTEGRATION & COMPONENT BEHAVIOR
 
 * **Role-First Entry & OTP Login (`/login`)**: Three ruled editorial index rows (`01 Attendee`, `02 Event Organiser`, `03 Gate Scanner`), real 2-step Email -> 6-digit OTP sign-in wired to `/api/v1/auth/otp/*`, plus a collapsible `"Instant preview accounts"` drawer for offline walkthroughs.
-* **Top Nav Bar & Role Scoping**: Fixed 56px height, `1px solid var(--color-strong)` bottom border, segmented `LKR | ADA` toggle, Light/Dark theme toggle button (`Sun`/`Moon`), and Account chip. Links are strictly scoped per role: `Attendee` (`Events`, `Passes`), `Organiser` (`My Events`, `Scanner`), `Gate Scanner` (`Scanner` only).
+* **Top Nav Bar & Role Scoping**: Fixed 56px height, `1px solid var(--color-strong)` bottom border, segmented `LKR | ADA` toggle, Light/Dark theme toggle button (`Sun`/`Moon`), and Account chip. Accounts are strictly role-isolated: `Attendee` (`Events`, `Passes`), `Organiser` (`Manage`, `New Event`, `Scanner`), `Gate Scanner` (`Scanner` only). Organisers wanting to attend events use a separate personal Attendee account.
 * **Footer**: Minimal matte bar with wordmark, backend status badge, and only `Switch role` + `Reset demo` actions.
 * **Mobile Bottom Bar (`<768px`)**: Fixed 60px height + `env(safe-area-inset-bottom)`, solid `#FFFFFF`, `1px solid #DCDFE6` top border, Lucide 18px icons + 11px labels.
 * **Consumer Discovery (`/`)**: Full-bleed featured banner with an opaque `#F6F7F9` editorial placard, 5 circular category buttons (`All`, `Campus`, `Concerts`, `Under 2k`, `Resale`), inline `<SelectMenu>` location switcher, search bar, and 4 concise underline tabs (`All`, `Student`, `Dec`, `Jan`). Only `listed` events appear publicly.
-* **Organiser Studio (`/host` & `/host/events/[id]`)**: Totals appear in a horizontal typographic ledger strip (`border-y border-strong`). Creators can toggle `Listed` / `Draft` visibility, review `Staff invitations` (revoking pending invites), and invite gate/registration staff on backend gate slugs (`gate-a`, `gate-b`, `north-door`, `main-door`, `vip-gate`, `""`).
+* **Organiser Studio (`/host`, `/host/new`, `/host/events/[id]`)**: `Manage` displays only the signed-in organiser's own events and summarizes totals in a horizontal typographic ledger strip (`border-y border-strong`). Creating an event uses the dedicated 3-step `/host/new` workflow (`01 Basics & Venue` -> `02 Tiers & Rules` -> `03 Review & Publish`). Creators can toggle `Listed` / `Draft` visibility, review `Staff invitations` (revoking pending invites), and invite gate/registration staff on backend gate slugs (`gate-a`, `gate-b`, `north-door`, `main-door`, `vip-gate`, `""`).
 * **Gate Scanner (`/scan`)**: Scoped strictly to creators or invited staff. Includes custom `<SelectMenu>` event selector and `"Accept a staff invitation token"` disclosure wired to `/api/v1/invitations/accept`.
 
 ## 6. APPROVED UI COPY DECK
 
 * Entry & Auth: `Choose how you use Portkey.`, `Attendee`, `Event Organiser`, `Gate Scanner`, `Sign in`, `Switch role`, `Sign out`
-* Nav: `Events`, `Passes`, `My Events`, `Scanner`, `Explore`
+* Nav: `Events`, `Passes`, `Manage`, `New Event`, `Scanner`
 * Header controls: `LKR`, `ADA`, `Sign in`, `API connected`, `Offline preview`
 * Categories & Filters: `All`, `Campus`, `Concerts`, `Under 2k`, `Resale`, `Student`, `Dec`, `Jan`
 * Rules strip: `Limit: 1 / student` · `Resale cap: 105%` · `Royalty: 5%`

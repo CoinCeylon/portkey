@@ -154,12 +154,14 @@ export function ScanClient() {
                 >
                   Switch staff account
                 </Link>
-                <Link
-                  href="/host"
-                  className="type-button inline-flex h-10 items-center justify-center whitespace-nowrap rounded-control border border-strong px-4 text-center text-ink-primary hover:bg-elevated"
-                >
-                  Organizer events
-                </Link>
+                {session.role === "host" && (
+                  <Link
+                    href="/host"
+                    className="type-button inline-flex h-10 items-center justify-center whitespace-nowrap rounded-control border border-strong px-4 text-center text-ink-primary hover:bg-elevated"
+                  >
+                    Back to Manage
+                  </Link>
+                )}
               </div>
             </div>
           </div>

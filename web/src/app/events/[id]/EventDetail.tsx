@@ -48,11 +48,33 @@ export function EventDetail() {
 }
 
 function EventView({ event }: { event: EventItem }) {
-  const { canManageEvent, currency } = useStore();
+  const { session, canManageEvent, currency } = useStore();
   const [tab, setTab] = useState<"tickets" | "resale">("tickets");
   const [checkout, setCheckout] = useState<CheckoutItem | null>(null);
   const isCreator = canManageEvent(event);
+  const isAttendee = !session || session.role === "attendee";
   const minTier = event.tiers.find((t) => t.sold < t.supply) ?? event.tiers[0];
+
+  if (session?.role === "host" && !isCreator) {
+    return (
+      <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
+        <div className="max-w-[520px]">
+          <EmptyState
+            title="Not your event"
+            body="Organiser accounts can only view and manage events they organise."
+            action={
+              <Link
+                href="/host"
+                className="type-button inline-flex h-11 items-center justify-center whitespace-nowrap rounded-control bg-accent-orange px-4 text-center text-ink-on-bright hover:bg-accent-orange-hover md:h-10"
+              >
+                Back to Manage
+              </Link>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
 
   const scrollToTickets = () => {
     setTab("tickets");
@@ -62,8 +84,11 @@ function EventView({ event }: { event: EventItem }) {
   return (
     <div className="mx-auto w-full max-w-[1168px] px-4 pb-28 pt-5 md:px-6 md:pb-16">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link href="/" className="type-button inline-flex min-h-10 items-center gap-2 text-ink-secondary hover:text-ink-primary">
-          <ArrowLeft size={16} /> Events
+        <Link
+          href={isAttendee ? "/" : isCreator ? `/host/events/${event.id}` : "/scan"}
+          className="type-button inline-flex min-h-10 items-center gap-2 text-ink-secondary hover:text-ink-primary"
+        >
+          <ArrowLeft size={16} /> {isAttendee ? "Events" : isCreator ? "Back to Manage event" : "Scanner"}
         </Link>
         {isCreator && (
           <Link
@@ -121,39 +146,72 @@ function EventView({ event }: { event: EventItem }) {
           )}
         </div>
 
-        {/* Right — sticky purchase panel */}
+        {/* Right — sticky purchase panel (Attendees) or Organiser preview ledger */}
         <div id="tickets-panel" className="scroll-mt-20 lg:col-span-5">
-          <div className="rounded-control border border-subtle bg-surface lg:sticky lg:top-20">
-            <Tabs
-              className="px-2"
-              value={tab}
-              onChange={setTab}
-              tabs={[
-                { id: "tickets", label: "Tickets" },
-                { id: "resale", label: `Resale (${event.resale.length})` },
-              ]}
-            />
-            <div className="p-4 md:p-6">
-              {tab === "tickets" ? (
-                <TicketsPanel event={event} onCheckout={setCheckout} />
-              ) : (
-                <ResalePanel event={event} onCheckout={setCheckout} />
-              )}
+          {isAttendee ? (
+            <div className="rounded-control border border-subtle bg-surface lg:sticky lg:top-20">
+              <Tabs
+                className="px-2"
+                value={tab}
+                onChange={setTab}
+                tabs={[
+                  { id: "tickets", label: "Tickets" },
+                  { id: "resale", label: `Resale (${event.resale.length})` },
+                ]}
+              />
+              <div className="p-4 md:p-6">
+                {tab === "tickets" ? (
+                  <TicketsPanel event={event} onCheckout={setCheckout} />
+                ) : (
+                  <ResalePanel event={event} onCheckout={setCheckout} />
+                )}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-control border border-strong bg-surface p-5 md:p-6 lg:sticky lg:top-20">
+              <h2 className="type-card-title">Listing preview</h2>
+              <p className="type-body mt-1 text-[13px] text-ink-secondary">
+                Organiser accounts cannot buy or resell passes. Use a separate personal Attendee account to purchase tickets.
+              </p>
+              <ul className="mt-4 divide-y divide-subtle border-y border-subtle">
+                {event.tiers.map((t) => (
+                  <li key={t.id} className="flex items-center justify-between gap-3 py-3">
+                    <div>
+                      <p className="type-section flex items-center gap-2 text-[14px]">
+                        {t.name}
+                        {t.studentOnly && <Badge tone="amber">Student</Badge>}
+                      </p>
+                      <p className="type-data mt-0.5 text-[12px] text-ink-muted">
+                        {t.sold} / {t.supply} sold
+                      </p>
+                    </div>
+                    <Price lkr={t.priceLkr} stacked className="items-end" />
+                  </li>
+                ))}
+              </ul>
+              <Link
+                href="/login?role=attendee"
+                className="type-button mt-4 inline-flex h-10 w-full items-center justify-center whitespace-nowrap rounded-control border border-strong px-4 text-center text-ink-primary hover:bg-elevated"
+              >
+                Switch to personal Attendee account
+              </Link>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Mobile sticky buy bar */}
-      <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-30 flex items-center justify-between gap-4 border-t border-strong bg-surface px-4 py-3 lg:hidden">
-        <div className="flex flex-col">
-          <span className="type-micro text-ink-muted">{minTier.name}</span>
-          <Price lkr={minTier.priceLkr} primaryClassName="text-[15px] font-bold" />
+      {/* Mobile sticky buy bar (Attendee view only) */}
+      {isAttendee && (
+        <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-30 flex items-center justify-between gap-4 border-t border-strong bg-surface px-4 py-3 lg:hidden">
+          <div className="flex flex-col">
+            <span className="type-micro text-ink-muted">{minTier.name}</span>
+            <Price lkr={minTier.priceLkr} primaryClassName="text-[15px] font-bold" />
+          </div>
+          <Button onClick={scrollToTickets} className="shrink-0">
+            {minTier.sold >= minTier.supply ? "Check resale" : `Get tickets · ${formatPrice(minTier.priceLkr, currency)}`}
+          </Button>
         </div>
-        <Button onClick={scrollToTickets} className="shrink-0">
-          {minTier.sold >= minTier.supply ? "Check resale" : `Get tickets · ${formatPrice(minTier.priceLkr, currency)}`}
-        </Button>
-      </div>
+      )}
 
       <CheckoutModal item={checkout} onClose={() => setCheckout(null)} />
     </div>

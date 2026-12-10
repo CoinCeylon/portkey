@@ -55,7 +55,7 @@ export function ManageEventClient() {
           body="This event doesn't exist or was removed."
           action={
             <Link href="/host" className="type-button text-accent-blue hover:underline">
-              Back to My Events
+              Back to Manage
             </Link>
           }
         />
@@ -100,9 +100,9 @@ export function ManageEventClient() {
               <div className="mt-5 flex flex-wrap gap-3">
                 <Link
                   href="/host"
-                  className="type-button inline-flex h-10 items-center rounded-control border border-strong px-4 text-ink-primary hover:bg-elevated"
+                  className="type-button inline-flex h-10 items-center justify-center whitespace-nowrap rounded-control border border-strong px-4 text-center text-ink-primary hover:bg-elevated"
                 >
-                  Back to My Events
+                  Back to Manage
                 </Link>
                 <Link
                   href="/login?role=host"
@@ -163,7 +163,7 @@ export function ManageEventClient() {
   return (
     <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 pt-6 md:px-6 md:pt-8">
       <Link href="/host" className="type-button inline-flex min-h-10 items-center gap-2 text-ink-secondary hover:text-ink-primary">
-        <ArrowLeft size={16} /> My Events
+        <ArrowLeft size={16} /> Manage
       </Link>
 
       {/* Event header */}
