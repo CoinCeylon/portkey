@@ -3,18 +3,25 @@ import { fileURLToPath } from 'node:url';
 import type { ContractAddress } from '@midnight-ntwrk/compact-runtime';
 import { deployContract, submitCallTx, submitCallTxAsync } from '@midnightntwrk/midnight-js/contracts';
 import { CompiledContract } from '@midnightntwrk/midnight-js/protocol/v9';
-import type { BlockHashConfig, PublicDataProvider } from '@midnightntwrk/midnight-js/types';
+import { SucceedEntirely, type BlockHashConfig, type PublicDataProvider } from '@midnightntwrk/midnight-js/types';
 import type { LocalTestConfiguration, MidnightWalletProvider } from '@midnightntwrk/testkit-js';
+import { decodeBuyerPaymentKeyHash, decodePermitId, decodeUuid } from '../../../packages/sdk/purchase-permit.ts';
+import { PURCHASE_PERMIT_VERSION, type PurchasePermitV1 } from '../../../packages/shared-types/purchase-permit.ts';
 import { Contract, ledger, type ProvableCircuits } from '../managed/portkey/contract/index.js';
 import {
+  deriveEventNullifier,
   deriveIssuerCommitment,
+  derivePurchasePermitId,
   deriveStudentCommitment,
+  encodeEventId,
+  encodeTierId,
   findMembershipPath,
   portkeyWitnesses,
   type IssuerState,
   type PortkeyPrivateState,
 } from './credential-witnesses.ts';
-import { createLocalProviders, readLocalContractState } from './local-network.ts';
+import { hash32, indexedFinalizedBlock } from './finality.ts';
+import { createLocalProviders, localNodeRpc, readLocalContractState } from './local-network.ts';
 
 const artifacts = fileURLToPath(new URL('../managed/portkey', import.meta.url));
 const compiledPortkey = CompiledContract.make('Portkey', Contract<PortkeyPrivateState>).pipe(
@@ -26,6 +33,73 @@ type CircuitId = keyof ProvableCircuits<PortkeyPrivateState>;
 
 export async function readPortkeyLedger(indexer: PublicDataProvider, address: ContractAddress, block?: BlockHashConfig) {
   return ledger(await readLocalContractState(indexer, address, block));
+}
+
+export async function readConfirmedPortkey(node: string, indexer: PublicDataProvider, address: ContractAddress) {
+  const { height, hash, indexedHash } = await indexedFinalizedBlock(node, indexer);
+  const state = await readPortkeyLedger(indexer, address, { type: 'blockHash', blockHash: indexedHash });
+  return { ledger: state, block: { height, hash } };
+}
+
+type PermitLocator = Pick<PurchasePermitV1, 'sourceGenesisHash' | 'sourceContractAddress' | 'permitId'>;
+
+export async function readFinalizedPurchasePermit(
+  node: string, indexer: PublicDataProvider, locator: PermitLocator,
+) {
+  const { sourceGenesisHash, sourceContractAddress, permitId } = locator;
+  const key = decodePermitId(permitId);
+  if (hash32(sourceContractAddress) !== sourceContractAddress) throw new Error('Invalid source contract address');
+  if (hash32(await localNodeRpc(node, 'chain_getBlockHash', [0])) !== sourceGenesisHash) {
+    throw new Error('Unexpected Midnight source genesis hash');
+  }
+  const { ledger: state, block } = await readConfirmedPortkey(node, indexer, sourceContractAddress);
+  if (state.permitProtocolVersion !== BigInt(PURCHASE_PERMIT_VERSION)) throw new Error('Unsupported permit protocol');
+  if (!state.purchasePermits.member(key)) return { block, permit: undefined };
+  const record = state.purchasePermits.lookup(key);
+  if (record.protocolVersion !== BigInt(PURCHASE_PERMIT_VERSION) || record.quantity !== 1n ||
+      !timingSafeEqual(record.permitId, key)) {
+    throw new Error('Invalid purchase permit record');
+  }
+  const permit: PurchasePermitV1 = {
+    sourceGenesisHash, sourceContractAddress, permitId,
+    protocolVersion: PURCHASE_PERMIT_VERSION, quantity: 1,
+    eventId: decodeUuid(record.eventId), tierId: decodeUuid(record.tierId),
+    buyerPaymentKeyHash: Buffer.from(record.buyerPaymentKeyHash).toString('hex'),
+  };
+  return { block, permit };
+}
+
+export type PurchaseRequest = Pick<PurchasePermitV1, 'eventId' | 'tierId' | 'buyerPaymentKeyHash'>;
+
+function purchaseClaimInputs(address: ContractAddress, request: PurchaseRequest, secret: Uint8Array) {
+  if (hash32(address) !== address) throw new Error('Invalid source contract address');
+  const eventId = encodeEventId(request.eventId);
+  const tierId = encodeTierId(request.tierId);
+  const buyer = decodeBuyerPaymentKeyHash(request.buyerPaymentKeyHash);
+  const nullifier = deriveEventNullifier(address, eventId, secret);
+  const id = Buffer.from(derivePurchasePermitId(address, eventId, tierId, buyer, nullifier)).toString('hex');
+  return { eventId, tierId, buyer, nullifier, id };
+}
+
+export function locatePurchasePermit(address: ContractAddress, request: PurchaseRequest, secret: Uint8Array) {
+  return purchaseClaimInputs(address, request, secret).id;
+}
+
+export class PurchasePermitSubmissionError extends Error {
+  readonly permitId: string;
+  readonly txId?: string;
+
+  constructor(permitId: string, message: string, txId?: string) {
+    super(message);
+    this.permitId = permitId;
+    this.txId = txId;
+  }
+}
+
+export class PurchaseAlreadyClaimedError extends Error {
+  constructor() {
+    super('Event already claimed');
+  }
 }
 
 function createIdentityProviders(wallet: MidnightWalletProvider, config: LocalTestConfiguration) {
@@ -74,10 +148,21 @@ export function createPortkeyIssuer(wallet: MidnightWalletProvider, config: Loca
       return txId;
     },
     async registerEvent(address: ContractAddress, eventId: bigint) {
+      decodeUuid(eventId);
       await providers.privateStateProvider.forContract(address).set(privateStateId, state);
       const result = await submitCallTx(providers, {
         compiledContract: compiledPortkey, contractAddress: address, privateStateId,
         circuitId: 'registerEvent', args: [eventId],
+      });
+      return result.public;
+    },
+    async registerTier(address: ContractAddress, eventId: bigint, tierId: bigint, studentEligible: boolean) {
+      decodeUuid(eventId);
+      decodeUuid(tierId);
+      await providers.privateStateProvider.forContract(address).set(privateStateId, state);
+      const result = await submitCallTx(providers, {
+        compiledContract: compiledPortkey, contractAddress: address, privateStateId,
+        circuitId: 'registerTier', args: [eventId, tierId, studentEligible],
       });
       return result.public;
     },
@@ -89,22 +174,45 @@ export function createPortkeyStudent(wallet: MidnightWalletProvider, config: Loc
   const commitment = deriveStudentCommitment(studentSecret);
   const providers = createIdentityProviders(wallet, config);
   return {
-    dispose: () => providers.publicDataProvider.dispose(),
-    async claim(address: ContractAddress, eventId: bigint) {
+    dispose() {
+      studentSecret.fill(0);
+      return providers.publicDataProvider.dispose();
+    },
+    async claim(address: ContractAddress, request: PurchaseRequest) {
+      const { eventId, tierId, buyer, nullifier, id: permitId } = purchaseClaimInputs(address, request, studentSecret);
       const ledger = await readPortkeyLedger(providers.publicDataProvider, address);
+      if (ledger.permitProtocolVersion !== BigInt(PURCHASE_PERMIT_VERSION)) throw new Error('Unsupported permit protocol');
+      if (!ledger.events.member(eventId)) throw new Error('Unknown event');
+      const tier = { eventId, tierId };
+      if (!ledger.ticketTiers.member(tier)) throw new Error('Unknown tier');
+      if (!ledger.ticketTiers.lookup(tier)) throw new Error('Tier is not student eligible');
+      if (ledger.consumedNullifiers.member(nullifier)) throw new PurchaseAlreadyClaimedError();
       const path = findMembershipPath(ledger, commitment);
       const states = providers.privateStateProvider.forContract(address);
       const claimStateId = randomUUID();
       await states.set(claimStateId, { role: 'student', secret: studentSecret, path });
+      let txId: string | undefined;
+      let receipt;
       try {
-        const result = await submitCallTx(providers, {
+        // Claims make no private-state updates. Preserve the acknowledged ID if the watch fails.
+        ({ txId } = await submitCallTxAsync(providers, {
           compiledContract: compiledPortkey, contractAddress: address, privateStateId: claimStateId,
-          circuitId: 'claimEvent', args: [eventId],
-        });
-        return result.public;
+          circuitId: 'claimPurchasePermit', args: [eventId, tierId, buyer],
+        }));
+        receipt = await providers.publicDataProvider.watchForTxData(txId, { maxWaitMs: 120_000 });
+      } catch {
+        throw new PurchasePermitSubmissionError(
+          permitId, 'Purchase permit outcome is uncertain. Check finalized state for the same permit before retrying.', txId,
+        );
       } finally {
         await states.remove(claimStateId);
       }
+      if (receipt.era !== 'v9' || receipt.status !== SucceedEntirely) {
+        throw new PurchasePermitSubmissionError(
+          permitId, 'Purchase permit transaction did not report full Ledger 9 success. Reconcile finalized state before retrying.', txId,
+        );
+      }
+      return { ...receipt, permitId };
     },
   };
 }

@@ -106,12 +106,16 @@ export function createLocalProviders<CircuitId extends string, PrivateState>(
   return {
     config: { networkId: config.networkId, ttlSeconds: 900 },
     privateStateProvider: inMemoryPrivateStateProvider<PrivateStateId, PrivateState>(),
-    publicDataProvider: indexerPublicDataProvider({ queryURL: config.indexer, subscriptionURL: config.indexerWS }),
+    publicDataProvider: createLocalIndexer(config),
     zkConfigProvider,
     proofProvider: httpClientProofProvider({ url: config.proofServer, zkConfigProvider }),
     walletProvider: wallet,
     midnightProvider: wallet,
   } satisfies MidnightProviders<CircuitId, PrivateStateId, PrivateState>;
+}
+
+export function createLocalIndexer(config: LocalTestConfiguration) {
+  return indexerPublicDataProvider({ queryURL: config.indexer, subscriptionURL: config.indexerWS });
 }
 
 export async function readLocalContractState(

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { decodeBuyerPaymentKeyHash, decodeUuid, encodePurchaseAuthorization } from '../../../packages/sdk/purchase-permit.ts';
+import wireFixture from '../../../tests/purchase-permit-v1.fixture.json' with { type: 'json' };
 import { test } from 'node:test';
 import {
   ContractState,
+  CostModel,
   createCircuitContext,
   createConstructorContext,
   sampleContractAddress,
@@ -11,8 +15,10 @@ import { Contract, ledger, type ImpureCircuits } from '../managed/portkey/contra
 import {
   deriveEventNullifier,
   deriveIssuerCommitment,
+  derivePurchasePermitId,
   deriveStudentCommitment,
   encodeEventId,
+  encodeTierId,
   findMembershipPath,
   generateCredentialSecret,
   portkeyWitnesses,
@@ -23,6 +29,10 @@ import {
 
 const event = encodeEventId('481f1b08-f664-4507-bba5-35a107a7c6bf');
 const otherEvent = encodeEventId('60a8418b-e10c-401e-a834-13fc6b77e527');
+const tier = encodeTierId('13771d3c-6da4-4eb8-b0ec-38fe831c223b');
+const alternateTier = encodeTierId('4febb0bd-f225-470a-a959-ce56b222c99d');
+const buyer = decodeBuyerPaymentKeyHash('ab'.repeat(28));
+const alternateBuyer = decodeBuyerPaymentKeyHash('cd'.repeat(28));
 const wallet = '0'.repeat(64);
 
 async function fixture() {
@@ -48,15 +58,20 @@ async function fixture() {
     return Buffer.from(snapshot.serialize());
   }
 
+  function prepareClaim(identity: StudentState, id = event, tierId = tier, recipient = buyer, payer = wallet) {
+    return contract.impureCircuits.claimPurchasePermit(context('claimPurchasePermit', identity, payer), id, tierId, recipient);
+  }
+
   return {
-    address, contract, context, issuer, impostor, publicStateBytes,
+    address, contract, context, prepareClaim, issuer, impostor, publicStateBytes,
     state: () => ledger(current),
     register: (commitment: Uint8Array, identity = issuer) =>
       apply(contract.impureCircuits.registerCredential(context('registerCredential', identity), commitment)),
     configure: (id: bigint, identity = issuer) =>
       apply(contract.impureCircuits.registerEvent(context('registerEvent', identity), id)),
-    claim: (identity: StudentState, id = event, payer = wallet) =>
-      apply(contract.impureCircuits.claimEvent(context('claimEvent', identity, payer), id)),
+    configureTier: (id: bigint, tierId: bigint, eligible = true, identity = issuer) =>
+      apply(contract.impureCircuits.registerTier(context('registerTier', identity), id, tierId, eligible)),
+    claim: (...args: Parameters<typeof prepareClaim>) => apply(prepareClaim(...args)),
     student(secret: Uint8Array): StudentState {
       return { role: 'student', secret, path: findMembershipPath(ledger(current), deriveStudentCommitment(secret)) };
     },
@@ -70,6 +85,7 @@ async function registeredStudents() {
   await chain.register(deriveStudentCommitment(alice));
   await chain.register(deriveStudentCommitment(bob));
   await chain.configure(event);
+  await chain.configureTier(event, tier);
   return { chain, alice: chain.student(alice), bob: chain.student(bob) };
 }
 
@@ -131,7 +147,16 @@ test('valid membership permits the first claim and inserts the expected nullifie
   const { chain, alice } = await registeredStudents();
   await chain.claim(alice);
   assert.ok(chain.state().consumedNullifiers.member(deriveEventNullifier(chain.address, event, alice.secret)));
-  assert.equal(chain.state().consumedNullifiers.size(), 1n);
+  const nullifier = deriveEventNullifier(chain.address, event, alice.secret);
+  const permitId = derivePurchasePermitId(chain.address, event, tier, buyer, nullifier);
+  const state = chain.state();
+  assert.equal(state.permitProtocolVersion, 1n);
+  assert.equal(state.consumedNullifiers.size(), 1n);
+  assert.equal(state.purchasePermits.size(), 1n);
+  assert.deepEqual(state.purchasePermits.lookup(permitId), {
+    protocolVersion: 1n, permitId, eventId: event, tierId: tier,
+    buyerPaymentKeyHash: new Uint8Array(buyer), quantity: 1n,
+  });
 });
 
 test('an unregistered student cannot use a valid path from a different tree', async () => {
@@ -172,20 +197,90 @@ test('a consumed nullifier rejects another claim', async () => {
   assert.equal(chain.state().consumedNullifiers.size(), 1n);
 });
 
-test('another wallet cannot evade the nullifier and the circuit accepts no tier override', async () => {
+test('another Cardano buyer, Midnight fee payer or eligible tier cannot evade the event limit', async () => {
   const { chain, alice } = await registeredStudents();
+  await chain.configureTier(event, alternateTier);
   await chain.claim(alice);
   const otherWallet = '01'.padStart(64, '0');
-  await assert.rejects(chain.claim(alice, event, otherWallet), /Event already claimed/);
-  await assert.rejects(async () => Reflect.apply(chain.contract.impureCircuits.claimEvent, undefined, [
-    chain.context('claimEvent', alice, otherWallet), event, 2n,
+  await assert.rejects(chain.claim(alice, event, tier, alternateBuyer, otherWallet), /Event already claimed/);
+  await assert.rejects(chain.claim(alice, event, alternateTier), /Event already claimed/);
+  await assert.rejects(async () => Reflect.apply(chain.contract.impureCircuits.claimPurchasePermit, undefined, [
+    chain.context('claimPurchasePermit', alice), event, tier, buyer, 2n,
   ]), /arguments/);
   assert.equal(chain.state().consumedNullifiers.size(), 1n);
+  assert.equal(chain.state().purchasePermits.size(), 1n);
+  assert.equal('claimEvent' in chain.contract.impureCircuits, false);
+});
+
+test('tier registration is issuer-only, unique, event-scoped and immutable', async () => {
+  const { chain, alice } = await registeredStudents();
+  await assert.rejects(chain.configureTier(event, alternateTier, true, chain.impostor), /Unauthorized issuer/);
+  await assert.rejects(chain.configureTier(otherEvent, alternateTier), /Unknown event/);
+  await assert.rejects(chain.configureTier(event, 0n), /Invalid tier ID/);
+  await assert.rejects(chain.configureTier(event, tier, false), /Tier already registered/);
+  await assert.rejects(chain.claim(alice, event, alternateTier), /Unknown tier/);
+  await chain.configureTier(event, alternateTier, false);
+  await assert.rejects(chain.claim(alice, event, alternateTier), /Tier is not student eligible/);
+  await assert.rejects(chain.configureTier(event, alternateTier), /Tier already registered/);
+  await chain.configure(otherEvent);
+  await chain.configureTier(otherEvent, alternateTier);
+  await chain.claim(alice, otherEvent, alternateTier);
+});
+
+test('malformed inputs fail before a permit can be issued', async () => {
+  const { chain, alice } = await registeredStudents();
+  for (const malformed of ['ab'.repeat(27), 'ab'.repeat(29), '0x' + 'ab'.repeat(28), 'AB'.repeat(28), 'gg'.repeat(28)]) {
+    assert.throws(() => decodeBuyerPaymentKeyHash(malformed), /exactly 28 bytes/);
+  }
+  assert.throws(() => encodeTierId('00000000-0000-0000-0000-000000000000'), /nil/);
+  assert.throws(() => encodeTierId('481F1B08-f664-4507-bba5-35a107a7c6bf'), /canonical lowercase UUID/);
+  assert.equal(decodeUuid(tier), '13771d3c-6da4-4eb8-b0ec-38fe831c223b');
+  await assert.rejects(chain.claim(alice, event, tier, new Uint8Array(27)), /Bytes/);
+  assert.equal(chain.state().purchasePermits.size(), 0n);
+  assert.equal(chain.state().consumedNullifiers.size(), 0n);
+});
+
+test('typed permit hashing and relay signing bytes match the cross-chain fixture', () => {
+  const fixture = wireFixture.authorization;
+  const id = derivePurchasePermitId(fixture.sourceContractAddress, encodeEventId(fixture.eventId),
+    encodeTierId(fixture.tierId), decodeBuyerPaymentKeyHash(fixture.buyerPaymentKeyHash),
+    Buffer.from(wireFixture.nullifier, 'hex'));
+  assert.equal(Buffer.from(id).toString('hex'), fixture.permitId);
+  assert.equal(createHash('sha256').update(Buffer.from(wireFixture.permitIdPreimageHex, 'hex')).digest('hex'), fixture.permitId);
+  const bytes = encodePurchaseAuthorization({
+    ...fixture, protocolVersion: 1, quantity: 1, expiresAtUnixMs: BigInt(fixture.expiresAtUnixMs),
+  });
+  assert.equal(Buffer.from(bytes).toString('hex'), wireFixture.relaySigningMessageHex);
+});
+
+test('only one of two claims prepared against the same snapshot can apply', async () => {
+  const { chain, alice } = await registeredStudents();
+  await chain.configureTier(event, alternateTier);
+  const initial = chain.context('claimPurchasePermit', alice).callContext.currentQueryContext;
+  const contenders = await Promise.all([
+    chain.prepareClaim(alice),
+    chain.prepareClaim(alice, event, alternateTier, alternateBuyer, '01'.padStart(64, '0')),
+  ]);
+  // Replay the state transition with a generous verification budget.
+  const budget = 1_000_000_000_000n;
+  const transcripts = contenders.map(({ context }) => ({
+    program: context.callProofDataTrace[0].publicTranscript,
+    effects: context.callContext.currentQueryContext.effects,
+    gas: { readTime: budget, computeTime: budget, bytesWritten: 10_000n, bytesDeleted: 0n },
+  }));
+  const cost = CostModel.initialCostModel();
+  for (const [first, second] of [transcripts, [...transcripts].reverse()]) {
+    const winner = initial.runTranscript(first, cost);
+    assert.equal(ledger(winner.state).purchasePermits.size(), 1n);
+    assert.equal(ledger(winner.state).consumedNullifiers.size(), 1n);
+    assert.throws(() => winner.runTranscript(second, cost), /assert|popeq|mismatch|verification/i);
+  }
 });
 
 test('one credential can claim different events and its nullifier is deployment-specific', async () => {
   const { chain, alice } = await registeredStudents();
   await chain.configure(otherEvent);
+  await chain.configureTier(otherEvent, tier);
   await chain.claim(alice);
   await chain.claim(alice, otherEvent);
   const first = deriveEventNullifier(chain.address, event, alice.secret);
@@ -201,6 +296,7 @@ test('different registered students can claim the same event', async () => {
   await chain.claim(alice);
   await chain.claim(bob);
   assert.equal(chain.state().consumedNullifiers.size(), 2n);
+  assert.equal(chain.state().purchasePermits.size(), 2n);
 });
 
 test('claim public state and transcript carry no private secret, selected leaf or path', async () => {
@@ -210,8 +306,10 @@ test('claim public state and transcript carry no private secret, selected leaf o
   const after = chain.state();
   const stateBytes = chain.publicStateBytes();
   const trace = result.context.callProofDataTrace[0];
-  const transcript = JSON.stringify(trace.publicTranscript, (_, value: unknown) =>
-    typeof value === 'bigint' ? value.toString() : value);
+  const transcript = JSON.stringify(trace.publicTranscript, (_, value: unknown) => {
+    if (value instanceof Uint8Array) return Buffer.from(value).toString('hex');
+    return typeof value === 'bigint' ? value.toString() : value;
+  });
   const siblingValues = alice.path.path.map(({ sibling }) => sibling.field.toString());
   assert.ok(!stateBytes.includes(Buffer.from(alice.secret)) &&
     !stateBytes.includes(Buffer.from(chain.issuer.secret)), 'private secret in public ledger');
@@ -229,6 +327,7 @@ test('a rejected claim leaves the valid nullifier unconsumed', async () => {
   const nullifier = deriveEventNullifier(chain.address, event, alice.secret);
   await assert.rejects(chain.claim({ ...alice, path: bob.path }), /Path leaf does not match/);
   assert.ok(!chain.state().consumedNullifiers.member(nullifier));
+  assert.equal(chain.state().purchasePermits.size(), 0n);
   await chain.claim(alice);
   assert.ok(chain.state().consumedNullifiers.member(nullifier));
 });

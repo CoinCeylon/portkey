@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { CompactTypeBytes, CompactTypeVector, encodeContractAddress, persistentHash, type ContractAddress, type MerkleTreePath } from '@midnight-ntwrk/compact-runtime';
+import { encodeUuid } from '../../../packages/sdk/purchase-permit.ts';
 import { pureCircuits, type Ledger, type Witnesses } from '../managed/portkey/contract/index.js';
 
 export type CredentialPath = MerkleTreePath<Uint8Array>;
@@ -17,12 +18,11 @@ export function generateCredentialSecret(): Uint8Array {
 
 /** Encode a canonical, non-nil UUID as the contract's fixed-width integer. */
 export function encodeEventId(uuid: string): bigint {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(uuid)) {
-    throw new Error('Event ID must be a canonical lowercase UUID');
-  }
-  const eventId = BigInt(`0x${uuid.replaceAll('-', '')}`);
-  if (eventId === 0n) throw new Error('Event ID cannot be nil');
-  return eventId;
+  return encodeUuid(uuid, 'Event ID');
+}
+
+export function encodeTierId(uuid: string): bigint {
+  return encodeUuid(uuid, 'Tier ID');
 }
 
 export function deriveIssuerCommitment(secret: Uint8Array): Uint8Array {
@@ -37,6 +37,12 @@ export function deriveStudentCommitment(secret: Uint8Array): Uint8Array {
 
 export function deriveEventNullifier(address: ContractAddress, eventId: bigint, secret: Uint8Array): Uint8Array {
   return pureCircuits.deriveEventNullifier(encodeContractAddress(address), eventId, secret);
+}
+
+export function derivePurchasePermitId(
+  address: ContractAddress, eventId: bigint, tierId: bigint, buyerPaymentKeyHash: Uint8Array, nullifier: Uint8Array,
+): Uint8Array {
+  return pureCircuits.derivePurchasePermitId(encodeContractAddress(address), eventId, tierId, buyerPaymentKeyHash, nullifier);
 }
 
 export function findMembershipPath(state: Ledger, commitment: Uint8Array): CredentialPath {

@@ -7,6 +7,32 @@ export ledger credentials: MerkleTree<10, Bytes<32>>;
 export ledger registeredCredentials: Set<Bytes<32>>;
 export ledger events: Set<Uint<128>>;
 export ledger consumedNullifiers: Set<Bytes<32>>;
+export ledger ticketTiers: Map<TierKey, Boolean>;
+export ledger purchasePermits: Map<Bytes<32>, PurchasePermit>;
+export sealed ledger permitProtocolVersion: Uint<8>;
+
+struct TierKey {
+  eventId: Uint<128>;
+  tierId: Uint<128>;
+}
+
+struct PurchasePermit {
+  protocolVersion: Uint<8>;
+  permitId: Bytes<32>;
+  eventId: Uint<128>;
+  tierId: Uint<128>;
+  buyerPaymentKeyHash: Bytes<28>;
+  quantity: Uint<8>;
+}
+
+struct PermitIdInput {
+  domain: Bytes<32>;
+  contractAddress: Bytes<32>;
+  eventId: Uint<128>;
+  tierId: Uint<128>;
+  buyerPaymentKeyHash: Bytes<28>;
+  nullifier: Bytes<32>;
+}
 
 witness issuerSecret(): Bytes<32>;
 witness studentSecret(): Bytes<32>;
@@ -37,6 +63,18 @@ export pure circuit deriveEventNullifier(
 
 constructor() {
   issuerCommitment = disclose(deriveIssuerCommitment(issuerSecret()));
+  permitProtocolVersion = 1;
+}
+
+export pure circuit derivePurchasePermitId(
+  contractAddress: Bytes<32>, eventId: Uint<128>, tierId: Uint<128>,
+  buyerPaymentKeyHash: Bytes<28>, nullifier: Bytes<32>
+): Bytes<32> {
+  return persistentHash<PermitIdInput>(PermitIdInput {
+    domain: pad(32, "portkey:purchase-permit:v1"),
+    contractAddress: contractAddress, eventId: eventId, tierId: tierId,
+    buyerPaymentKeyHash: buyerPaymentKeyHash, nullifier: nullifier
+  });
 }
 
 circuit requireIssuer(): [] {
@@ -60,14 +98,35 @@ export circuit registerEvent(eventId: Uint<128>): [] {
   events.insert(canonicalId);
 }
 
-export circuit claimEvent(eventId: Uint<128>): [] {
+export circuit registerTier(eventId: Uint<128>, tierId: Uint<128>, studentEligible: Boolean): [] {
+  requireIssuer();
+  const key = disclose(TierKey { eventId: eventId, tierId: tierId });
+  assert(events.member(key.eventId), "Unknown event");
+  assert(key.tierId != 0, "Invalid tier ID");
+  assert(!ticketTiers.member(key), "Tier already registered");
+  ticketTiers.insert(key, disclose(studentEligible));
+}
+
+export circuit claimPurchasePermit(
+  eventId: Uint<128>, tierId: Uint<128>, buyerPaymentKeyHash: Bytes<28>
+): [] {
   const canonicalId = disclose(eventId);
   assert(events.member(canonicalId), "Unknown event");
+  const key = disclose(TierKey { eventId: eventId, tierId: tierId });
+  assert(ticketTiers.member(key), "Unknown tier");
+  assert(ticketTiers.lookup(key), "Tier is not student eligible");
   const secret = studentSecret();
   const path = membershipPath();
   assert(path.leaf == deriveStudentCommitment(secret), "Path leaf does not match student secret");
   assert(credentials.checkRoot(disclose(merkleTreePathRoot<10, Bytes<32>>(path))), "Invalid credential root");
-  const nullifier = disclose(deriveEventNullifier(kernel.self().bytes, canonicalId, secret));
+  const address = kernel.self().bytes;
+  const nullifier = disclose(deriveEventNullifier(address, canonicalId, secret));
   assert(!consumedNullifiers.member(nullifier), "Event already claimed");
+  const permitId = disclose(derivePurchasePermitId(address, canonicalId, tierId, buyerPaymentKeyHash, nullifier));
+  assert(!purchasePermits.member(permitId), "Purchase permit already exists");
   consumedNullifiers.insert(nullifier);
+  purchasePermits.insert(permitId, disclose(PurchasePermit {
+    protocolVersion: 1, permitId: permitId, eventId: canonicalId, tierId: tierId,
+    buyerPaymentKeyHash: buyerPaymentKeyHash, quantity: 1
+  }));
 }
