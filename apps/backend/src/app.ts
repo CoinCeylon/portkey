@@ -6,6 +6,7 @@ import { emailSchema } from './config.ts';
 import { createEvents, createEventSchema, eventListSchema, gateSchema, organiserSchema, patchEventSchema, uuid } from './events.ts';
 import { ApiError, errorHandler, jsonRequired, originPolicy, parse, requestLogging, securityHeaders, type LogEntry } from './http.ts';
 import type { Mailer } from './mail.ts';
+import { mountPurchases, type PurchaseApiOptions } from './purchases.ts';
 import { credentialRetryRequest, createStudentEligibility, studentChallengeRequest, studentChallengeVerification,
   type StudentEligibilityOptions } from './student-eligibility.ts';
 import { acceptanceSchema, createStaff, invitationSchema, staffRole } from './staff.ts';
@@ -22,11 +23,12 @@ export type AppOptions = {
   authKey: Buffer;
   secureCookies: boolean;
   studentEligibility?: StudentEligibilityOptions;
+  purchases?: PurchaseApiOptions;
   now?: () => number;
   log?: (entry: LogEntry) => void;
 };
 
-export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, studentEligibility, now = Date.now,
+export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, studentEligibility, purchases = {}, now = Date.now,
   log = (entry) => console.info(JSON.stringify(entry)) }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
@@ -147,6 +149,7 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
     res.json(staff.scannerEvent(auth.requireIdentity(req).id, parse(uuid, req.params.eventId), gate));
   });
 
+  mountPurchases(api, db, auth, purchases);
   app.use('/api/v1', api);
   app.use((_req, _res) => { throw new ApiError(404, 'NOT_FOUND', 'Route is unavailable'); });
   app.use(errorHandler);

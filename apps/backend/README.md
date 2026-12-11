@@ -34,6 +34,10 @@ The integration tests use actual HTTP listeners and SQLite. Tests inject a synth
 
 The [B4 runbook](../../docs/student-eligibility.md) covers local Ledger 9 setup, the student CLI, API examples, issuer recovery, and the real chain test. Leave the student settings commented out to start the existing email, event, and scanner API independently of Midnight.
 
+## Purchase authorization and event registration
+
+See the [B5.3 API runbook](../../docs/purchase-api.md) for owner registration, student purchase requests and Cardano builder configuration.
+
 ## Modules and database
 
 | Path | Responsibility |
@@ -72,7 +76,7 @@ All paths below are relative to `/api/v1`. See the [OpenAPI specification](opena
 | `/invitations/accept` | Consume an invitation using the verified recipient account |
 | `/scanner/events`, `/scanner/events/{eventId}` | Owners and assigned scanners read operational details for their permitted events and gates |
 
-New events start as drafts. Setting `visibility` to `listed` adds them to the local catalog. `chainStatus` remains `unregistered`. Event IDs are lowercase UUIDv4 values compatible with Midnight's event encoding. Timestamps accept RFC 3339 offsets and are returned in UTC alongside the IANA time zone. Prices are nonnegative integer lovelace values. For student tiers, the API reports one claim per credential per event. Local resale caps are 10,000–15,000 basis points of face value and royalties are 0–2,000 basis points, matching the existing frontend draft bounds. Cardano enforcement belongs to a later milestone.
+New events start as drafts. Setting `visibility` to `listed` adds them to the local catalog. `chainStatus` reports Midnight registration independently of catalog visibility. Event IDs are lowercase UUIDv4 values compatible with Midnight's event encoding. Timestamps accept RFC 3339 offsets and are returned in UTC alongside the IANA time zone. Prices are nonnegative integer lovelace values. For student tiers, the API reports one claim per credential per event. Local resale caps are 10,000–15,000 basis points of face value and royalties are 0–2,000 basis points, matching the existing frontend draft bounds. Cardano enforcement belongs to a later milestone.
 
 ### curl examples
 

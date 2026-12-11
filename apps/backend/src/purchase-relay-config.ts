@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { resolve } from 'node:path';
 import { encodeUuid } from '../../../packages/sdk/purchase-permit.ts';
+import { defaultDatabasePath } from './config.ts';
 
 const hex32 = z.string().length(64).regex(/^[0-9a-f]+$/);
 const hex28 = z.string().length(56).regex(/^[0-9a-f]+$/);
@@ -37,4 +39,58 @@ export function loadPurchaseRelayConfig(input: NodeJS.ProcessEnv) {
     keyFile: env.PORTKEY_RELAY_SIGNING_KEY_FILE,
     ttlMs: env.PORTKEY_RELAY_TTL_MS,
   };
+}
+
+const purchaseApiSchema = schema.pick({
+  PORTKEY_RELAY_SOURCE_NETWORK: true, PORTKEY_RELAY_SOURCE_GENESIS_HASH: true,
+  PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS: true, PORTKEY_RELAY_DESTINATION_GENESIS_HASH: true,
+  PORTKEY_RELAY_DESTINATION_POLICY_ID: true, PORTKEY_RELAY_SIGNING_KEY_FILE: true,
+}).partial().extend({
+  PORTKEY_RELAY_TTL_MS: schema.shape.PORTKEY_RELAY_TTL_MS,
+  PORTKEY_PURCHASE_VERIFICATION_KEY: hex32.optional(),
+}).superRefine((env, ctx) => {
+  const fields = ['PORTKEY_RELAY_SOURCE_NETWORK', 'PORTKEY_RELAY_SOURCE_GENESIS_HASH',
+    'PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS'] as const;
+  if (fields.some((field) => env[field])) {
+    for (const field of fields) {
+      if (!env[field]) ctx.addIssue({ code: 'custom', path: [field], message: 'Purchase source configuration is incomplete' });
+    }
+  }
+});
+
+export function loadPurchaseApiConfig(input: NodeJS.ProcessEnv) {
+  const result = purchaseApiSchema.safeParse(input);
+  if (!result.success) {
+    const fields = [...new Set(result.error.issues.map((issue) => issue.path.join('.')))];
+    throw new Error(`Invalid or missing environment settings: ${fields.join(', ')}`);
+  }
+  const env = result.data;
+  const source = env.PORTKEY_RELAY_SOURCE_NETWORK && env.PORTKEY_RELAY_SOURCE_GENESIS_HASH &&
+    env.PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS ? {
+      sourceNetwork: env.PORTKEY_RELAY_SOURCE_NETWORK,
+      sourceGenesisHash: env.PORTKEY_RELAY_SOURCE_GENESIS_HASH,
+      sourceContractAddress: env.PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS,
+    } : undefined;
+  const relay = source && env.PORTKEY_RELAY_DESTINATION_GENESIS_HASH && env.PORTKEY_RELAY_DESTINATION_POLICY_ID &&
+    env.PORTKEY_RELAY_SIGNING_KEY_FILE && env.PORTKEY_PURCHASE_VERIFICATION_KEY ? {
+      route: {
+        sourceGenesisHash: source.sourceGenesisHash, sourceContractAddress: source.sourceContractAddress,
+        destinationGenesisHash: env.PORTKEY_RELAY_DESTINATION_GENESIS_HASH,
+        destinationPolicyId: env.PORTKEY_RELAY_DESTINATION_POLICY_ID,
+      },
+      ttlMs: env.PORTKEY_RELAY_TTL_MS,
+      keyFile: env.PORTKEY_RELAY_SIGNING_KEY_FILE,
+      verificationKey: env.PORTKEY_PURCHASE_VERIFICATION_KEY,
+    } : undefined;
+  return { source, relay };
+}
+
+export function managedPurchaseDatabasePath(input: NodeJS.ProcessEnv) {
+  const path = input.DATABASE_PATH ?? defaultDatabasePath;
+  if (!path || path === ':memory:') throw new Error('Managed purchases require the application SQLite file');
+  const shared = resolve(path);
+  if (input.PORTKEY_RELAY_DB_PATH && resolve(input.PORTKEY_RELAY_DB_PATH) !== shared) {
+    throw new Error('Managed relay and HTTP must use the same DATABASE_PATH');
+  }
+  return shared;
 }
