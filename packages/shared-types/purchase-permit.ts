@@ -17,3 +17,11 @@ export interface PurchaseAuthorizationV1 extends PurchasePermitV1 {
   destinationPolicyId: string; // 28
   expiresAtUnixMs: bigint; // uint64, exclusive
 }
+
+/** JSON envelope. The key and finalized block are metadata outside the signed bytes. */
+export interface SignedPurchaseAuthorizationV1 {
+  authorization: Omit<PurchaseAuthorizationV1, 'expiresAtUnixMs'> & { expiresAtUnixMs: string };
+  verificationKey: string; // 32 raw Ed25519 public key bytes as lowercase hex
+  signature: string; // 64 raw Ed25519 signature bytes as lowercase hex
+  finalizedBlock: { height: number; hash: string };
+}

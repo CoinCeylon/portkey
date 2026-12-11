@@ -60,6 +60,10 @@ export async function readFinalizedPurchasePermit(
       !timingSafeEqual(record.permitId, key)) {
     throw new Error('Invalid purchase permit record');
   }
+  const tier = { eventId: record.eventId, tierId: record.tierId };
+  if (!state.events.member(record.eventId) || !state.ticketTiers.member(tier) || !state.ticketTiers.lookup(tier)) {
+    throw new Error('Purchase permit does not belong to a registered student tier');
+  }
   const permit: PurchasePermitV1 = {
     sourceGenesisHash, sourceContractAddress, permitId,
     protocolVersion: PURCHASE_PERMIT_VERSION, quantity: 1,

@@ -11,6 +11,8 @@
     "test": "node --test test/*.test.ts",
     "typecheck:students:devnet": "tsc --noEmit -p tsconfig.students-devnet.json",
     "test:students:devnet": "node --test test/integration/students.devnet.ts",
+    "test:relay:devnet": "node --test test/integration/purchase-relay.devnet.ts",
+    "relay": "node --env-file-if-exists=.env.relay scripts/purchase-relay.ts",
     "student:client": "node scripts/credential-client.ts",
     "student:provision:devnet": "node --env-file-if-exists=.env scripts/provision-student-devnet.ts"
   },
