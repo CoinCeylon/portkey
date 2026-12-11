@@ -6,6 +6,8 @@ import { emailSchema } from './config.ts';
 import { createEvents, createEventSchema, eventListSchema, gateSchema, organiserSchema, patchEventSchema, uuid } from './events.ts';
 import { ApiError, errorHandler, jsonRequired, originPolicy, parse, requestLogging, securityHeaders, type LogEntry } from './http.ts';
 import type { Mailer } from './mail.ts';
+import { credentialRetryRequest, createStudentEligibility, studentChallengeRequest, studentChallengeVerification,
+  type StudentEligibilityOptions } from './student-eligibility.ts';
 import { acceptanceSchema, createStaff, invitationSchema, staffRole } from './staff.ts';
 
 const portal = z.enum(['consumer', 'organiser', 'scanner']).optional();
@@ -19,11 +21,12 @@ export type AppOptions = {
   frontendOrigin: string;
   authKey: Buffer;
   secureCookies: boolean;
+  studentEligibility?: StudentEligibilityOptions;
   now?: () => number;
   log?: (entry: LogEntry) => void;
 };
 
-export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, now = Date.now,
+export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, studentEligibility, now = Date.now,
   log = (entry) => console.info(JSON.stringify(entry)) }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
@@ -67,6 +70,27 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
   api.get('/users', (req, res) => {
     res.json({ account: auth.account(auth.requireIdentity(req)) });
   });
+
+  if (studentEligibility) {
+    const student = createStudentEligibility(db, mailer, authKey, studentEligibility, now);
+    api.post('/students/verification/request', jsonRequired, async (req, res) => {
+      const { id } = auth.requireIdentity(req, true);
+      await student.request(id, parse(studentChallengeRequest, req.body), req.ip ?? 'unknown');
+      res.status(202).json({ status: 'accepted' });
+    });
+    api.post('/students/verification/verify', jsonRequired, (req, res) => {
+      const { id } = auth.requireIdentity(req, true);
+      res.status(202).json(student.verify(id, parse(studentChallengeVerification, req.body), req.ip ?? 'unknown'));
+    });
+    api.get('/students/credential', (req, res) => {
+      res.json(student.status(auth.requireIdentity(req).id));
+    });
+    api.post('/students/credential/retry', jsonRequired, (req, res) => {
+      const { id } = auth.requireIdentity(req, true);
+      parse(credentialRetryRequest, req.body);
+      res.status(202).json(student.retry(id));
+    });
+  }
 
   api.get('/organiser/profile', (req, res) => res.json(events.profile(auth.requireIdentity(req).id)));
   api.put('/organiser/profile', jsonRequired, (req, res) => {

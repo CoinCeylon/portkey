@@ -1,6 +1,6 @@
 # Portkey backend
 
-One Express service handles email identity, organiser profiles, local event drafts, and event-scoped staff access. The frontend can integrate against the [OpenAPI specification](openapi.json). The existing frontend lives in [`web/`](../../web/).
+One Express service handles email identity, organiser profiles, local event drafts, event-scoped staff access, and optional student verification and Midnight issuance. The frontend can integrate against the [OpenAPI specification](openapi.json). The existing frontend lives in [`web/`](../../web/).
 
 ## Run locally
 
@@ -30,6 +30,10 @@ npm test
 
 The integration tests use actual HTTP listeners and SQLite. Tests inject a synthetic email adapter directly into the app. The server entry point always uses SMTP.
 
+## Student eligibility and Midnight issuance
+
+The [B4 runbook](../../docs/student-eligibility.md) covers local Ledger 9 setup, the student CLI, API examples, issuer recovery, and the real chain test. Leave the student settings commented out to start the existing email, event, and scanner API independently of Midnight.
+
 ## Modules and database
 
 | Path | Responsibility |
@@ -40,6 +44,7 @@ The integration tests use actual HTTP listeners and SQLite. Tests inject a synth
 | `src/auth.ts` | Shared accounts, OTP challenges, limits, sessions, and CSRF |
 | `src/events.ts` | Organiser onboarding, owner-scoped drafts and edits, and the public catalog |
 | `src/staff.ts` | Invitations, assignments, revocation, and scanner access |
+| `src/student-eligibility.ts` and `src/student-issuance.ts` | Student OTP, credential reservation, and durable issuance reconciliation |
 | `test/backend.test.ts` | HTTP integration tests using synthetic accounts |
 
 | Tables | Contents |
@@ -139,4 +144,4 @@ curl --fail -sS -b "$jar" -c "$jar" "$api/auth/logout" -X POST -H "Origin: $orig
 - Sessions expire in 24 hours and logout revokes them in SQLite. Cookies are host-only, HTTP-only and SameSite Strict. Local HTTP cookies are scoped to `/api/v1`. HTTPS origins enable Secure cookies. Terminate TLS on a trusted proxy for production and keep browser frontend and API deployments same-site.
 - During login, the supplied portal is informational. Organiser onboarding creates a profile on the authenticated account. Scanner authority comes from event ownership or an accepted scanner assignment. Registration staff have their own assignment role. A null gate means event-wide access. Future gate operations must pass the gate and re-check the assignment inside their own protected operation.
 - Invitation tokens expire after 24 hours, are delivered by email, and are consumed atomically with assignment creation. A newer invitation replaces a pending invitation for the same event, recipient and role. Revoking an assignment also revokes matching pending invitations.
-- Logs contain request ID, method, status and duration. Email authentication demonstrates control of an inbox. University eligibility, Midnight witnesses, purchase permits, Cardano operations and gate redemption are outside this milestone.
+- Logs contain request ID, method, status and duration. Email authentication demonstrates control of an inbox. Student eligibility requires its own challenge, and student secrets and membership witnesses stay with the student client and its dedicated local prover.

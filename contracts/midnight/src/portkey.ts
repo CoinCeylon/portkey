@@ -1,12 +1,13 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { ContractAddress } from '@midnight-ntwrk/compact-runtime';
-import { deployContract, submitCallTx } from '@midnightntwrk/midnight-js/contracts';
+import { deployContract, submitCallTx, submitCallTxAsync } from '@midnightntwrk/midnight-js/contracts';
 import { CompiledContract } from '@midnightntwrk/midnight-js/protocol/v9';
 import type { BlockHashConfig, PublicDataProvider } from '@midnightntwrk/midnight-js/types';
 import type { LocalTestConfiguration, MidnightWalletProvider } from '@midnightntwrk/testkit-js';
 import { Contract, ledger, type ProvableCircuits } from '../managed/portkey/contract/index.js';
 import {
+  deriveIssuerCommitment,
   deriveStudentCommitment,
   findMembershipPath,
   portkeyWitnesses,
@@ -44,9 +45,17 @@ function copySecret(secret: Uint8Array): Uint8Array {
 export function createPortkeyIssuer(wallet: MidnightWalletProvider, config: LocalTestConfiguration, secret: Uint8Array) {
   const state: IssuerState = { role: 'issuer', secret: copySecret(secret) };
   const providers = createIdentityProviders(wallet, config);
+  const registerOptions = (address: ContractAddress, commitment: Uint8Array) => ({
+    compiledContract: compiledPortkey, contractAddress: address, privateStateId,
+    circuitId: 'registerCredential' as const, args: [commitment] as [Uint8Array],
+  });
+  const issuerCommitment = deriveIssuerCommitment(state.secret);
   return {
     indexer: providers.publicDataProvider,
     dispose: () => providers.publicDataProvider.dispose(),
+    authorizes(commitment: Uint8Array) {
+      return commitment.length === issuerCommitment.length && timingSafeEqual(commitment, issuerCommitment);
+    },
     async deploy() {
       const result = await deployContract(providers, {
         compiledContract: compiledPortkey, privateStateId, initialPrivateState: state,
@@ -55,11 +64,14 @@ export function createPortkeyIssuer(wallet: MidnightWalletProvider, config: Loca
     },
     async registerCredential(address: ContractAddress, commitment: Uint8Array) {
       await providers.privateStateProvider.forContract(address).set(privateStateId, state);
-      const result = await submitCallTx(providers, {
-        compiledContract: compiledPortkey, contractAddress: address, privateStateId,
-        circuitId: 'registerCredential', args: [commitment],
-      });
+      const result = await submitCallTx(providers, registerOptions(address, commitment));
       return result.public;
+    },
+    async submitCredential(address: ContractAddress, commitment: Uint8Array) {
+      // This circuit has no private-state updates to commit after confirmation.
+      await providers.privateStateProvider.forContract(address).set(privateStateId, state);
+      const { txId } = await submitCallTxAsync(providers, registerOptions(address, commitment));
+      return txId;
     },
     async registerEvent(address: ContractAddress, eventId: bigint) {
       await providers.privateStateProvider.forContract(address).set(privateStateId, state);

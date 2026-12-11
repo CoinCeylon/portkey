@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 /data/
+/logs/
 *.sqlite
 *.sqlite-*
 *.sqlite3

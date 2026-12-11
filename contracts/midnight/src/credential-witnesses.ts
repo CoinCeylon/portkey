@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { encodeContractAddress, type ContractAddress, type MerkleTreePath } from '@midnight-ntwrk/compact-runtime';
+import { CompactTypeBytes, CompactTypeVector, encodeContractAddress, persistentHash, type ContractAddress, type MerkleTreePath } from '@midnight-ntwrk/compact-runtime';
 import { pureCircuits, type Ledger, type Witnesses } from '../managed/portkey/contract/index.js';
 
 export type CredentialPath = MerkleTreePath<Uint8Array>;
@@ -23,6 +23,12 @@ export function encodeEventId(uuid: string): bigint {
   const eventId = BigInt(`0x${uuid.replaceAll('-', '')}`);
   if (eventId === 0n) throw new Error('Event ID cannot be nil');
   return eventId;
+}
+
+export function deriveIssuerCommitment(secret: Uint8Array): Uint8Array {
+  const domain = new Uint8Array(32);
+  domain.set(new TextEncoder().encode('portkey:issuer:v1'));
+  return persistentHash(new CompactTypeVector(2, new CompactTypeBytes(32)), [domain, secret]);
 }
 
 export function deriveStudentCommitment(secret: Uint8Array): Uint8Array {
