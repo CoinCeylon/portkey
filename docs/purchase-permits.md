@@ -33,7 +33,7 @@ The student keeps the original event, tier and buyer values for recovery. `locat
 
 ## Cardano handoff
 
-B5.2 will use a trusted relay signature attesting to finalized Midnight permit fields. Cardano will trust that relay's authorized verification key for the Midnight attestation. The Cardano policy independently checks the signature, configured source identity, destination route, buyer signer, event and tier associated with the minted asset, exact mint quantity, expiry, and on-chain replay state. Cardano does not verify the Midnight proof.
+B5.2 uses a trusted relay signature attesting to finalized Midnight permit fields. Cardano will trust that relay's authorized verification key for the Midnight attestation. The Cardano policy independently checks the signature, configured source identity, destination route, buyer signer, event and tier associated with the minted asset, exact mint quantity, expiry, and on-chain replay state. Cardano does not verify the Midnight proof.
 
 The v1 signing message is a fixed **258 bytes**, with these fields in order and no length prefixes or separators. Hex strings are decoded to raw bytes. UUIDs here use display byte order, so a UUID has one Cardano wire encoding independently of Compact's little-endian integer hash layout.
 
@@ -56,7 +56,7 @@ Represent `expiresAtUnixMs` as a decimal string in JSON and as a bigint in the T
 
 The Cardano network identifier is the Blake2b-256 of the raw Shelley genesis file, as used in node configuration. [Cardano API genesis hash definition](https://cardano-api.cardano.intersectmbo.org/cardano-rpc/Cardano-Rpc-Server-NodeKernelAccess.html)
 
-The relay must derive the destination genesis hash and policy from a trusted, stable event/tier route. Use one authorized destination for the life of each permit. Two policies or networks cannot share consumption state, so the relay must never reauthorize a permit for a different route. The Cardano validator must match the signed destination genesis hash to its deployment configuration and the signed policy ID to the minting policy it is validating. Fix the signature scheme, key distribution and relay key rotation procedure with the Cardano developer during B5.2. The signature covers the entire message.
+The relay must derive the destination genesis hash and policy from a trusted, stable event/tier route. Use one authorized destination for the life of each permit. Two policies or networks cannot share consumption state, so the relay must never reauthorize a permit for a different route. The Cardano validator must match the signed destination genesis hash to its deployment configuration and the signed policy ID to the minting policy it is validating. The B5.2 relay uses raw Ed25519 over the entire message. The [relay handoff](purchase-relay.md#cardano-verifier) specifies the key and signature format and the signed test vector.
 
 Require a finite transaction validity upper bound at or before the exclusive expiry, interpreted using Cardano's validity interval semantics. Consume the permit identity in Cardano state atomically with a successful mint. The replay key must stay the same when a signature or expiry changes. A rejected or expired mint leaves the permit spendable if it has never been consumed. The relay can reissue authorization with a later expiry for the same purchase and route after checking authoritative Cardano state. A relay database can track retries, but Cardano's on-chain check must reject concurrent and repeated consumption.
 

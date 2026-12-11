@@ -1,0 +1,8 @@
+{
+  "description": "Public, test-only Ed25519 signing vector. Never use this key for authorizations.",
+  "permitFixture": "purchase-permit-v1.fixture.json",
+  "testSeedDerivation": "SHA-256 of UTF-8 testKeyLabel",
+  "testKeyLabel": "Portkey B5.2 public Ed25519 signing vector v1",
+  "verificationKey": "7c6a8c31644689c63e188e15374ea84527b8b3fa0733b8a264fad01eac49fcea",
+  "signature": "4650a936c7e8f864852e22636559978b2712408dcfe2968d03326cb844b30cdf8c81fc94920ae64da2bd43616adf80d046beb07eb4e89581776df033c7988a0f"
+}

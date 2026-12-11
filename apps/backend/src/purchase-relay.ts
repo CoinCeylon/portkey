@@ -1,0 +1,188 @@
+import { createPublicKey, sign, verify, type KeyObject } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { decodePermitId, encodePurchaseAuthorization, encodeUuid } from '../../../packages/sdk/purchase-permit.ts';
+import type {
+  PurchaseAuthorizationV1, PurchasePermitV1, SignedPurchaseAuthorizationV1,
+} from '../../../packages/shared-types/purchase-permit.ts';
+import { transaction } from './db.ts';
+import { relayVerificationKey } from './purchase-relay-key.ts';
+
+export type PurchaseRelayRoute = Pick<PurchaseAuthorizationV1,
+  'sourceGenesisHash' | 'sourceContractAddress' | 'destinationGenesisHash' | 'destinationPolicyId'>;
+type FinalizedBlock = SignedPurchaseAuthorizationV1['finalizedBlock'];
+export type FinalizedPermitReader = (permitId: string) => Promise<{ permit?: PurchasePermitV1; block: FinalizedBlock }>;
+
+const relayMessages = {
+  invalid_permit_id: 'Expected a canonical 32-byte Midnight permit ID',
+  midnight_unavailable: 'Unable to verify canonical finalized Midnight state',
+  permit_not_finalized: 'Permit was absent from the verified finalized snapshot',
+  permit_mismatch: 'Finalized permit does not match the configured source or permit protocol',
+  event_not_allowed: 'The event has no configured relay route',
+  route_conflict: 'The event is already pinned to a different source, destination or verification key',
+  authorization_corrupt: 'Saved authorization does not match the authoritative permit',
+  authorization_expired: 'The saved authorization has expired',
+} as const;
+
+export class PurchaseRelayError extends Error {
+  readonly code: keyof typeof relayMessages;
+
+  constructor(code: keyof typeof relayMessages) {
+    super(relayMessages[code]);
+    this.code = code;
+  }
+}
+
+function isHex(value: unknown, bytes: number): value is string {
+  return typeof value === 'string' && value.length === bytes * 2 && /^[0-9a-f]+$/.test(value);
+}
+
+export function validateRelayRoute(route: PurchaseRelayRoute) {
+  if (!isHex(route.sourceGenesisHash, 32) || !isHex(route.sourceContractAddress, 32) ||
+      !isHex(route.destinationGenesisHash, 32) || !isHex(route.destinationPolicyId, 28)) {
+    throw new Error('Invalid relay source or destination identity');
+  }
+}
+
+/** Uses the trusted key from operator configuration, independently of the envelope. */
+export function verifyPurchaseAuthorization(
+  signed: SignedPurchaseAuthorizationV1, trustedVerificationKey: string, now: bigint,
+): boolean {
+  try {
+    if (!isHex(trustedVerificationKey, 32) || signed.verificationKey !== trustedVerificationKey ||
+        !isHex(signed.signature, 64)) return false;
+    const expiry = signed.authorization.expiresAtUnixMs;
+    if (typeof expiry !== 'string' || !/^[1-9][0-9]{0,19}$/.test(expiry)) return false;
+    const expiresAtUnixMs = BigInt(expiry);
+    if (now >= expiresAtUnixMs) return false;
+    const publicKey = createPublicKey({
+      format: 'jwk',
+      key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(trustedVerificationKey, 'hex').toString('base64url') },
+    });
+    const message = encodePurchaseAuthorization({ ...signed.authorization, expiresAtUnixMs });
+    return verify(null, message, publicKey, Buffer.from(signed.signature, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+export function createPurchaseRelay(options: {
+  db: DatabaseSync;
+  route: PurchaseRelayRoute;
+  allowedEventIds: readonly string[];
+  readFinalizedPermit: FinalizedPermitReader;
+  signingKey: KeyObject;
+  ttlMs: number;
+  now?: () => number;
+}) {
+  const { db, signingKey, ttlMs, readFinalizedPermit, now = Date.now } = options;
+  const route = { ...options.route };
+  validateRelayRoute(route);
+  const allowed = new Set(options.allowedEventIds);
+  if (!allowed.size || !Number.isSafeInteger(ttlMs) || ttlMs <= 0) throw new Error('Invalid relay allowlist or TTL');
+  for (const eventId of allowed) encodeUuid(eventId, 'Event ID');
+  const verificationKey = relayVerificationKey(signingKey);
+  const pinEvent = db.prepare(`
+    INSERT INTO purchase_relay_events VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(event_id) DO NOTHING
+  `);
+  const findEvent = db.prepare('SELECT * FROM purchase_relay_events WHERE event_id = ?');
+  const findAuthorization = db.prepare(`
+    SELECT * FROM purchase_relay_authorizations
+    WHERE source_genesis_hash = ? AND source_contract_address = ? AND permit_id = ?
+  `);
+  const saveAuthorization = db.prepare(`
+    INSERT INTO purchase_relay_authorizations (
+      source_genesis_hash, source_contract_address, permit_id, event_id, tier_id, buyer_payment_key_hash,
+      expires_at_unix_ms, signature,
+      finalized_block_height, finalized_block_hash
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  async function authorize(permitId: string): Promise<SignedPurchaseAuthorizationV1> {
+    try {
+      decodePermitId(permitId);
+    } catch {
+      throw new PurchaseRelayError('invalid_permit_id');
+    }
+    let result;
+    try {
+      result = await readFinalizedPermit(permitId);
+    } catch {
+      throw new PurchaseRelayError('midnight_unavailable');
+    }
+    const { permit, block } = result;
+    if (!Number.isSafeInteger(block.height) || block.height < 0 || !isHex(block.hash, 32)) {
+      throw new PurchaseRelayError('midnight_unavailable');
+    }
+    if (!permit) throw new PurchaseRelayError('permit_not_finalized');
+    const { sourceGenesisHash, sourceContractAddress, destinationGenesisHash, destinationPolicyId } = route;
+    if (permit.permitId !== permitId || permit.sourceGenesisHash !== sourceGenesisHash ||
+        permit.sourceContractAddress !== sourceContractAddress) {
+      throw new PurchaseRelayError('permit_mismatch');
+    }
+    if (!allowed.has(permit.eventId)) throw new PurchaseRelayError('event_not_allowed');
+    const binding: Omit<PurchaseAuthorizationV1, 'expiresAtUnixMs'> = {
+      sourceGenesisHash, sourceContractAddress, permitId,
+      protocolVersion: permit.protocolVersion, eventId: permit.eventId, tierId: permit.tierId,
+      buyerPaymentKeyHash: permit.buyerPaymentKeyHash, quantity: permit.quantity,
+      destinationGenesisHash, destinationPolicyId,
+    };
+
+    return transaction(db, () => {
+      const timestamp = now();
+      const expiry = timestamp + ttlMs;
+      if (!Number.isSafeInteger(timestamp) || timestamp < 0 || !Number.isSafeInteger(expiry)) {
+        throw new Error('Invalid authorization timestamp');
+      }
+      const authorization = { ...binding, expiresAtUnixMs: BigInt(expiry) };
+      let message;
+      try {
+        message = encodePurchaseAuthorization(authorization);
+      } catch {
+        throw new PurchaseRelayError('permit_mismatch');
+      }
+      const { eventId, tierId, buyerPaymentKeyHash } = binding;
+      pinEvent.run(eventId, sourceGenesisHash, sourceContractAddress, destinationGenesisHash,
+        destinationPolicyId, verificationKey);
+      const pin = findEvent.get(eventId);
+      if (pin?.source_genesis_hash !== sourceGenesisHash || pin.source_contract_address !== sourceContractAddress ||
+          pin.destination_genesis_hash !== destinationGenesisHash || pin.destination_policy_id !== destinationPolicyId ||
+          pin.verification_key !== verificationKey) {
+        throw new PurchaseRelayError('route_conflict');
+      }
+      const saved = findAuthorization.get(sourceGenesisHash, sourceContractAddress, permitId);
+      if (saved) {
+        if (saved.event_id !== eventId || saved.tier_id !== tierId ||
+            saved.buyer_payment_key_hash !== buyerPaymentKeyHash || typeof saved.expires_at_unix_ms !== 'number' ||
+            typeof saved.signature !== 'string' || typeof saved.finalized_block_height !== 'number' ||
+            typeof saved.finalized_block_hash !== 'string') {
+          throw new PurchaseRelayError('authorization_corrupt');
+        }
+        if (block.height < saved.finalized_block_height ||
+            (block.height === saved.finalized_block_height && block.hash !== saved.finalized_block_hash)) {
+          throw new PurchaseRelayError('midnight_unavailable');
+        }
+        if (timestamp >= saved.expires_at_unix_ms) throw new PurchaseRelayError('authorization_expired');
+        const envelope = {
+          authorization: { ...binding, expiresAtUnixMs: String(saved.expires_at_unix_ms) },
+          signature: saved.signature, verificationKey,
+          finalizedBlock: { height: saved.finalized_block_height, hash: saved.finalized_block_hash },
+        };
+        if (!verifyPurchaseAuthorization(envelope, verificationKey, BigInt(timestamp))) {
+          throw new PurchaseRelayError('authorization_corrupt');
+        }
+        return envelope;
+      }
+
+      const signature = sign(null, message, signingKey).toString('hex');
+      saveAuthorization.run(sourceGenesisHash, sourceContractAddress, permitId, eventId, tierId, buyerPaymentKeyHash,
+        expiry, signature, block.height, block.hash);
+      return {
+        authorization: { ...binding, expiresAtUnixMs: String(expiry) },
+        signature, verificationKey, finalizedBlock: { height: block.height, hash: block.hash },
+      };
+    });
+  }
+
+  return { authorize, verificationKey };
+}
