@@ -10,6 +10,7 @@ export type MailSettings = {
 };
 
 const hex32 = z.string().regex(/^[a-fA-F0-9]{64}$/);
+export const defaultDatabasePath = './data/portkey.sqlite';
 const studentDomains = z.string().transform((value) => value.split(',').map((domain) => domain.trim().toLowerCase()))
   .pipe(z.array(z.string().max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/)).min(1));
 
@@ -17,7 +18,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production']).default('development'),
   HOST: z.string().min(1).default('127.0.0.1'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  DATABASE_PATH: z.string().min(1).default('./data/portkey.sqlite'),
+  DATABASE_PATH: z.string().min(1).default(defaultDatabasePath),
   FRONTEND_ORIGIN: z.url(),
   AUTH_KEY_HEX: hex32,
   STUDENT_EMAIL_DOMAINS: studentDomains.optional(),

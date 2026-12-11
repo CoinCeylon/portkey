@@ -20,6 +20,14 @@ const statusQuery = `
   FROM student_credentials c JOIN student_credential_issuances i ON i.credential_id = c.id
   WHERE c.account_id = ?
 `;
+type CredentialStatusRow = {
+  id: string;
+  state: string;
+  txId: string | null;
+  confirmedBlockHash: string | null;
+  confirmedBlockHeight: number | null;
+  failure: string | null;
+};
 
 export type StudentEligibilityOptions = {
   domains: readonly string[];
@@ -27,12 +35,10 @@ export type StudentEligibilityOptions = {
   deployment: string;
 };
 
-export function createStudentEligibility(db: DatabaseSync, mailer: Mailer, authKey: Buffer,
-  options: StudentEligibilityOptions, now: () => number) {
+export function pinStudentCredentialConfiguration(db: DatabaseSync, authKey: Buffer, options: StudentEligibilityOptions) {
   if (options.emailKey.length !== 32 || secureEqual(options.emailKey.toString('hex'), authKey.toString('hex'))) {
     throw new Error('Student email deduplication requires an independent 32-byte key');
   }
-  const domains = new Set(options.domains);
   const keyCheck = keyedDigest(options.emailKey, 'portkey-student-deduplication-key-v1');
   transaction(db, () => {
     db.prepare('INSERT INTO student_credential_configuration VALUES (1, ?, ?) ON CONFLICT DO NOTHING')
@@ -42,6 +48,12 @@ export function createStudentEligibility(db: DatabaseSync, mailer: Mailer, authK
       throw new Error('Student credential configuration does not match this database');
     }
   });
+}
+
+export function createStudentEligibility(db: DatabaseSync, mailer: Mailer, authKey: Buffer,
+  options: StudentEligibilityOptions, now: () => number) {
+  pinStudentCredentialConfiguration(db, authKey, options);
+  const domains = new Set(options.domains);
 
   function digestEmail(email: string) {
     if (!domains.has(email.slice(email.lastIndexOf('@') + 1))) {
@@ -143,12 +155,13 @@ export function createStudentEligibility(db: DatabaseSync, mailer: Mailer, authK
   }
 
   function status(accountId: string) {
-    return db.prepare(statusQuery).get(accountId) ?? { state: 'unverified' };
+    const credential = db.prepare(statusQuery).get(accountId) as CredentialStatusRow | undefined;
+    return credential ? { ...credential, deployment: options.deployment } : { state: 'unverified' };
   }
 
   function retry(accountId: string) {
     const current = status(accountId);
-    if (current.state === 'unverified') throw new ApiError(409, 'STUDENT_VERIFICATION_REQUIRED', 'Verify a student email first');
+    if (!('id' in current)) throw new ApiError(409, 'STUDENT_VERIFICATION_REQUIRED', 'Verify a student email first');
     const time = now();
     db.prepare(`
       UPDATE student_credential_issuances SET next_attempt_at = ?

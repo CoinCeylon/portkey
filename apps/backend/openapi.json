@@ -3,7 +3,7 @@
   "info": {
     "title": "Portkey Backend API",
     "version": "0.1.0",
-    "description": "Shared email identity, organiser drafts, event-scoped staff authorisation, and optional local Midnight student eligibility. Errors include a request ID. Browser clients send credentials and the exact frontend Origin."
+    "description": "Shared email identity, organiser drafts, event-scoped staff authorisation, and optional local Midnight student eligibility. Errors include a request ID. Browser clients send credentials and the exact frontend Origin. Authenticated purchase authorization uses finalized Midnight state."
   },
   "servers": [
     {
@@ -591,7 +591,7 @@
       },
       "patch": {
         "summary": "Edit an event",
-        "description": "Owner only. The tiers array replaces the tier set. Include an existing tier ID to preserve it. Listed visibility updates the local catalog.",
+        "description": "Owner only. Before registration, include an existing tier ID to preserve it. A registration request freezes event and tier settings. Visibility remains editable and controls the local catalog.",
         "responses": {
           "200": {
             "description": "Success",
@@ -614,6 +614,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "413": {
             "$ref": "#/components/responses/TooLarge"
@@ -660,7 +663,7 @@
       },
       "delete": {
         "summary": "Delete a draft",
-        "description": "Owner only. A listed event must return to draft first.",
+        "description": "Owner only. A listed event must return to draft first. Queued or registered events are retained for chain reconciliation.",
         "responses": {
           "204": {
             "description": "Completed"
@@ -1478,6 +1481,383 @@
           }
         }
       }
+    },
+    "/events/{eventId}/chain-registration": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        }
+      ],
+      "get": {
+        "summary": "Read Midnight registration",
+        "description": "Authenticated. Listed events are visible to all sessions and drafts only to their owners.",
+        "security": [
+          {
+            "DevelopmentSession": []
+          },
+          {
+            "SecureSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current registration and finalized evidence.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventChainRegistration"
+                },
+                "example": {
+                  "eventId": "481f1b08-f664-4507-bba5-35a107a7c6bf",
+                  "state": "pending",
+                  "source": {
+                    "sourceNetwork": "undeployed1",
+                    "sourceGenesisHash": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+                    "sourceContractAddress": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
+                  },
+                  "finalizedBlock": null,
+                  "steps": [
+                    {
+                      "tierId": null,
+                      "studentOnly": null,
+                      "txId": null
+                    },
+                    {
+                      "tierId": "60a8418b-e10c-401e-a834-13fc6b77e527",
+                      "studentOnly": true,
+                      "txId": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      },
+      "post": {
+        "summary": "Request Midnight registration",
+        "description": "Owner only. Queues an immutable event and tier snapshot on the same source as student issuance.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyObject"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Already registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventChainRegistration"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Registration request saved or already queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventChainRegistration"
+                },
+                "example": {
+                  "eventId": "481f1b08-f664-4507-bba5-35a107a7c6bf",
+                  "state": "pending",
+                  "source": {
+                    "sourceNetwork": "undeployed1",
+                    "sourceGenesisHash": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+                    "sourceContractAddress": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
+                  },
+                  "finalizedBlock": null,
+                  "steps": [
+                    {
+                      "tierId": null,
+                      "studentOnly": null,
+                      "txId": null
+                    },
+                    {
+                      "tierId": "60a8418b-e10c-401e-a834-13fc6b77e527",
+                      "studentOnly": true,
+                      "txId": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/events/{eventId}/tiers/{tierId}/purchase-readiness": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        },
+        {
+          "$ref": "#/components/parameters/PurchaseTierId"
+        }
+      ],
+      "get": {
+        "summary": "Read student tier purchase readiness",
+        "description": "Requires a session. Readiness reflects listing, a finalized registration, a matching credential deployment, and the operator-pinned route and verification key.",
+        "security": [
+          {
+            "DevelopmentSession": []
+          },
+          {
+            "SecureSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Purchase readiness.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseReadiness"
+                },
+                "example": {
+                  "eventId": "481f1b08-f664-4507-bba5-35a107a7c6bf",
+                  "tierId": "60a8418b-e10c-401e-a834-13fc6b77e527",
+                  "studentOnly": true,
+                  "registrationState": "registered",
+                  "purchaseReady": true,
+                  "reason": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/events/{eventId}/tiers/{tierId}/purchase-authorizations": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        },
+        {
+          "$ref": "#/components/parameters/PurchaseTierId"
+        }
+      ],
+      "post": {
+        "summary": "Authorize a finalized Midnight purchase permit",
+        "description": "Event and tier must match the finalized permit. The only request field is the public permit ID. The operator must pin the route before issuance. An expired authorization is retained without renewal. Known demo buyers and routes are rejected by managed purchases.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchasePermitSubmission"
+              },
+              "example": {
+                "permitId": "0caae3833a8d2439e0506b767fbc2a0947e024d16f8e9b586da442774f0d6187"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/AuthorizedPurchase"
+          },
+          "202": {
+            "$ref": "#/components/responses/PendingPurchaseAuthorization"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/ExpiredPurchaseAuthorization"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/UnavailablePurchaseAuthorization"
+          }
+        }
+      }
+    },
+    "/events/{eventId}/tiers/{tierId}/purchase-authorizations/{permitId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        },
+        {
+          "$ref": "#/components/parameters/PurchaseTierId"
+        },
+        {
+          "$ref": "#/components/parameters/PurchasePermitId"
+        }
+      ],
+      "get": {
+        "summary": "Recover an issued purchase authorization",
+        "description": "Requires a session. Rechecks finality and can return a persisted signature. This operation cannot issue a new authorization.",
+        "security": [
+          {
+            "DevelopmentSession": []
+          },
+          {
+            "SecureSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/AuthorizedPurchase"
+          },
+          "202": {
+            "$ref": "#/components/responses/PendingPurchaseAuthorization"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/ExpiredPurchaseAuthorization"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/UnavailablePurchaseAuthorization"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2053,7 +2433,14 @@
             ]
           },
           "chainStatus": {
-            "const": "unregistered"
+            "type": "string",
+            "enum": [
+              "unregistered",
+              "pending",
+              "unavailable",
+              "conflict",
+              "registered"
+            ]
           },
           "studentClaimLimit": {
             "const": 1
@@ -2438,7 +2825,8 @@
           "txId",
           "confirmedBlockHash",
           "confirmedBlockHeight",
-          "failure"
+          "failure",
+          "deployment"
         ],
         "properties": {
           "id": {
@@ -2484,6 +2872,10 @@
               "tree_full",
               null
             ]
+          },
+          "deployment": {
+            "type": "string",
+            "description": "Pinned Midnight network, genesis hash and contract address used to issue the credential."
           }
         }
       },
@@ -2505,6 +2897,388 @@
             "$ref": "#/components/schemas/ReservedStudentCredential"
           }
         ]
+      },
+      "FinalizedMidnightBlock": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "height",
+          "hash"
+        ],
+        "properties": {
+          "height": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hash": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$"
+          }
+        }
+      },
+      "EventChainRegistration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventId",
+          "state",
+          "source",
+          "finalizedBlock",
+          "steps"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "unregistered",
+              "pending",
+              "unavailable",
+              "conflict",
+              "registered"
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceNetwork",
+                  "sourceGenesisHash",
+                  "sourceContractAddress"
+                ],
+                "properties": {
+                  "sourceNetwork": {
+                    "const": "undeployed1"
+                  },
+                  "sourceGenesisHash": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "pattern": "^[0-9a-f]+$"
+                  },
+                  "sourceContractAddress": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "pattern": "^[0-9a-f]+$"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finalizedBlock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FinalizedMidnightBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tierId",
+                "studentOnly",
+                "txId"
+              ],
+              "properties": {
+                "tierId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "studentOnly": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "txId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64,
+                      "pattern": "^[0-9a-f]+$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "PurchaseReadiness": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventId",
+          "tierId",
+          "studentOnly",
+          "registrationState",
+          "purchaseReady",
+          "reason"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "tierId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "studentOnly": {
+            "type": "boolean"
+          },
+          "registrationState": {
+            "type": "string",
+            "enum": [
+              "unregistered",
+              "pending",
+              "unavailable",
+              "conflict",
+              "registered"
+            ]
+          },
+          "purchaseReady": {
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "TIER_NOT_STUDENT_ONLY",
+                  "EVENT_NOT_LISTED",
+                  "REGISTRATION_NOT_READY",
+                  "ROUTE_MISMATCH",
+                  "PURCHASES_DISABLED",
+                  "ROUTE_NOT_PINNED",
+                  "CREDENTIAL_DEPLOYMENT_MISMATCH"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PurchasePermitSubmission": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "permitId"
+        ],
+        "properties": {
+          "permitId": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$"
+          }
+        }
+      },
+      "AuthorizedPurchase": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "authorization",
+          "verificationKey",
+          "signature",
+          "finalizedBlock"
+        ],
+        "properties": {
+          "state": {
+            "const": "authorized"
+          },
+          "authorization": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "protocolVersion",
+              "sourceGenesisHash",
+              "sourceContractAddress",
+              "permitId",
+              "eventId",
+              "tierId",
+              "buyerPaymentKeyHash",
+              "quantity",
+              "destinationGenesisHash",
+              "destinationPolicyId",
+              "expiresAtUnixMs"
+            ],
+            "properties": {
+              "protocolVersion": {
+                "const": 1
+              },
+              "sourceGenesisHash": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]+$"
+              },
+              "sourceContractAddress": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]+$"
+              },
+              "permitId": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]+$"
+              },
+              "eventId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "tierId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "buyerPaymentKeyHash": {
+                "type": "string",
+                "minLength": 56,
+                "maxLength": 56,
+                "pattern": "^[0-9a-f]+$"
+              },
+              "quantity": {
+                "const": 1
+              },
+              "destinationGenesisHash": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]+$"
+              },
+              "destinationPolicyId": {
+                "type": "string",
+                "minLength": 56,
+                "maxLength": 56,
+                "pattern": "^[0-9a-f]+$"
+              },
+              "expiresAtUnixMs": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,19}$",
+                "description": "Canonical decimal uint64 Unix milliseconds, exclusive."
+              }
+            }
+          },
+          "verificationKey": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$"
+          },
+          "signature": {
+            "type": "string",
+            "minLength": 128,
+            "maxLength": 128,
+            "pattern": "^[0-9a-f]+$"
+          },
+          "finalizedBlock": {
+            "$ref": "#/components/schemas/FinalizedMidnightBlock"
+          }
+        }
+      },
+      "PendingPurchaseAuthorization": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "code"
+        ],
+        "properties": {
+          "state": {
+            "const": "pending"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "PERMIT_NOT_FINALIZED",
+              "AUTHORIZATION_NOT_ISSUED"
+            ]
+          }
+        }
+      },
+      "UnavailablePurchaseAuthorization": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "code"
+        ],
+        "properties": {
+          "state": {
+            "const": "unavailable"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "PURCHASES_DISABLED",
+              "ROUTE_MISMATCH",
+              "MIDNIGHT_UNAVAILABLE",
+              "AUTHORIZATION_CORRUPT",
+              "ROUTE_CONFLICT",
+              "ROUTE_NOT_PINNED",
+              "CREDENTIAL_DEPLOYMENT_MISMATCH"
+            ]
+          }
+        }
+      },
+      "ExpiredPurchaseAuthorization": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "code"
+        ],
+        "properties": {
+          "state": {
+            "const": "expired"
+          },
+          "code": {
+            "const": "AUTHORIZATION_EXPIRED"
+          }
+        }
       }
     },
     "responses": {
@@ -2625,6 +3399,113 @@
               "$ref": "#/components/schemas/Error"
             }
           }
+        }
+      },
+      "AuthorizedPurchase": {
+        "description": "Authorization. The fixture uses synthetic source and destination values.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AuthorizedPurchase"
+            },
+            "example": {
+              "state": "authorized",
+              "authorization": {
+                "protocolVersion": 1,
+                "sourceGenesisHash": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+                "sourceContractAddress": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+                "eventId": "481f1b08-f664-4507-bba5-35a107a7c6bf",
+                "tierId": "60a8418b-e10c-401e-a834-13fc6b77e527",
+                "buyerPaymentKeyHash": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b",
+                "quantity": 1,
+                "destinationGenesisHash": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "destinationPolicyId": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacb",
+                "expiresAtUnixMs": "1800000000000",
+                "permitId": "0caae3833a8d2439e0506b767fbc2a0947e024d16f8e9b586da442774f0d6187"
+              },
+              "verificationKey": "7c6a8c31644689c63e188e15374ea84527b8b3fa0733b8a264fad01eac49fcea",
+              "signature": "4650a936c7e8f864852e22636559978b2712408dcfe2968d03326cb844b30cdf8c81fc94920ae64da2bd43616adf80d046beb07eb4e89581776df033c7988a0f",
+              "finalizedBlock": {
+                "height": 100,
+                "hash": "abababababababababababababababababababababababababababababababab"
+              }
+            }
+          }
+        }
+      },
+      "PendingPurchaseAuthorization": {
+        "description": "Permit is absent from finalized state or no authorization has been issued.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PendingPurchaseAuthorization"
+            },
+            "example": {
+              "state": "pending",
+              "code": "PERMIT_NOT_FINALIZED"
+            }
+          }
+        }
+      },
+      "ExpiredPurchaseAuthorization": {
+        "description": "Saved authorization expired.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExpiredPurchaseAuthorization"
+            },
+            "example": {
+              "state": "expired",
+              "code": "AUTHORIZATION_EXPIRED"
+            }
+          }
+        }
+      },
+      "UnavailablePurchaseAuthorization": {
+        "description": "Purchase issuance or finalized verification is unavailable.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UnavailablePurchaseAuthorization"
+            },
+            "example": {
+              "state": "unavailable",
+              "code": "MIDNIGHT_UNAVAILABLE"
+            }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "PurchaseEventId": {
+        "in": "path",
+        "name": "eventId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      },
+      "PurchaseTierId": {
+        "in": "path",
+        "name": "tierId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      },
+      "PurchasePermitId": {
+        "in": "path",
+        "name": "permitId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$"
         }
       }
     }

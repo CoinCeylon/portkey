@@ -98,11 +98,11 @@ test('real finalized B5.1 permit produces a verified B5.2 signature and survives
       return JSON.parse(stdout.trim()) as T;
     }
     const [signed, repeated] = await Promise.all([
-      invoke<SignedPurchaseAuthorizationV1>(['authorize', knownPermit.permitId]),
-      invoke<SignedPurchaseAuthorizationV1>(['authorize', knownPermit.permitId]),
+      invoke<SignedPurchaseAuthorizationV1>(['authorize-fixture', knownPermit.permitId]),
+      invoke<SignedPurchaseAuthorizationV1>(['authorize-fixture', knownPermit.permitId]),
     ]);
     assert.deepEqual(signed, repeated);
-    assert.deepEqual(await invoke(['authorize', knownPermit.permitId]), signed);
+    assert.deepEqual(await invoke(['authorize-fixture', knownPermit.permitId]), signed);
     t.diagnostic('Concurrent and restarted CLI invocations returned the same authorization');
     const key = await invoke<{ verificationKey: string }>(['public-key']);
     assert.equal(key.verificationKey, signed.verificationKey);
@@ -124,11 +124,11 @@ test('real finalized B5.1 permit produces a verified B5.2 signature and survives
 
     const hasCode = (code: string) => (error: { stderr?: string }) =>
       error.stderr?.includes(JSON.stringify({ error: code }).slice(0, -1)) === true;
-    await assert.rejects(invoke(['authorize', '00'.repeat(32)]), hasCode('permit_not_finalized'));
-    await assert.rejects(invoke(['authorize', knownPermit.permitId], {
+    await assert.rejects(invoke(['authorize-fixture', '00'.repeat(32)]), hasCode('permit_not_finalized'));
+    await assert.rejects(invoke(['authorize-fixture', knownPermit.permitId], {
       PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS: b4Address,
     }), hasCode('midnight_unavailable'));
-    await assert.rejects(invoke(['authorize', knownPermit.permitId], {
+    await assert.rejects(invoke(['authorize-fixture', knownPermit.permitId], {
       PORTKEY_RELAY_SOURCE_GENESIS_HASH: 'ff'.repeat(32),
     }), hasCode('midnight_unavailable'));
 

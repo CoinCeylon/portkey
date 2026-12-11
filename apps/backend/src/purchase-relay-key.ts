@@ -34,3 +34,9 @@ export function relayVerificationKey(key: KeyObject): string {
   if (!x) throw new Error('Missing Ed25519 public key');
   return Buffer.from(x, 'base64url').toString('hex');
 }
+
+export function readConfiguredRelaySigningKey(keyFile: string, expectedVerificationKey: string) {
+  const key = readRelaySigningKey(keyFile);
+  if (relayVerificationKey(key) !== expectedVerificationKey) throw new Error('Relay signing key does not match the configured verification key');
+  return key;
+}

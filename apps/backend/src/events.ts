@@ -39,6 +39,7 @@ const eventFields = {
   resaleCapBps: z.number().int().min(10_000).max(15_000),
   royaltyBps: z.number().int().min(0).max(2_000),
 };
+const eventSettingKeys = Object.keys(eventFields) as (keyof typeof eventFields)[];
 const visibility = z.enum(['draft', 'listed']);
 const eventInput = z.strictObject({ ...eventFields, tiers: z.array(tier).min(1).max(20) });
 const eventValues = z.strictObject({ ...eventFields, visibility, tiers: z.array(editTier).min(1).max(20) })
@@ -78,6 +79,7 @@ export function requireEventOwner(db: DatabaseSync, id: string, userId: string) 
 }
 
 export function createEvents(db: DatabaseSync, now: () => number) {
+  const registration = db.prepare('SELECT state FROM event_midnight_registrations WHERE event_id = ?');
   const serialize = (row: EventRow) => ({
     id: row.id,
     title: row.title,
@@ -89,7 +91,8 @@ export function createEvents(db: DatabaseSync, now: () => number) {
     endsAt: row.ends_at,
     timeZone: row.time_zone,
     visibility: row.visibility,
-    chainStatus: row.chain_status,
+    chainStatus: (registration.get(row.id)?.state ?? row.chain_status) as
+      'unregistered' | 'pending' | 'unavailable' | 'conflict' | 'registered',
     resaleCapBps: row.resale_cap_bps,
     royaltyBps: row.royalty_bps,
     studentClaimLimit: 1,
@@ -160,7 +163,16 @@ export function createEvents(db: DatabaseSync, now: () => number) {
       return transaction(db, () => {
         const { chainStatus: _chain, studentClaimLimit: _limit, id: _id, ...previous } = serialize(requireEventOwner(db, id, userId));
         const data = parse(eventValues, { ...previous, ...patch });
-        if (patch.tiers) {
+        const frozen = Boolean(registration.get(id));
+        if (frozen && (eventSettingKeys.some((key) => data[key] !== previous[key]) ||
+            data.tiers.length !== previous.tiers.length || data.tiers.some((tier, index) => {
+              const saved = previous.tiers[index];
+              return tier.id !== saved.id || tier.name !== saved.name || tier.priceLovelace !== saved.priceLovelace ||
+                tier.supply !== saved.supply || tier.studentOnly !== saved.studentOnly;
+            }))) {
+          throw new ApiError(409, 'EVENT_SETTINGS_FROZEN', 'Event and tier settings are frozen after a registration request');
+        }
+        if (patch.tiers && !frozen) {
           const existingIds = new Set(previous.tiers.map((tier) => tier.id));
           if (data.tiers.some(({ id }) => id && !existingIds.has(id))) {
             throw new ApiError(400, 'INVALID_TIER', 'Tier ID is unavailable for this event');
@@ -178,6 +190,7 @@ export function createEvents(db: DatabaseSync, now: () => number) {
     deleteDraft(id: string, userId: string) {
       transaction(db, () => {
         const row = requireEventOwner(db, id, userId);
+        if (registration.get(id)) throw new ApiError(409, 'EVENT_SETTINGS_FROZEN', 'A registration request already exists');
         if (row.visibility !== 'draft') throw new ApiError(409, 'EVENT_NOT_DRAFT', 'Return the event to draft first');
         db.prepare('DELETE FROM events WHERE id = ? AND owner_id = ?').run(id, userId);
       });

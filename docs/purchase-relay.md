@@ -1,10 +1,10 @@
 # B5.2 purchase authorization relay
 
-The relay is an operator-only module in the existing backend package. Its CLI accepts a Midnight permit ID. The route and signing key come from operator configuration, and the signed ticket fields come from the finalized Midnight state. There is no HTTP signing endpoint.
+The relay is an operator-only module in the existing backend package. Its CLI accepts a Midnight permit ID. The route and signing key come from operator configuration, and the signed ticket fields come from the finalized Midnight state. The [B5.3 authenticated purchase API](purchase-api.md) uses this same relay for registered event tiers.
 
 On each request the relay checks the configured local chain name and genesis hash, then obtains a finalized height and canonical hash from the node. The SDK's indexer query must match the node's canonical block at the chosen height. The relay reads the configured B5.1 contract at that exact block hash and checks the protocol, permit map key, event, eligible tier, buyer hash and single-ticket quantity. A permit missing in the finalized snapshot is unavailable even if the indexer has already seen it on a later block.
 
-One SQLite transaction pins the event to a source, destination and relay public key, and stores the signed authorization under `(sourceGenesisHash, sourceContractAddress, permitId)`. A later request for the same event cannot switch to another source or destination, even with a different tier or permit. Every process issuing for those events must use the same persistent SQLite database and trusted route configuration. A retry rechecks finality and returns the stored signature, expiry and original verification block. A node or indexer error, conflicting route, tampered row, missing permit or expired authorization fails closed.
+For managed events the registration operator pins the source, destination and relay public key before purchases are enabled. The relay verifies that pin and stores the signed authorization under `(sourceGenesisHash, sourceContractAddress, permitId)`. A later request for the same event cannot switch to another source or destination, even with a different tier or permit. Every process issuing for those events must use the same persistent SQLite database and trusted route configuration. A retry rechecks finality and returns the stored signature, expiry and original verification block. A node or indexer error, conflicting route, tampered row, missing permit or expired authorization fails closed.
 
 The relay trusts the configured node and indexer for canonical state. The node independently anchors finality and the block hash. The indexer supplies historical contract state and must be trusted to serve the state associated with that hash. Operate the node and indexer under trusted control, preserve the relay database and review contract maintenance changes. Cardano trusts the relay to attest to Midnight state. It verifies the relay signature and independently enforces its own minting and replay rules.
 
@@ -20,18 +20,19 @@ export PORTKEY_RELAY_SIGNING_KEY_FILE="$relay_dir/relay.pem"
 export PORTKEY_RELAY_DB_PATH="$relay_dir/relay.sqlite"
 ```
 
-For durable use, replace the temporary paths with stable, private operator paths and back up the database. The CLI can load its own ignored `apps/backend/.env.relay`. Its settings are separate from the live backend's student-issuer and SMTP settings. Use an explicit persistent SQLite path. Migration 004 creates the relay tables.
+For durable use, replace the temporary paths with stable, private operator paths and back up the database. Managed Express and the operator CLI share `DATABASE_PATH` and load `apps/backend/.env` by default. Its settings are separate from the live backend's student-issuer and SMTP settings. Use an explicit persistent SQLite path. Migration 004 creates the relay tables.
 
 | Setting | Value |
 | --- | --- |
 | `PORTKEY_RELAY_SOURCE_NETWORK` | Explicit local chain name `undeployed1` |
 | `PORTKEY_RELAY_SOURCE_GENESIS_HASH` | 64 lowercase hex characters from the Midnight node |
 | `PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS` | 64 lowercase hex characters for the approved B5.1 contract |
-| `PORTKEY_RELAY_EVENT_IDS` | Comma-separated canonical event UUIDs sharing this source and destination |
+| `PORTKEY_RELAY_EVENT_IDS` | Allowlist for the standalone fixture regression only |
 | `PORTKEY_RELAY_DESTINATION_GENESIS_HASH` | 64 lowercase hex characters for the intended Cardano test network's Shelley genesis hash |
 | `PORTKEY_RELAY_DESTINATION_POLICY_ID` | 56 lowercase hex characters for the intended Cardano minting policy |
 | `PORTKEY_RELAY_SIGNING_KEY_FILE` | Owner-only Ed25519 PKCS#8 PEM file |
-| `PORTKEY_RELAY_DB_PATH` | Persistent SQLite file for the relay |
+| `DATABASE_PATH` | Shared persistent application SQLite file for managed purchases |
+| `PORTKEY_RELAY_DB_PATH` | Isolated SQLite file for the standalone fixture regression only |
 | `PORTKEY_RELAY_TTL_MS` | Optional positive duration in milliseconds, default 900000 |
 | `PORTKEY_MIDNIGHT_NODE_PORT`, `PORTKEY_MIDNIGHT_INDEXER_PORT` | Existing loopback ports, default 19944 and 18088 |
 
@@ -44,7 +45,7 @@ npm --prefix apps/backend run relay -- authorize "$permit_id"
 npm --prefix apps/backend run test:relay:devnet
 ```
 
-The integration uses the existing B5.1 permit and disposable key and SQLite files. A valid response includes the signed fields, raw verification key, raw signature and finalized observation. Treat the verification key and finalized observation in the envelope as unsigned metadata. The configured trusted key and expected context govern verification.
+The standalone regression command `authorize-fixture` accepts the published test destination only. Its integration uses the existing B5.1 permit and disposable key and SQLite files. Managed `authorize` uses the same event pins and database as HTTP. See [managed deployment and key settings](purchase-api.md#configuration-and-cardano-teammate-inputs). A valid response includes the signed fields, raw verification key, raw signature and finalized observation. Treat the verification key and finalized observation in the envelope as unsigned metadata. The configured trusted key and expected context govern verification.
 
 ## Cardano verifier
 

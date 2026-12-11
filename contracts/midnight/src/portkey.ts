@@ -127,6 +127,21 @@ export function createPortkeyIssuer(wallet: MidnightWalletProvider, config: Loca
     compiledContract: compiledPortkey, contractAddress: address, privateStateId,
     circuitId: 'registerCredential' as const, args: [commitment] as [Uint8Array],
   });
+  function eventOptions(address: ContractAddress, eventId: bigint) {
+    decodeUuid(eventId);
+    return {
+      compiledContract: compiledPortkey, contractAddress: address, privateStateId,
+      circuitId: 'registerEvent' as const, args: [eventId] as [bigint],
+    };
+  }
+  function tierOptions(address: ContractAddress, eventId: bigint, tierId: bigint, studentEligible: boolean) {
+    decodeUuid(eventId);
+    decodeUuid(tierId);
+    return {
+      compiledContract: compiledPortkey, contractAddress: address, privateStateId,
+      circuitId: 'registerTier' as const, args: [eventId, tierId, studentEligible] as [bigint, bigint, boolean],
+    };
+  }
   const issuerCommitment = deriveIssuerCommitment(state.secret);
   return {
     indexer: providers.publicDataProvider,
@@ -152,23 +167,22 @@ export function createPortkeyIssuer(wallet: MidnightWalletProvider, config: Loca
       return txId;
     },
     async registerEvent(address: ContractAddress, eventId: bigint) {
-      decodeUuid(eventId);
       await providers.privateStateProvider.forContract(address).set(privateStateId, state);
-      const result = await submitCallTx(providers, {
-        compiledContract: compiledPortkey, contractAddress: address, privateStateId,
-        circuitId: 'registerEvent', args: [eventId],
-      });
+      const result = await submitCallTx(providers, eventOptions(address, eventId));
       return result.public;
     },
     async registerTier(address: ContractAddress, eventId: bigint, tierId: bigint, studentEligible: boolean) {
-      decodeUuid(eventId);
-      decodeUuid(tierId);
       await providers.privateStateProvider.forContract(address).set(privateStateId, state);
-      const result = await submitCallTx(providers, {
-        compiledContract: compiledPortkey, contractAddress: address, privateStateId,
-        circuitId: 'registerTier', args: [eventId, tierId, studentEligible],
-      });
+      const result = await submitCallTx(providers, tierOptions(address, eventId, tierId, studentEligible));
       return result.public;
+    },
+    async submitEvent(address: ContractAddress, eventId: bigint) {
+      await providers.privateStateProvider.forContract(address).set(privateStateId, state);
+      return (await submitCallTxAsync(providers, eventOptions(address, eventId))).txId;
+    },
+    async submitTier(address: ContractAddress, eventId: bigint, tierId: bigint, studentEligible: boolean) {
+      await providers.privateStateProvider.forContract(address).set(privateStateId, state);
+      return (await submitCallTxAsync(providers, tierOptions(address, eventId, tierId, studentEligible))).txId;
     },
   };
 }
