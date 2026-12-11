@@ -1,5 +1,11 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { deriveStudentCommitment, encodeEventId, generateCredentialSecret } from '../../../contracts/midnight/src/credential-witnesses.ts';
+import { deriveStudentCommitment, generateCredentialSecret } from '../../../contracts/midnight/src/credential-witnesses.ts';
+import { hash32 } from '../../../contracts/midnight/src/finality.ts';
+import { createLocalIndexer, localNetworkConfig, localNodeRpc, withLocalWallet } from '../../../contracts/midnight/src/local-network.ts';
+import {
+  createPortkeyStudent, locatePurchasePermit, PurchaseAlreadyClaimedError, PurchasePermitSubmissionError,
+  readFinalizedPurchasePermit,
+} from '../../../contracts/midnight/src/portkey.ts';
 
 function studentSecret(path: string): Buffer {
   const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -15,7 +21,7 @@ function studentSecret(path: string): Buffer {
 }
 
 async function main() {
-  const [command, path, address, eventUuid, ...extra] = process.argv.slice(2);
+  const [command, path, address, eventId, tierId, buyerPaymentKeyHash, ...extra] = process.argv.slice(2);
   if (command === 'generate' && path && !address) {
     const secret = generateCredentialSecret();
     try {
@@ -26,33 +32,52 @@ async function main() {
     }
     return;
   }
-  if (command !== 'claim' || !path || !address || !/^[a-f0-9]{64}$/.test(address) || !eventUuid || extra.length) {
+  if ((command !== 'claim' && command !== 'locate') || !path || !address ||
+      !eventId || !tierId || !buyerPaymentKeyHash || extra.length) {
     throw new Error('Invalid command arguments');
   }
 
-  const [{ localNetworkConfig, withLocalWallet }, { createPortkeyStudent }] = await Promise.all([
-    import('../../../contracts/midnight/src/local-network.ts'),
-    import('../../../contracts/midnight/src/portkey.ts'),
-  ]);
-  const eventId = encodeEventId(eventUuid);
-  const endpoint = process.env.PORTKEY_STUDENT_PROOF_SERVER_URL;
-  if (!endpoint || localNetworkConfig(endpoint).proofServer === localNetworkConfig().proofServer) {
-    throw new Error('Set a distinct trusted student proof server');
-  }
-  await withLocalWallet(async (wallet, config) => {
-    const secret = studentSecret(path);
-    const student = createPortkeyStudent(wallet, config, secret);
-    secret.fill(0);
-    try {
-      const { era, status, txId, txHash, blockHeight, blockHash } = await student.claim(address, eventId);
-      console.log(JSON.stringify({ era, status, txId, txHash, blockHeight, blockHash }));
-    } finally {
-      await student.dispose();
+  const request = { eventId, tierId, buyerPaymentKeyHash };
+  const config = localNetworkConfig();
+  const secret = studentSecret(path);
+  try {
+    const permitId = locatePurchasePermit(address, request, secret);
+    const sourceGenesisHash = hash32(await localNodeRpc(config.node, 'chain_getBlockHash', [0]));
+    const locator = { sourceGenesisHash, sourceContractAddress: address, permitId };
+    if (command === 'locate') {
+      const indexer = createLocalIndexer(config);
+      try {
+        const { block, permit } = await readFinalizedPurchasePermit(config.node, indexer, locator);
+        console.log(JSON.stringify({ ...locator, block, permit: permit ?? null }));
+      } finally {
+        await indexer.dispose();
+      }
+      return;
     }
-  }, endpoint);
+    const endpoint = process.env.PORTKEY_STUDENT_PROOF_SERVER_URL;
+    if (!endpoint || localNetworkConfig(endpoint).proofServer === config.proofServer) {
+      throw new Error('Set a distinct trusted student proof server');
+    }
+    await withLocalWallet(async (wallet, studentConfig) => {
+      const student = createPortkeyStudent(wallet, studentConfig, secret);
+      try {
+        const { era, status, txId, txHash, blockHeight, blockHash } = await student.claim(address, request);
+        console.log(JSON.stringify({ ...locator, era, status, txId, txHash, blockHeight, blockHash }));
+      } finally {
+        await student.dispose();
+      }
+    }, endpoint);
+  } finally {
+    secret.fill(0);
+  }
 }
 
-main().catch(() => {
-  console.error('Student command failed. Check arguments, private file permissions, the dedicated proof server and local chain.');
+main().catch((error: unknown) => {
+  if (error instanceof PurchasePermitSubmissionError) {
+    const tx = error.txId ? ` Transaction ID ${error.txId}.` : '';
+    console.error(`${error.message} Permit ID ${error.permitId}.${tx}`);
+  }
+  else if (error instanceof PurchaseAlreadyClaimedError) console.error(error.message);
+  else console.error('Student command failed. Check arguments, private file permissions, the dedicated proof server and local chain.');
   process.exitCode = 1;
 });

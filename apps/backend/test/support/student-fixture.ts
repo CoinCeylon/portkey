@@ -26,6 +26,7 @@ export async function studentFixture(options: {
   authKey?: Buffer;
   emailKey?: Buffer;
   now?: () => number;
+  observeRequest?: (path: string, body?: object) => void;
 }) {
   const db = openDatabase(options.path ?? ':memory:');
   const sent = new Map<string, string>();
@@ -59,6 +60,7 @@ export async function studentFixture(options: {
       headers.set('Cookie', session.cookie);
       headers.set('X-CSRF-Token', session.csrf);
     }
+    options.observeRequest?.(path, body);
     const response = await fetch(base + path, {
       method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined,
     });

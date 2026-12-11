@@ -34,14 +34,15 @@ curl -fsS --max-time 5 http://127.0.0.1:18088/api/v4/graphql -H 'Content-Type: a
   -d '{"query":"{ block { height } }"}'
 ```
 
-In `apps/backend`, configure the [ignored `.env` file](../apps/backend/.env.example) for SMTP and sessions. Protect the file with `chmod 600 .env`. Enable B4 by setting `STUDENT_EMAIL_DOMAINS`, `STUDENT_EMAIL_HMAC_KEY_HEX`, `PORTKEY_MIDNIGHT_CONTRACT_ADDRESS`, and `PORTKEY_MIDNIGHT_ISSUER_SECRET_HEX`. Use independent random 32-byte values for the authentication key and the deduplication key. Set the official local wallet fixture in `PORTKEY_MIDNIGHT_LOCAL_WALLET_SEED`. Keep the same keys, existing contract address, and database across restarts. Use one backend worker per issuer wallet and avoid issuing from another process using that wallet while the worker is active.
+In `apps/backend`, configure the [ignored `.env` file](../apps/backend/.env.example) for SMTP and sessions. Protect the file with `chmod 600 .env`. Enable student issuance by setting `STUDENT_EMAIL_DOMAINS`, `STUDENT_EMAIL_HMAC_KEY_HEX`, `PORTKEY_MIDNIGHT_CONTRACT_ADDRESS`, and `PORTKEY_MIDNIGHT_ISSUER_SECRET_HEX`. Use independent random 32-byte values for the authentication key and the deduplication key. Set the official local wallet fixture in `PORTKEY_MIDNIGHT_LOCAL_WALLET_SEED`. Keep the same keys, existing contract address, and database across restarts. Use one backend worker per issuer wallet and avoid issuing from another process using that wallet while the worker is active.
 
-For an existing compatible deployment, configure its address and original issuer secret. For a new synthetic devnet fixture, explicitly run this once with a fresh random 32-byte issuer secret already in `.env`. Save the reported address in `PORTKEY_MIDNIGHT_CONTRACT_ADDRESS`.
+For an existing deployment, keep its address and original issuer secret. For a new synthetic B5.1 fixture, use an isolated environment and database with a fresh random 32-byte issuer secret. Set its reported address in that test environment only. See the [purchase permit ABI transition](purchase-permits.md#local-migration-and-recovery).
 
 ```bash
 cd apps/backend
 event_id=481f1b08-f664-4507-bba5-35a107a7c6bf
-npm run student:provision:devnet -- "$event_id"
+tier_id=13771d3c-6da4-4eb8-b0ec-38fe831c223b
+npm run student:provision:devnet -- "$event_id" "$tier_id"
 npm start
 ```
 
@@ -97,7 +98,9 @@ Start a separate student prover on unused port `16300` if you do not already hav
 docker run -d --name portkey-student-proof-server -p 127.0.0.1:16300:6300 midnightntwrk/proof-server:9.0.2
 export PORTKEY_STUDENT_PROOF_SERVER_URL=http://127.0.0.1:16300
 curl -fsS --max-time 5 "$PORTKEY_STUDENT_PROOF_SERVER_URL/version"
-npm run student:client -- claim "$state_dir/student.secret" "$contract_address" "$event_id"
+buyer_key_hash=11111111111111111111111111111111111111111111111111111111 # Synthetic local fixture
+npm run student:client -- claim "$state_dir/student.secret" "$contract_address" "$event_id" "$tier_id" "$buyer_key_hash"
+npm run student:client -- locate "$state_dir/student.secret" "$contract_address" "$event_id" "$tier_id" "$buyer_key_hash"
 ```
 
 Set `contract_address` to the deployed address and export the official local genesis wallet fixture for the demo CLI. Use a separate environment for the client and keep the issuer configuration in the backend environment. If both demo processes use the same fee wallet, complete issuance and pause that backend before running a manual student claim. On distinct machines the student runs its own trusted prover. [Official proof-server instructions](https://docs.midnight.network/guides/run-proof-server)
@@ -119,7 +122,7 @@ export PORTKEY_STUDENT_PROOF_SERVER_URL=http://127.0.0.1:16300
 npm --prefix apps/backend run test:students:devnet
 ```
 
-The last command requires the local genesis wallet and both proof servers. It explicitly provisions one synthetic contract and event, exercises real HTTP and SQLite with synthetic email, then issues and confirms a credential and starts a separate student process to claim the event. It reopens the original SQLite database and reuses the same issuer and deployment. The test reports safe receipts, checks a second account receives HTTP 409 for the reserved mailbox, and independently checks the confirmed commitment and resulting nullifier count. Routine backend and Compact tests run without proof servers.
+The last command requires the local genesis wallet and both proof servers. It explicitly provisions one synthetic contract with an event and eligible tier, exercises real HTTP and SQLite with synthetic email, then issues and confirms a credential and starts a separate student process to claim a purchase permit. It reopens the original SQLite database and reuses the same issuer and deployment. The test reports safe receipts, checks a second account receives HTTP 409 for the reserved mailbox, and independently checks the confirmed commitment, finalized permit fields and resulting nullifier count. Routine backend and Compact tests run without proof servers.
 
 - **Backend startup fails**. Check local node, proof server version and indexer responses, generated keys, and the deployed address and issuer secret. Preserve the previous configuration and SQLite database. A different deployment or deduplication key needs a migration before the database can be reused.
 - **Confirmation times out**. The worker releases its lease and rechecks finalized state. Acknowledged transactions remain visible in status while reconciliation continues. An absent commitment can be resubmitted only after the 900-second transaction TTL and an extra two-minute allowance. A crash during submission may delay the next worker until a 20-minute lease expires. The contract rejects a duplicate insertion if an older submission reaches the chain.

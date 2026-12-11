@@ -4,10 +4,11 @@ import {
   deriveEventNullifier,
   deriveStudentCommitment,
   encodeEventId,
+  encodeTierId,
   findMembershipPath,
   generateCredentialSecret,
 } from '../src/credential-witnesses.ts';
-import { withLocalWallet } from '../src/local-network.ts';
+import { localNetworkConfig, withLocalWallet } from '../src/local-network.ts';
 import { createPortkeyIssuer, createPortkeyStudent, readPortkeyLedger } from '../src/portkey.ts';
 
 test('proves membership and enforces event nullifiers on the local Ledger 9 chain', { timeout: 600_000 }, async (t) => {
@@ -16,12 +17,21 @@ test('proves membership and enforces event nullifiers on the local Ledger 9 chai
     const issuer = createPortkeyIssuer(wallet, config, issuerSecret);
     const aliceSecret = generateCredentialSecret();
     const bobSecret = generateCredentialSecret();
-    const alice = createPortkeyStudent(wallet, config, aliceSecret);
-    const bob = createPortkeyStudent(wallet, config, bobSecret);
+    const endpoint = process.env.PORTKEY_STUDENT_PROOF_SERVER_URL;
+    assert.ok(endpoint, 'Configure a dedicated local student proof server');
+    const studentConfig = localNetworkConfig(endpoint);
+    assert.notEqual(studentConfig.proofServer, config.proofServer);
+    const alice = createPortkeyStudent(wallet, studentConfig, aliceSecret);
+    const bob = createPortkeyStudent(wallet, studentConfig, bobSecret);
     t.after(() => Promise.all([issuer.dispose(), alice.dispose(), bob.dispose()]));
 
-    const eventId = encodeEventId('481f1b08-f664-4507-bba5-35a107a7c6bf');
-    const raceEvent = encodeEventId('60a8418b-e10c-401e-a834-13fc6b77e527');
+    const eventUuid = '481f1b08-f664-4507-bba5-35a107a7c6bf';
+    const raceUuid = '60a8418b-e10c-401e-a834-13fc6b77e527';
+    const tierUuid = '13771d3c-6da4-4eb8-b0ec-38fe831c223b';
+    const eventId = encodeEventId(eventUuid);
+    const raceEvent = encodeEventId(raceUuid);
+    const tierId = encodeTierId(tierUuid);
+    const request = { eventId: eventUuid, tierId: tierUuid, buyerPaymentKeyHash: '11'.repeat(28) };
     const aliceCommitment = deriveStudentCommitment(aliceSecret);
     const bobCommitment = deriveStudentCommitment(bobSecret);
     const privateLogMarkers = [issuerSecret, aliceSecret, bobSecret, aliceCommitment, bobCommitment]
@@ -29,7 +39,7 @@ test('proves membership and enforces event nullifiers on the local Ledger 9 chai
     const deployed = await issuer.deploy();
     const address = deployed.contractAddress;
 
-    function record(operation: string, tx: typeof deployed | Awaited<ReturnType<typeof alice.claim>>) {
+    function record(operation: string, tx: Pick<typeof deployed, 'era' | 'status' | 'txId' | 'txHash' | 'blockHeight' | 'blockHash'>) {
       assert.equal(tx.era, 'v9');
       assert.equal(tx.status, 'SucceedEntirely');
       assert.ok(tx.txId && tx.txHash && tx.blockHash);
@@ -42,8 +52,10 @@ test('proves membership and enforces event nullifiers on the local Ledger 9 chai
     record('register-alice', await issuer.registerCredential(address, aliceCommitment));
     record('register-bob', await issuer.registerCredential(address, bobCommitment));
     record('register-event', await issuer.registerEvent(address, eventId));
-    const configured = await issuer.registerEvent(address, raceEvent);
-    record('register-race-event', configured);
+    record('register-event-tier', await issuer.registerTier(address, eventId, tierId, true));
+    record('register-race-event', await issuer.registerEvent(address, raceEvent));
+    const configured = await issuer.registerTier(address, raceEvent, tierId, true);
+    record('register-race-tier', configured);
 
     const beforeClaims = await readPortkeyLedger(issuer.indexer, address, {
       type: 'blockHash', blockHash: configured.blockHash,
@@ -54,7 +66,7 @@ test('proves membership and enforces event nullifiers on the local Ledger 9 chai
         typeof value === 'bigint' ? value.toString() : value));
     }
 
-    const claim = await alice.claim(address, eventId);
+    const claim = await alice.claim(address, request);
     record('claim-alice', claim);
     const afterClaim = await readPortkeyLedger(issuer.indexer, address, {
       type: 'blockHash', blockHash: claim.blockHash,
@@ -63,14 +75,14 @@ test('proves membership and enforces event nullifiers on the local Ledger 9 chai
     assert.ok(afterClaim.events.member(eventId));
     assert.equal(afterClaim.consumedNullifiers.size(), 1n);
     assert.ok(afterClaim.consumedNullifiers.member(deriveEventNullifier(address, eventId, aliceSecret)));
-    await assert.rejects(() => alice.claim(address, eventId), /Event already claimed/);
+    await assert.rejects(() => alice.claim(address, request), /Event already claimed/);
     assert.equal((await readPortkeyLedger(issuer.indexer, address)).consumedNullifiers.size(), 1n);
     t.diagnostic('Sequential duplicate rejected. Indexer still reports one consumed nullifier.');
 
-    record('claim-bob', await bob.claim(address, eventId));
+    record('claim-bob', await bob.claim(address, { ...request, buyerPaymentKeyHash: '22'.repeat(28) }));
     const competingClaims = await Promise.allSettled([
-      alice.claim(address, raceEvent),
-      alice.claim(address, raceEvent),
+      alice.claim(address, { ...request, eventId: raceUuid, buyerPaymentKeyHash: '33'.repeat(28) }),
+      alice.claim(address, { ...request, eventId: raceUuid, buyerPaymentKeyHash: '44'.repeat(28) }),
     ]);
     const successes = competingClaims.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
     assert.equal(successes.length, 1);
@@ -81,6 +93,8 @@ test('proves membership and enforces event nullifiers on the local Ledger 9 chai
     assert.equal(final.consumedNullifiers.size(), 3n);
     assert.ok(final.consumedNullifiers.member(deriveEventNullifier(address, eventId, bobSecret)));
     assert.ok(final.consumedNullifiers.member(deriveEventNullifier(address, raceEvent, aliceSecret)));
-    t.diagnostic('Concurrent attempts produced one confirmed claim. Indexer reports three total nullifiers.');
+    assert.equal(final.purchasePermits.size(), 3n);
+    assert.ok(final.purchasePermits.member(Buffer.from(successes[0].permitId, 'hex')));
+    t.diagnostic('Shared-fee-wallet race produced one confirmed permit. The Ledger 9 VM replay test exercises the nullifier conflict independently of the wallet.');
   });
 });
