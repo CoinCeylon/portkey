@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { LKR_PER_ADA, POSTER_PRESETS, type Category, type EventItem } from "@/lib/data";
+import { LKR_PER_ADA, POSTER_PRESETS, type Category, type EventItem, type EventVisibility } from "@/lib/data";
 import { formatLkr } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import { Button, Drawer, cx } from "./ui";
@@ -21,18 +21,20 @@ const INITIAL_TIERS: TierDraft[] = [
 ];
 
 export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { addEvent } = useStore();
+  const { addEvent, session } = useStore();
   const [title, setTitle] = useState("");
   const [dateLabel, setDateLabel] = useState("SAT 16 JAN · 19:30");
   const [venue, setVenue] = useState("");
   const [city, setCity] = useState("Colombo");
   const [category, setCategory] = useState<Category>("Campus");
+  const [visibility, setVisibility] = useState<EventVisibility>("listed");
   const [poster, setPoster] = useState<string>(POSTER_PRESETS[0].src);
   const [description, setDescription] = useState("");
   const [tiers, setTiers] = useState<TierDraft[]>(INITIAL_TIERS);
   const [limit, setLimit] = useState("1");
   const [capPct, setCapPct] = useState("105");
   const [royaltyPct, setRoyaltyPct] = useState("5");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const reset = () => {
@@ -41,6 +43,7 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
     setVenue("");
     setCity("Colombo");
     setCategory("Campus");
+    setVisibility("listed");
     setPoster(POSTER_PRESETS[0].src);
     setDescription("");
     setTiers(INITIAL_TIERS);
@@ -63,7 +66,7 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
     setTiers((list) => list.filter((_, i) => i !== idx));
   };
 
-  const submit = () => {
+  const submit = async () => {
     const cleanTitle = title.trim();
     const cleanVenue = venue.trim();
     const cleanDate = dateLabel.trim().toUpperCase();
@@ -91,19 +94,29 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
       .replace(/^-|-$/g, "");
 
     const hasStudentTier = parsedTiers.some((t) => t.studentOnly);
+    const startMs = Date.now() + 14 * 86_400_000;
+    const startsAt = new Date(startMs).toISOString();
+    const endsAt = new Date(startMs + 4 * 3_600_000).toISOString();
 
     const newEvent: EventItem = {
       id: `${slug || "event"}-${Date.now().toString(36)}`,
       title: cleanTitle,
       shortTitle: cleanTitle.slice(0, 24),
       dateLabel: cleanDate,
+      startsAt,
+      endsAt,
       venue: cleanVenue,
       city: city.trim() || "Colombo",
       category,
+      visibility,
       poster,
       description:
         description.trim() ||
         "Campus and live room night published on Portkey. Student caps and resale rules are enforced automatically.",
+      creatorId: session?.id ?? "org-kelaniya",
+      creatorName: session?.name ?? "Organizer",
+      creatorEmail: session?.email ?? "host@portkey.lk",
+      staff: [],
       tiers: parsedTiers,
       rules: {
         limit: Math.max(1, Math.round(Number(limit) || 1)),
@@ -116,9 +129,14 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
       checkedIn: 0,
     };
 
-    addEvent(newEvent);
-    reset();
-    onClose();
+    setSubmitting(true);
+    try {
+      await addEvent(newEvent);
+      reset();
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -127,8 +145,8 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
       onClose={onClose}
       title="Create event"
       footer={
-        <Button block onClick={submit}>
-          Publish event
+        <Button block onClick={() => void submit()} disabled={submitting}>
+          {submitting ? "Saving..." : visibility === "listed" ? "Publish event" : "Save draft"}
         </Button>
       }
     >
@@ -297,7 +315,7 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
                     type="checkbox"
                     checked={t.studentOnly}
                     onChange={(e) => updateTier(idx, { studentOnly: e.target.checked })}
-                    className="h-4 w-4 accent-[#FF6B1A]"
+                    className="h-4 w-4 accent-[var(--color-accent-orange)]"
                   />
                   Student-only (uni email required)
                 </label>
@@ -343,6 +361,30 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
                 className="type-data h-10 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none"
               />
             </label>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <span className="type-body font-medium text-ink-primary">Listing visibility</span>
+          <div className="grid h-11 grid-cols-2 rounded-control border border-subtle bg-canvas p-1">
+            {(
+              [
+                { id: "listed", label: "Publicly listed" },
+                { id: "draft", label: "Unlisted draft" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setVisibility(opt.id)}
+                className={cx(
+                  "type-button rounded-badge transition-colors",
+                  visibility === opt.id ? "bg-surface text-ink-primary border border-subtle" : "text-ink-muted hover:text-ink-secondary",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
 

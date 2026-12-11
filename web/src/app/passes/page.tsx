@@ -11,13 +11,34 @@ import type { Pass, PassStatus } from "@/lib/data";
 import { useStore } from "@/lib/store";
 
 export default function PassesPage() {
-  const { passes, getEvent, keepPass } = useStore();
+  const { passes, session, hydrated, getEvent, keepPass } = useStore();
   const [tab, setTab] = useState<PassStatus>("active");
   const [qrPass, setQrPass] = useState<Pass | null>(null);
   const [resellPass, setResellPass] = useState<Pass | null>(null);
   const [receiptPass, setReceiptPass] = useState<Pass | null>(null);
 
   const visible = useMemo(() => passes.filter((p) => p.status === tab), [passes, tab]);
+
+  if (hydrated && session && session.role !== "attendee") {
+    return (
+      <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
+        <div className="max-w-[520px]">
+          <EmptyState
+            title="Personal attendee account required"
+            body="Organiser and gate scanner accounts don't hold personal tickets. Sign in with a separate personal Attendee account to buy or view passes."
+            action={
+              <Link
+                href="/login?role=attendee&next=/passes"
+                className="type-button inline-flex h-11 items-center justify-center whitespace-nowrap rounded-control bg-accent-orange px-4 text-center text-ink-on-bright hover:bg-accent-orange-hover md:h-10"
+              >
+                Switch to Attendee account
+              </Link>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
 
   const emptyMessage: Record<PassStatus, [string, string]> = {
     active: ["No active passes", "Tickets you buy or pull back from resale appear here."],
@@ -27,9 +48,9 @@ export default function PassesPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 pt-8 md:px-6 md:pt-12">
-      <div className="flex flex-col gap-2">
-        <p className="type-micro text-accent-orange">Your wallet</p>
+      <div className="flex flex-col gap-1">
         <h1 className="type-display">Passes</h1>
+        <p className="type-body text-ink-secondary">Your active tickets, resale listings, and past entry receipts.</p>
       </div>
 
       <Tabs

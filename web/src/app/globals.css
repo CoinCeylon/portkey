@@ -1,65 +1,63 @@
 @import "tailwindcss";
 
 /*
- * PORTKEY design tokens — see guidelines.md §3–4.
- * Flat matte surfaces, 1px borders, no glass, no glows.
+ * PORTKEY — Campus Print & Ticket Ledger design tokens.
+ * Crisp cool archival stock canvas, carbon ink, signal vermilion & forest stamp accents.
  */
 @theme {
-  /* Canvas & opaque surfaces */
-  --color-canvas: #060b18;
-  --color-surface: #0d1528;
-  --color-elevated: #142038;
+  /* Paper & surface hierarchy */
+  --color-canvas: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-elevated: #eceff4;
 
   /* Structural borders */
-  --color-subtle: #1e2e4d;
-  --color-strong: #324a75;
-  --color-tearline: #2a3f66;
+  --color-subtle: #dcdfe6;
+  --color-strong: #141413;
+  --color-tearline: #b4bac7;
 
-  /* Text hierarchy */
-  --color-ink-primary: #f5f2eb;
-  --color-ink-secondary: #9fb0cc;
-  --color-ink-muted: #6b7e9e;
-  --color-ink-on-bright: #060b18;
+  /* Text hierarchy (all >= 5.5:1 against canvas and surface) */
+  --color-ink-primary: #141413;
+  --color-ink-secondary: #43464d;
+  --color-ink-muted: #5a5f6a;
+  --color-ink-on-bright: #ffffff;
 
-  /* Accents */
-  --color-accent-orange: #ff6b1a;
-  --color-accent-orange-hover: #e85a0c;
-  --color-accent-amber: #f5a623;
-  --color-accent-blue: #3b82f6;
+  /* Stamp & interactive accents */
+  --color-accent-orange: #d63a1e;
+  --color-accent-orange-hover: #b52d14;
+  --color-accent-amber: #8a4f00;
+  --color-accent-blue: #1d4ed8;
 
-  /* Status & QR */
-  --color-status-green: #10b981;
-  --color-status-red: #ef4444;
+  /* Semantic & QR */
+  --color-status-green: #146c43;
+  --color-status-red: #b91c1c;
   --color-qr-paper: #ffffff;
 
-  /* Radii: sharp editorial corners */
+  /* Sharp print radii */
   --radius-none: 0px;
   --radius-badge: 2px;
   --radius-control: 4px;
 }
 
 @theme inline {
-  --font-display: var(--font-fraunces), Georgia, serif;
-  --font-sans: var(--font-jakarta), system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+  --font-display: var(--font-display), system-ui, sans-serif;
+  --font-sans: var(--font-sans), system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, monospace;
 }
 
-/* Typography scale (guidelines §4) */
+/* Typography scale */
 @utility type-display {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 36px;
-  line-height: 40px;
-  letter-spacing: -0.02em;
-  font-variation-settings: "SOFT" 0, "opsz" 72;
+  font-size: 32px;
+  line-height: 36px;
+  letter-spacing: -0.025em;
 }
 @utility type-card-title {
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 20px;
-  line-height: 25px;
+  line-height: 24px;
   letter-spacing: -0.015em;
-  font-variation-settings: "SOFT" 0, "opsz" 72;
 }
 @utility type-section {
   font-family: var(--font-sans);
@@ -73,13 +71,14 @@
   font-weight: 400;
   font-size: 14px;
   line-height: 20px;
+  text-wrap: pretty;
 }
 @utility type-button {
   font-family: var(--font-sans);
   font-weight: 600;
   font-size: 13px;
   line-height: 18px;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.005em;
 }
 @utility type-data {
   font-family: var(--font-mono);
@@ -89,17 +88,90 @@
   font-variant-numeric: tabular-nums;
 }
 @utility type-micro {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 11px;
+  line-height: 14px;
+  letter-spacing: 0.02em;
+}
+@utility type-mono-micro {
   font-family: var(--font-mono);
   font-weight: 500;
   font-size: 11px;
   line-height: 14px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+:root {
+  --badge-amber-bg: #fdecc8;
+  --badge-amber-border: #e5c378;
+  --badge-amber-ink: #6e3f00;
+  --badge-green-bg: #e2f2ea;
+  --badge-green-border: #9fd3b8;
+  --badge-green-ink: #0f5132;
+  --badge-red-bg: #fce8e8;
+  --badge-red-border: #efb4b4;
+  --badge-red-ink: #991b1b;
+  --badge-blue-bg: #e8effd;
+  --badge-blue-border: #b8ccf8;
+  --badge-blue-ink: #1e40af;
+  --badge-neutral-bg: #eceff4;
+  --badge-neutral-border: #dcdfe6;
+  --badge-neutral-ink: #2c2e33;
 }
 
 html {
   background: var(--color-canvas);
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
   color-scheme: dark;
+
+  /* Deep aquarium cobalt surfaces */
+  --color-canvas: #060d24;
+  --color-surface: #0b173d;
+  --color-elevated: #122459;
+
+  /* Luminous cobalt tank borders */
+  --color-subtle: #1e377a;
+  --color-strong: #4d7cfe;
+  --color-tearline: #2d4fa3;
+
+  /* Tungsten-lit warm white & ice-cobalt text hierarchy (all >= 6.5:1 even on elevated) */
+  --color-ink-primary: #fff6e8;
+  --color-ink-secondary: #bdd0ff;
+  --color-ink-muted: #91aef2;
+  --color-ink-on-bright: #060d24;
+
+  /* Goldfish vermilion-orange, golden tungsten & electric tank blue */
+  --color-accent-orange: #ff6b24;
+  --color-accent-orange-hover: #ff853d;
+  --color-accent-amber: #ffb534;
+  --color-accent-blue: #5ca0ff;
+
+  /* Semantic & QR (qr-paper stays pure #ffffff in all themes) */
+  --color-status-green: #2ce08b;
+  --color-status-red: #ff6b6b;
+  --color-qr-paper: #ffffff;
+
+  /* Opaque dark cobalt-stamped badges (>= 7:1 contrast) */
+  --badge-amber-bg: #2b1d07;
+  --badge-amber-border: #946210;
+  --badge-amber-ink: #ffc966;
+  --badge-green-bg: #08291e;
+  --badge-green-border: #177a52;
+  --badge-green-ink: #5ef0ad;
+  --badge-red-bg: #2e0d16;
+  --badge-red-border: #9e2a3b;
+  --badge-red-ink: #ff9ea8;
+  --badge-blue-bg: #0f255e;
+  --badge-blue-border: #3b6cf5;
+  --badge-blue-ink: #b8d0ff;
+  --badge-neutral-bg: #122459;
+  --badge-neutral-border: #284694;
+  --badge-neutral-ink: #e4ecff;
 }
 
 body {
@@ -127,7 +199,7 @@ body {
   display: none;
 }
 
-/* Range input — flat matte track, square thumb */
+/* Range input — flat track, carbon-bordered vermilion thumb */
 input[type="range"].pk-range {
   -webkit-appearance: none;
   appearance: none;
@@ -137,18 +209,18 @@ input[type="range"].pk-range {
 }
 input[type="range"].pk-range::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   background: var(--color-accent-orange);
-  border: 2px solid var(--color-canvas);
+  border: 2px solid var(--color-strong);
   border-radius: 2px;
   cursor: pointer;
 }
 input[type="range"].pk-range::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   background: var(--color-accent-orange);
-  border: 2px solid var(--color-canvas);
+  border: 2px solid var(--color-strong);
   border-radius: 2px;
   cursor: pointer;
 }

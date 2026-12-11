@@ -1,7 +1,7 @@
 "use client";
 
-import { X } from "lucide-react";
-import { useEffect, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Check, ChevronDown, X } from "lucide-react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { useStore } from "@/lib/store";
 import { formatAlt, formatPrice } from "@/lib/format";
 
@@ -29,7 +29,7 @@ export function Button({
         variant === "primary" &&
           "bg-accent-orange text-ink-on-bright hover:bg-accent-orange-hover disabled:bg-elevated disabled:text-ink-muted",
         variant === "outline" &&
-          "border border-strong bg-transparent text-ink-primary hover:bg-elevated disabled:border-subtle disabled:text-ink-muted",
+          "border border-strong bg-surface text-ink-primary hover:bg-elevated disabled:border-subtle disabled:text-ink-muted",
         variant === "ghost" && "text-ink-secondary hover:text-ink-primary disabled:text-ink-muted",
         block && "w-full",
         className,
@@ -40,7 +40,7 @@ export function Button({
   );
 }
 
-/* ───────── Badge ───────── */
+/* ───────── Badge (high-contrast paper stamps) ───────── */
 
 type Tone = "amber" | "green" | "red" | "blue" | "neutral" | "orange";
 
@@ -48,18 +48,110 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
   return (
     <span
       className={cx(
-        "type-micro inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-badge px-1.5 normal-case tracking-[0.02em]",
-        tone === "amber" && "bg-accent-amber text-ink-on-bright",
+        "type-micro inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-badge px-1.5",
+        tone === "amber" && "border border-[var(--badge-amber-border)] bg-[var(--badge-amber-bg)] text-[var(--badge-amber-ink)]",
         tone === "orange" && "bg-accent-orange text-ink-on-bright",
-        tone === "green" && "bg-status-green text-ink-on-bright",
-        tone === "red" && "bg-status-red text-white",
-        tone === "blue" && "border border-accent-blue text-accent-blue",
-        tone === "neutral" && "border border-strong text-ink-secondary",
+        tone === "green" && "border border-[var(--badge-green-border)] bg-[var(--badge-green-bg)] text-[var(--badge-green-ink)]",
+        tone === "red" && "border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] text-[var(--badge-red-ink)]",
+        tone === "blue" && "border border-[var(--badge-blue-border)] bg-[var(--badge-blue-bg)] text-[var(--badge-blue-ink)]",
+        tone === "neutral" && "border border-[var(--badge-neutral-border)] bg-[var(--badge-neutral-bg)] text-[var(--badge-neutral-ink)]",
         className,
       )}
     >
       {children}
     </span>
+  );
+}
+
+/* ───────── SelectMenu (custom accessible dropdown — zero OS double arrows) ───────── */
+
+export function SelectMenu({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  variant = "box",
+  className,
+}: {
+  options: Array<{ value: string; label: string }>;
+  value: string;
+  onChange: (value: string) => void;
+  ariaLabel: string;
+  variant?: "box" | "inline";
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const current = options.find((o) => o.value === value) ?? options[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className={cx("relative inline-block", className)}>
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={cx(
+          "type-button flex items-center justify-between gap-2 rounded-control transition-colors",
+          variant === "box"
+            ? "h-11 w-full border border-subtle bg-surface px-3 text-ink-primary hover:border-strong md:h-10"
+            : "h-9 border border-subtle bg-surface px-3 text-accent-blue hover:border-strong",
+        )}
+      >
+        <span className="truncate">{current?.label ?? ""}</span>
+        <ChevronDown
+          size={14}
+          className={cx("shrink-0 transition-transform", variant === "inline" ? "text-accent-blue" : "text-ink-muted", open && "rotate-180")}
+        />
+      </button>
+
+      {open && (
+        <ul
+          role="listbox"
+          aria-label={ariaLabel}
+          className="absolute left-0 top-[calc(100%+4px)] z-50 min-w-full max-h-64 overflow-y-auto rounded-control border border-strong bg-surface p-1"
+        >
+          {options.map((o) => {
+            const selected = o.value === value;
+            return (
+              <li key={o.value} role="option" aria-selected={selected}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(o.value);
+                    setOpen(false);
+                  }}
+                  className={cx(
+                    "type-button flex w-full items-center justify-between gap-3 rounded-badge px-2.5 py-2 text-left transition-colors",
+                    selected ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-canvas hover:text-ink-primary",
+                  )}
+                >
+                  <span className="whitespace-nowrap">{o.label}</span>
+                  {selected && <Check size={14} className="shrink-0 text-accent-orange" />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -80,7 +172,7 @@ export function Price({
   return (
     <span className={cx(stacked ? "flex flex-col" : "inline-flex items-baseline gap-2", className)}>
       <span className={cx("type-data", primaryClassName)}>{formatPrice(lkr, currency)}</span>
-      <span className="type-micro normal-case tracking-normal text-ink-muted">{formatAlt(lkr, currency)}</span>
+      <span className="type-mono-micro text-ink-muted">{formatAlt(lkr, currency)}</span>
     </span>
   );
 }
@@ -109,7 +201,7 @@ export function Tabs<T extends string>({
           className={cx(
             "type-button relative -mb-px h-11 px-4 transition-colors",
             value === t.id
-              ? "border-b-2 border-accent-blue text-ink-primary"
+              ? "border-b-2 border-strong text-ink-primary"
               : "border-b-2 border-transparent text-ink-muted hover:text-ink-secondary",
           )}
         >
@@ -136,7 +228,6 @@ function useLockScroll(open: boolean, onClose: () => void) {
   }, [open, onClose]);
 }
 
-/** Opaque matte modal. The backdrop is solid canvas — no translucency, no blur. */
 export function Modal({
   open,
   onClose,
@@ -153,14 +244,14 @@ export function Modal({
   useLockScroll(open, onClose);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-canvas sm:items-center sm:p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-elevated sm:items-center sm:p-6" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
         className={cx(
-          "pk-modal-in flex max-h-full w-full flex-col overflow-y-auto rounded-t-control border border-strong bg-elevated sm:rounded-control",
+          "pk-modal-in flex max-h-full w-full flex-col overflow-y-auto rounded-t-control border border-strong bg-surface sm:rounded-control",
           width,
         )}
       >
@@ -176,7 +267,6 @@ export function Modal({
   );
 }
 
-/** Right-side slide-over drawer (full width on mobile). */
 export function Drawer({
   open,
   onClose,
@@ -193,13 +283,13 @@ export function Drawer({
   useLockScroll(open, onClose);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-canvas" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-elevated" onClick={onClose}>
       <aside
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="pk-drawer-in flex h-full w-full flex-col border-l border-strong bg-elevated sm:max-w-[480px]"
+        className="pk-drawer-in flex h-full w-full flex-col border-l border-strong bg-surface sm:max-w-[480px]"
       >
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-subtle px-6">
           <h2 className="type-section">{title}</h2>
@@ -217,17 +307,31 @@ export function Drawer({
 /* ───────── Misc ───────── */
 
 export function MicroLabel({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={cx("type-micro text-ink-muted", className)}>{children}</p>;
+  return <p className={cx("type-mono-micro uppercase text-ink-muted", className)}>{children}</p>;
 }
 
-export function RulesStrip({ limit, limitUnit, capPct, royaltyPct }: { limit: number; limitUnit: string; capPct: number; royaltyPct: number }) {
+export function RulesStrip({
+  limit,
+  limitUnit,
+  capPct,
+  royaltyPct,
+}: {
+  limit: number;
+  limitUnit: string;
+  capPct: number;
+  royaltyPct: number;
+}) {
   const items = [`Limit: ${limit} / ${limitUnit}`, `Resale cap: ${capPct}%`, `Royalty: ${royaltyPct}%`];
   return (
-    <div className="type-data flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-subtle py-3 text-ink-secondary">
+    <div className="type-data flex flex-wrap items-center gap-x-2.5 gap-y-1 border-y border-strong py-3 text-ink-secondary">
       {items.map((t, i) => (
-        <span key={t} className="flex items-center gap-3">
-          {i > 0 && <span className="text-ink-muted">·</span>}
+        <span key={t} className="inline-flex items-center gap-2.5 whitespace-nowrap">
           {t}
+          {i < items.length - 1 && (
+            <span aria-hidden className="text-ink-muted">
+              ·
+            </span>
+          )}
         </span>
       ))}
     </div>
@@ -236,8 +340,8 @@ export function RulesStrip({ limit, limitUnit, capPct, royaltyPct }: { limit: nu
 
 export function EmptyState({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-start gap-3 rounded-control border border-subtle bg-surface p-6">
-      <h3 className="type-card-title">{title}</h3>
+    <div className="flex flex-col items-start gap-3 rounded-control border border-strong bg-surface p-6">
+      <h2 className="type-card-title">{title}</h2>
       {body && <p className="type-body text-ink-secondary">{body}</p>}
       {action}
     </div>
