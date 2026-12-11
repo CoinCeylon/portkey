@@ -1,15 +1,12 @@
-import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 import { transaction } from './db.ts';
 import { ApiError, secureEqual } from './http.ts';
 import type { Mailer } from './mail.ts';
+import { generateOtp, keyedDigest, minute, otpLifetime, otpRateWindow as rateWindow, resendCooldown } from './otp.ts';
 
-const minute = 60_000;
-const otpLifetime = 5 * minute;
-const resendCooldown = minute;
 const sessionLifetime = 24 * 60 * minute;
-const rateWindow = 15 * minute;
 const opaquePattern = /^[A-Za-z0-9_-]{43}$/;
 
 type User = { id: string; email: string };
@@ -36,7 +33,7 @@ export function createAuth(db: DatabaseSync, key: Buffer, secureCookies: boolean
   const cookieName = secureCookies ? '__Host-portkey_session' : 'portkey_session';
   const cookie = { httpOnly: true, secure: secureCookies, sameSite: 'strict', path: secureCookies ? '/' : '/api/v1' } as const;
   const digest = (domain: string, ...parts: string[]) =>
-    createHmac('sha256', key).update(JSON.stringify([domain, ...parts])).digest('hex');
+    keyedDigest(key, domain, ...parts);
 
   function throttle(kind: 'issue' | 'verify', emailKey: string, ip: string, time: number) {
     db.prepare('DELETE FROM rate_limits WHERE window_start < ?').run(time - 2 * 60 * minute);
@@ -49,7 +46,7 @@ export function createAuth(db: DatabaseSync, key: Buffer, secureCookies: boolean
     const time = now();
     const emailKey = digest('email', email);
     const id = randomUUID();
-    const code = randomInt(1_000_000).toString().padStart(6, '0');
+    const code = generateOtp();
     const retry = transaction(db, () => {
       if (!throttle('issue', emailKey, ip, time)) return Math.ceil((rateWindow - time % rateWindow) / 1_000);
       db.prepare('DELETE FROM otp_challenges WHERE expires_at <= ?').run(time);

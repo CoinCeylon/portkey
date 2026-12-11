@@ -3,7 +3,7 @@
   "info": {
     "title": "Portkey Backend API",
     "version": "0.1.0",
-    "description": "Shared email identity, organiser drafts, and event-scoped staff authorisation. Errors include a request ID. Browser clients send credentials and the exact frontend Origin."
+    "description": "Shared email identity, organiser drafts, event-scoped staff authorisation, and optional local Midnight student eligibility. Errors include a request ID. Browser clients send credentials and the exact frontend Origin."
   },
   "servers": [
     {
@@ -1206,6 +1206,278 @@
           }
         ]
       }
+    },
+    "/students/verification/request": {
+      "post": {
+        "summary": "Send a university eligibility code",
+        "description": "Requires configured student eligibility. Sends a separate code to an exact allowed domain and binds the challenge to the session account, canonical address and commitment.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentVerificationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Code delivery accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentVerificationAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "422": {
+            "$ref": "#/components/responses/StudentDomainUnapproved"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/students/verification/verify": {
+      "post": {
+        "summary": "Verify a university eligibility code",
+        "description": "Consumes the code and atomically reserves the institutional email digest and commitment. STUDENT_OTP_INVALID covers wrong, expired and consumed codes. STUDENT_CREDENTIAL_CONFLICT is shared by reservation conflicts.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentVerificationCode"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Code accepted and credential reserved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservedStudentCredential"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "422": {
+            "$ref": "#/components/responses/StudentDomainUnapproved"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/students/credential": {
+      "get": {
+        "summary": "Get the account’s student credential status",
+        "description": "Only this session’s credential is visible. Poll for a confirmed indexed registration.",
+        "security": [
+          {
+            "DevelopmentSession": []
+          },
+          {
+            "SecureSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current credential status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentCredentialStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/students/credential/retry": {
+      "post": {
+        "summary": "Reconcile or retry the reserved credential",
+        "description": "Schedules an eligible retry for the stored commitment. Submitted or uncertain attempts retain their safety window. A confirmed or terminal status is returned unchanged. A request without a reserved credential returns STUDENT_VERIFICATION_REQUIRED.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Current state of the existing issuance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservedStudentCredential"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2095,6 +2367,144 @@
             }
           }
         }
+      },
+      "StudentVerificationAccepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "accepted"
+          }
+        }
+      },
+      "StudentVerificationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "commitment"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254
+          },
+          "commitment": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "32-byte generated Compact commitment encoded as lowercase hex without a prefix."
+          }
+        }
+      },
+      "StudentVerificationCode": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "commitment",
+          "code"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254
+          },
+          "commitment": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "32-byte generated Compact commitment encoded as lowercase hex without a prefix."
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$"
+          }
+        }
+      },
+      "EmptyObject": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "ReservedStudentCredential": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "state",
+          "txId",
+          "confirmedBlockHash",
+          "confirmedBlockHeight",
+          "failure"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "enum": [
+              "pending_registration",
+              "submitted",
+              "confirmed",
+              "retryable_failure",
+              "terminal_failure"
+            ]
+          },
+          "txId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Acknowledged submission ID, if available."
+          },
+          "confirmedBlockHash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Canonical finalized block at which membership was read."
+          },
+          "confirmedBlockHeight": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "failure": {
+            "enum": [
+              "submission_unavailable",
+              "confirmation_timeout",
+              "chain_unavailable",
+              "tree_full",
+              null
+            ]
+          }
+        }
+      },
+      "StudentCredentialStatus": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "const": "unverified"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/ReservedStudentCredential"
+          }
+        ]
       }
     },
     "responses": {
@@ -2199,6 +2609,16 @@
       },
       "Internal": {
         "description": "Unexpected server error.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "StudentDomainUnapproved": {
+        "description": "Email domain is outside the student allowlist",
         "content": {
           "application/json": {
             "schema": {

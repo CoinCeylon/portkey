@@ -10,6 +10,7 @@ import {
 import { Contract, ledger, type ImpureCircuits } from '../managed/portkey/contract/index.js';
 import {
   deriveEventNullifier,
+  deriveIssuerCommitment,
   deriveStudentCommitment,
   encodeEventId,
   findMembershipPath,
@@ -84,6 +85,8 @@ test('authorized issuer can append a commitment and retrieve its depth-10 path',
 
 test('an issuer with the wrong secret cannot register a credential', async () => {
   const chain = await fixture();
+  assert.deepEqual(chain.state().issuerCommitment, deriveIssuerCommitment(chain.issuer.secret));
+  assert.notDeepEqual(chain.state().issuerCommitment, deriveIssuerCommitment(chain.impostor.secret));
   await assert.rejects(chain.register(deriveStudentCommitment(generateCredentialSecret()), chain.impostor), /Unauthorized issuer/);
   assert.equal(chain.state().credentials.firstFree(), 0n);
 });
