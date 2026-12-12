@@ -97,20 +97,20 @@ export function createGateService(
   runtime: GateCardanoRuntime,
   now: () => number,
 ) {
-  const selectByAsset = db.prepare('SELECT * FROM gate_redemptions WHERE asset_id = ?');
-  const selectByEvent = db.prepare('SELECT * FROM gate_redemptions WHERE event_id = ? ORDER BY checked_in_at DESC LIMIT 50');
+  const selectByAsset = db.prepare('SELECT * FROM cardano_gate_redemptions WHERE asset_id = ?');
+  const selectByEvent = db.prepare('SELECT * FROM cardano_gate_redemptions WHERE event_id = ? ORDER BY checked_in_at DESC LIMIT 50');
   const insertScan = db.prepare(`
-    INSERT INTO gate_redemptions (asset_id, event_id, tier_id, gate, holder_pkh, checked_in_at, redeem_state, redeem_tx_hash, redeem_error)
+    INSERT INTO cardano_gate_redemptions (asset_id, event_id, tier_id, gate, holder_pkh, checked_in_at, redeem_state, redeem_tx_hash, redeem_error)
     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)
   `);
   const updateSubmitted = db.prepare(`
-    UPDATE gate_redemptions SET redeem_state = 'submitted', redeem_tx_hash = ?, redeem_error = NULL WHERE asset_id = ?
+    UPDATE cardano_gate_redemptions SET redeem_state = 'submitted', redeem_tx_hash = ?, redeem_error = NULL WHERE asset_id = ?
   `);
   const updateConfirmed = db.prepare(`
-    UPDATE gate_redemptions SET redeem_state = 'confirmed' WHERE asset_id = ?
+    UPDATE cardano_gate_redemptions SET redeem_state = 'confirmed' WHERE asset_id = ?
   `);
   const updateFailed = db.prepare(`
-    UPDATE gate_redemptions SET redeem_state = 'failed', redeem_error = ? WHERE asset_id = ?
+    UPDATE cardano_gate_redemptions SET redeem_state = 'failed', redeem_error = ? WHERE asset_id = ?
   `);
 
   function scheduleRedeem(assetId: string) {

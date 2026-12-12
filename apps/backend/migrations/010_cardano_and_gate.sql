@@ -7,7 +7,7 @@ CREATE TABLE event_cardano_registries (
   created_at INTEGER NOT NULL
 ) STRICT;
 
-CREATE TABLE gate_redemptions (
+CREATE TABLE cardano_gate_redemptions (
   asset_id TEXT PRIMARY KEY CHECK (length(asset_id) = 56),
   event_id TEXT NOT NULL REFERENCES events(id) ON DELETE RESTRICT,
   tier_id TEXT,
@@ -19,4 +19,4 @@ CREATE TABLE gate_redemptions (
   redeem_error TEXT
 ) STRICT;
 
-CREATE INDEX gate_redemptions_event_idx ON gate_redemptions (event_id, checked_in_at DESC);
+CREATE INDEX cardano_gate_redemptions_event_idx ON cardano_gate_redemptions (event_id, checked_in_at DESC);

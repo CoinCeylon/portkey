@@ -16,7 +16,7 @@ export function syntheticWallet(label: string) {
   const key = encode(new Map<number, unknown>([[1, 1], [3, -8], [-1, 6], [-2, rawKey]]));
 
   return {
-    addressHex, paymentKeyHash,
+    addressHex, paymentKeyHash, publicKeyHex: Buffer.from(rawKey).toString('hex'),
     signChallenge(challenge: CardanoWalletChallenge) {
       const protectedBytes = encode(new Map<number | string, unknown>([
         [1, -8], ['address', Uint8Array.from(Buffer.from(challenge.addressHex, 'hex'))],

@@ -4,6 +4,10 @@ import { z } from 'zod';
 import { createAuth } from './auth.ts';
 import { emailSchema } from './config.ts';
 import { createEvents, createEventSchema, eventListSchema, gateSchema, organiserSchema, patchEventSchema, uuid } from './events.ts';
+import { createGateCheckIns, mountGateCheckIns } from './gate-checkins.ts';
+import { createGateQrValidator, mountGateQr } from './gate-qr.ts';
+import { createGateRedemption, type GateRedemptionOptions } from './gate-redemption.ts';
+import { createGateSessions, mountGateSessions, type GateSessionOptions } from './gate-sessions.ts';
 import { ApiError, errorHandler, jsonRequired, originPolicy, parse, requestLogging, securityHeaders, type LogEntry } from './http.ts';
 import type { Mailer } from './mail.ts';
 import { mountCardanoRoutes, type CardanoServiceOptions } from './cardano/routes.ts';
@@ -27,12 +31,15 @@ export type AppOptions = {
   purchases?: PurchaseApiOptions;
   cardano?: CardanoServiceOptions;
   env?: NodeJS.ProcessEnv;
+  gateSessions?: GateSessionOptions;
+  gateRedemption?: GateRedemptionOptions;
   now?: () => number;
   log?: (entry: LogEntry) => void;
 };
 
 export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, studentEligibility, purchases = {},
-  cardano, env = process.env, now = Date.now, log = (entry) => console.info(JSON.stringify(entry)) }: AppOptions) {
+  cardano, env = process.env, gateSessions, gateRedemption, now = Date.now,
+  log = (entry) => console.info(JSON.stringify(entry)) }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.use(requestLogging(log), securityHeaders(secureCookies), originPolicy(frontendOrigin));
@@ -154,6 +161,12 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
 
   mountPurchases(api, db, auth, purchases, now);
   mountCardanoRoutes(api, db, auth, staff, cardano, env, now);
+  const sessions = createGateSessions(db, now, gateSessions);
+  mountGateSessions(api, auth, sessions);
+  const gateQr = createGateQrValidator(sessions, staff, now);
+  mountGateQr(api, auth, gateQr);
+  mountGateCheckIns(api, auth, createGateCheckIns(db, staff, gateQr));
+  app.locals.gateRedemption = createGateRedemption(db, gateRedemption, now);
   app.use('/api/v1', api);
   app.use((_req, _res) => { throw new ApiError(404, 'NOT_FOUND', 'Route is unavailable'); });
   app.use(errorHandler);

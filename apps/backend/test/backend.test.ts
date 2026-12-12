@@ -441,7 +441,7 @@ test('SQLite applies migrations once, persists accounts and events, and enforces
 
     const reopened = openDatabase(file);
     try {
-      assert.deepEqual(reopened.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7]);
+      assert.deepEqual(reopened.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
       assert.equal(reopened.prepare('SELECT email FROM users WHERE id = ?').get(owner.account.id)?.email, hostEmail);
       assert.equal(reopened.prepare('SELECT owner_id FROM events WHERE id = ?').get(event.id)?.owner_id, owner.account.id);
       assert.ok(reopened.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'event_staff_user_role'").get());
