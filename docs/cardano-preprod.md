@@ -68,10 +68,10 @@ cd web && npm run dev
 1. **Host Registers Event (`/host` -> `/host/new` -> `/host/events/[id]`)**:
    - Create an event, click **Register on-chain** in Manage Event to submit `EventRegistry` to Preprod (and queue Midnight registration when enabled).
 2. **Verify University Email (`VerifyDrawer`)**:
-   - Generate local 32-byte student secret commitment (`portkey:student:v1`) and verify OTP via `/api/v1/students/verification/*`.
+   - Generate the private file with the student CLI. Paste the public commitment into Verify University Status, complete the actual email OTP, and wait for credential confirmation.
 3. **Mint Student Ticket (`/events/[id]`)**:
    - Connect `Lace`, `Eternl`, or `1AM` on **Preprod** (`networkId = 0`; ensure 5 tADA collateral is set).
-   - Purchase a student-only ticket: Midnight authorization + Cardano `MintTicket` Preprod tx -> inspect tx on `preprod.cexplorer.io`.
+   - Select the registered student tier, use the public checkout values with `claim-managed`, then paste the permit ID. Finish wallet consent after the permit finalizes and sign the Cardano mint. [CLI-assisted checkout](purchase-api.md#cli-assisted-checkout)
    - Attempting a second student ticket or non-student resale buy is blocked.
 4. **Capped Resale (`/passes` -> `Resell` -> `/events/[id]` Resale tab)**:
    - Slider enforces `max_resale_bps` cap (e.g., 105%). List on Preprod -> `(100)+(222)` lock into escrow.

@@ -52,7 +52,7 @@ The production entry point checks actual SMTP connectivity, authentication, and 
 
 The frontend client must generate 32 random bytes on the student device and derive the 32-byte commitment with the generated Compact `deriveStudentCommitment` function. Send it as 64 lowercase hexadecimal characters without a prefix. Keep the secret in student-controlled storage and retrieve the public membership tree from the indexer on the client when claiming. Obtain the path locally and pass the secret and path only to the student's trusted proving process. If the student loses their secret, B4 has no recovery or reissuance flow.
 
-The CLI demonstrates that boundary without modifying the frontend. Run from `apps/backend` and keep student storage outside the repository.
+The live verification drawer accepts the public commitment from the CLI. Use the same private file for the eventual permit claim. Run from `apps/backend` and keep student storage outside the repository. [CLI-assisted purchase instructions](purchase-api.md#cli-assisted-checkout)
 
 ```bash
 umask 077

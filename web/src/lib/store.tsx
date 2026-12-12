@@ -35,7 +35,9 @@ import {
   type BackendEvent,
   type BackendPortal,
   type BackendScannerEvent,
+  type StudentCredentialStatus,
 } from "./api";
+import { confirmedStudentCredential } from "./cardano/student-purchase";
 import {
   connectCip30Wallet,
   setupPreprodCollateral,
@@ -50,7 +52,6 @@ import {
   SEED_PASSES,
   WALLETS,
   formatGateLabel,
-  isUniversityEmail,
   randomHex,
   type EventItem,
   type EventVisibility,
@@ -87,7 +88,6 @@ type Persisted = {
   session: UserSession | null;
   guestBrowsing: boolean;
   wallet: Wallet | null;
-  verified: boolean;
   events: EventItem[];
   passes: Pass[];
   claimedCounts: Record<string, number>;
@@ -110,11 +110,14 @@ type Store = Persisted & {
   scannerEvents: BackendScannerEvent[];
   walletModalOpen: boolean;
   verifyOpen: boolean;
+  verified: boolean;
+  studentAccountAvailable: boolean;
+  studentCredential: StudentCredentialStatus | null;
+  refreshStudentCredential: (signal?: AbortSignal) => Promise<StudentCredentialStatus | null>;
   setTheme: (t: ThemeMode) => void;
   toggleTheme: () => void;
   setCurrency: (c: Currency) => void;
-  setVerified: (v: boolean) => void;
-  loginAs: (session: UserSession, opts?: { walletId?: WalletId; verified?: boolean }) => void;
+  loginAs: (session: UserSession, opts?: { walletId?: WalletId }) => void;
   requestEmailOtp: (email: string, role: Role) => Promise<void>;
   verifyEmailOtp: (input: { email: string; code: string; role: Role; displayName?: string; walletId?: WalletId }) => Promise<void>;
   continueAsGuest: () => void;
@@ -155,7 +158,6 @@ const DEFAULTS: Persisted = {
   session: null,
   guestBrowsing: false,
   wallet: null,
-  verified: false,
   events: SEED_EVENTS,
   passes: SEED_PASSES,
   claimedCounts: {},
@@ -247,13 +249,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [scannerEvents, setScannerEvents] = useState<BackendScannerEvent[]>([]);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
+  const closeVerification = useCallback(() => setVerifyOpen(false), []);
   const afterConnect = useRef<(() => void) | null>(null);
+  const studentScope = useRef({ accountId: null as string | null, read: 0 });
+  const [studentAccountId, setStudentAccountId] = useState<string | null>(null);
+  const [studentCredential, setStudentCredential] = useState<StudentCredentialStatus | null>(null);
+  const bindStudentAccount = useCallback((accountId: string | null) => {
+    studentScope.current = { accountId, read: 0 };
+    setStudentAccountId(accountId);
+    setStudentCredential(null);
+  }, []);
+  const refreshStudentCredential = useCallback(async (signal?: AbortSignal) => {
+    const scope = studentScope.current;
+    if (!scope.accountId || signal?.aborted) return null;
+    const read = ++scope.read;
+    const status = await getStudentCredentialApi(signal);
+    if (scope !== studentScope.current || scope.read !== read || signal?.aborted) return null;
+    setStudentCredential(status);
+    return status;
+  }, []);
 
   useEffect(() => {
     let active = true;
+    let cachedAccountId: string | undefined;
+    const initialScope = studentScope.current;
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      const parsed = raw ? (JSON.parse(raw) as Partial<Persisted>) : {};
+      const parsed = raw ? (JSON.parse(raw) as Partial<Persisted> & { verified?: boolean }) : {};
+      delete parsed.verified;
+      cachedAccountId = parsed.session?.id;
       const paramTheme = new URLSearchParams(window.location.search).get("theme");
       const resolvedTheme: ThemeMode =
         paramTheme === "dark" || paramTheme === "light"
@@ -274,17 +298,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!active || !healthy) return;
       setApiOnline(true);
       try {
-        const [me, publicEvs, cfg, cred] = await Promise.all([
-          fetchMe(),
+        const mePromise = fetchMe().then((me) => {
+          if (active && initialScope === studentScope.current && me && me.account.id === cachedAccountId) {
+            bindStudentAccount(me.account.id);
+            void refreshStudentCredential();
+          }
+          return me;
+        });
+        const [me, publicEvs, cfg] = await Promise.all([
+          mePromise,
           listApiEvents("public"),
           getCardanoConfigApi(),
-          getStudentCredentialApi(),
         ]);
         if (!active) return;
         if (cfg) setCardanoConfig(cfg);
-        if (cred?.state === "confirmed") {
-          setState((s) => ({ ...s, verified: true }));
-        }
 
         let ownedEvs: BackendEvent[] = [];
         let orgName = me?.account.email ?? "Organizer";
@@ -320,7 +347,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [bindStudentAccount, refreshStudentCredential]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -450,15 +477,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [apiOnline, cardanoConfig]);
 
   const loginAs = useCallback(
-    (session: UserSession, opts?: { walletId?: WalletId; verified?: boolean }) => {
+    (session: UserSession, opts?: { walletId?: WalletId }) => {
+      bindStudentAccount(null);
+      setVerifyOpen(false);
       patch((s) => ({
         session,
         guestBrowsing: false,
         wallet: opts?.walletId ? walletFromId(opts.walletId) : session.role === "scan" ? null : s.wallet,
-        verified: opts?.verified !== undefined ? opts.verified : session.role === "attendee" ? s.verified : false,
       }));
     },
-    [patch],
+    [bindStudentAccount, patch],
   );
 
   const requestEmailOtp = useCallback(async (email: string, role: Role) => {
@@ -468,6 +496,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const verifyEmailOtp = useCallback(
     async (input: { email: string; code: string; role: Role; displayName?: string; walletId?: WalletId }) => {
       const cleanEmail = input.email.trim().toLowerCase();
+      bindStudentAccount(null);
       const { account } = await verifyOtp(cleanEmail, input.code.trim(), roleToPortal(input.role));
       let name = input.displayName?.trim() || cleanEmail.split("@")[0];
 
@@ -500,19 +529,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       loginAs(
         { id: account.id, role: input.role, name, email: account.email },
-        { walletId: input.walletId, verified: input.role === "attendee" && isUniversityEmail(cleanEmail) },
+        { walletId: input.walletId },
       );
+      bindStudentAccount(account.id);
+      void refreshStudentCredential();
     },
-    [loginAs],
+    [bindStudentAccount, loginAs, refreshStudentCredential],
   );
 
   const logout = useCallback(async () => {
+    bindStudentAccount(null);
+    setVerifyOpen(false);
+    setScannerEvents([]);
+    patch({ session: null, guestBrowsing: false, wallet: null });
     if (apiOnline) {
       await logoutApi().catch(() => {});
     }
-    setScannerEvents([]);
-    patch({ session: null, guestBrowsing: false, wallet: null });
-  }, [apiOnline, patch]);
+  }, [apiOnline, bindStudentAccount, patch]);
 
   const canManageEvent = useCallback(
     (event: EventItem) => {
@@ -866,6 +899,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const studentAccountAvailable = apiOnline && !!studentAccountId && studentAccountId === state.session?.id;
   const value = useMemo<Store>(
     () => ({
       ...state,
@@ -876,14 +910,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       scannerEvents,
       walletModalOpen,
       verifyOpen,
+      studentAccountAvailable,
+      studentCredential: studentAccountAvailable ? studentCredential : null,
+      verified: studentAccountAvailable && confirmedStudentCredential(studentCredential),
+      refreshStudentCredential,
       setTheme: (theme) => patch({ theme }),
       toggleTheme: () => patch((s) => ({ theme: s.theme === "dark" ? "light" : "dark" })),
       setCurrency: (currency) => patch({ currency }),
-      setVerified: (verified) => patch({ verified }),
       loginAs,
       requestEmailOtp,
       verifyEmailOtp,
-      continueAsGuest: () => patch({ session: null, guestBrowsing: true }),
+      continueAsGuest: () => {
+        bindStudentAccount(null);
+        setVerifyOpen(false);
+        patch({ session: null, guestBrowsing: true });
+      },
       logout,
       connect,
       refreshWallet,
@@ -898,7 +939,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setWalletModalOpen(false);
       },
       openVerify: () => setVerifyOpen(true),
-      closeVerify: () => setVerifyOpen(false),
+      closeVerify: closeVerification,
       syncChainState,
       getEvent: (id) => state.events.find((e) => e.id === id),
       canManageEvent,
@@ -914,6 +955,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       keepPass,
       addEvent,
       resetDemo: () => {
+        bindStudentAccount(null);
+        setVerifyOpen(false);
         window.localStorage.removeItem(STORAGE_KEY);
         setState(DEFAULTS);
       },
@@ -926,6 +969,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       scannerEvents,
       walletModalOpen,
       verifyOpen,
+      closeVerification,
+      studentAccountAvailable,
+      studentCredential,
+      refreshStudentCredential,
+      bindStudentAccount,
       patch,
       loginAs,
       requestEmailOtp,

@@ -309,8 +309,10 @@ import type { SignedPurchaseAuthorizationV1 } from "@shared/purchase-permit.ts";
 import type { CardanoDataSignature, CardanoWalletChallenge } from "@shared/wallet-signature.ts";
 
 export type StudentCredentialStatus = {
-  state: "unissued" | "queued" | "submitted" | "confirmed" | "failed" | string;
+  state: "unverified" | "pending_registration" | "submitted" | "confirmed" | "retryable_failure" | "terminal_failure";
+  deployment?: string;
   txId?: string | null;
+  confirmedBlockHash?: string | null;
   confirmedBlockHeight?: number | null;
 };
 
@@ -332,17 +334,32 @@ export async function verifyStudentOtpApi(
   });
 }
 
-export async function getStudentCredentialApi(): Promise<StudentCredentialStatus | null> {
+export async function getStudentCredentialApi(signal?: AbortSignal): Promise<StudentCredentialStatus | null> {
   try {
-    return await apiFetch<StudentCredentialStatus>("/students/credential");
+    const deadline = AbortSignal.timeout(5000);
+    return await apiFetch<StudentCredentialStatus>("/students/credential", {
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      cache: "no-store",
+    });
   } catch {
     return null;
   }
 }
 
+export function retryStudentCredentialApi() {
+  return apiFetch<StudentCredentialStatus>("/students/credential/retry", { method: "POST", body: "{}" });
+}
+
+export type MidnightSource = {
+  sourceNetwork: string;
+  sourceGenesisHash: string;
+  sourceContractAddress: string;
+};
+
 export type ChainRegistrationStatus = {
   eventId: string;
   state: "unregistered" | "pending" | "unavailable" | "conflict" | "registered";
+  source: MidnightSource | null;
   finalizedBlock?: { height: number; hash: string } | null;
 };
 

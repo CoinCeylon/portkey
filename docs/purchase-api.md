@@ -73,6 +73,35 @@ Registration POST also returns `REGISTRATION_DISABLED` (503) or `REGISTRATION_SO
 6. Receive the signed relay authorization. After a timeout or ambiguous response, GET by permit ID. A recovered envelope has the original expiry. If GET returns `AUTHORIZATION_NOT_ISSUED`, retry submission with the same valid challenge or request a fresh one if it expired. A consumed challenge returns `WALLET_CHALLENGE_REPLAYED`. Use GET to recover that authorization.
 7. Pass the signed envelope to the Cardano builder. Require the bound buyer to sign and receive the ownership output. The Cardano policy must verify destination, event, tier, one-ticket quantity and expiry, and atomically consume the replay identity. A failed mint can retry before expiry with the same authorization. An expired authorization is terminal for this release. Do not start a new Midnight claim to work around expiry.
 
+### CLI-assisted checkout
+
+Use the persistent B5.1 application instance, its configured Midnight deployment and its existing SQLite database. The B4 database and temporary regression deployments are separate. Run these commands from the repository root on the student's machine. Use the existing dedicated loopback student proof server and the local demo fee wallet configuration.
+
+```bash
+umask 077
+student_dir="$(mktemp -d)"
+npm --prefix apps/backend --silent run student:client -- generate "$student_dir/student.secret"
+```
+
+Keep `student.secret` as a private 32-byte file with mode `0600` outside the checkout. Paste only the command's public `commitment` into **Verify university status**, complete the actual email OTP, and wait for **University pass confirmed**. Connect the funded Preprod wallet and open a purchase-ready student tier. Checkout shows the event ID, tier ID, buyer payment key hash and the confirmed deployment.
+
+```bash
+# Fill these values from the real checkout and confirmed credential.
+export PORTKEY_STUDENT_CREDENTIAL_DEPLOYMENT='<network>:<genesis-hash>:<contract-address>'
+IFS=: read -r PORTKEY_RELAY_SOURCE_NETWORK PORTKEY_RELAY_SOURCE_GENESIS_HASH PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS \
+  <<< "$PORTKEY_STUDENT_CREDENTIAL_DEPLOYMENT"
+export PORTKEY_RELAY_SOURCE_NETWORK PORTKEY_RELAY_SOURCE_GENESIS_HASH PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS
+export PORTKEY_STUDENT_PROOF_SERVER_URL=http://127.0.0.1:16300
+curl -fsS --max-time 5 "$PORTKEY_STUDENT_PROOF_SERVER_URL/version"
+event_id='<event UUID>'
+tier_id='<student tier UUID>'
+buyer_key_hash='<connected wallet payment key hash>'
+npm --prefix apps/backend --silent run student:client -- claim-managed "$student_dir/student.secret" \
+  "$PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS" "$event_id" "$tier_id" "$buyer_key_hash"
+```
+
+Set `PORTKEY_MIDNIGHT_NODE_PORT` and `PORTKEY_MIDNIGHT_INDEXER_PORT` if this application uses ports other than `19944` and `18088`. Supply `PORTKEY_MIDNIGHT_LOCAL_WALLET_SEED` for the configured local Midnight development fee wallet in the CLI environment only. The CLI checks the specified source against the node before using the private file and dedicated prover. Paste the public `permitId` into checkout. If finalization takes longer than the checkout wait, retry with the same ID. The browser waits for the finalized permit, requests CIP-30 consent using the server's exact address and payload bytes, verifies the relay authorization, and prepares the Cardano mint. [CIP-30](https://cips.cardano.org/cip/CIP-0030)
+
 ## Limits and trust boundaries
 
 | Endpoint | Per account per minute | Per connected IP per minute |

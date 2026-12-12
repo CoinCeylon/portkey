@@ -6,14 +6,14 @@ import {
   cosignStudentResaleApi,
   getCardanoRegistryApi,
   getCardanoTxStatusApi,
+  getEventChainRegistrationApi,
   getPurchaseReadinessApi,
   submitCardanoTxApi,
 } from "@/lib/api";
 import { buyPreprodResaleTx, mintPreprodTicketTx } from "@/lib/cardano/tx-builders";
-import { getOrCreateStudentSecret } from "@/lib/cardano/student-client";
 import { obtainPurchaseAuthorization } from "@/lib/cardano/purchase-authorization";
+import { publicStudentValue, requireStudentPurchaseSource } from "@/lib/cardano/student-purchase";
 import { signCip30Data } from "@/lib/cardano/wallet";
-import { deriveEventNullifierHex, derivePurchasePermitIdHex } from "@sdk/cardano/datum.ts";
 import { LOVELACE_PER_ADA, NETWORK_FEE_ADA, type Listing } from "@/lib/data";
 import { formatAda } from "@/lib/format";
 import { useStore } from "@/lib/store";
@@ -25,6 +25,7 @@ export type CheckoutItem = {
   tierId: string;
   tierName: string;
   qty: number;
+  studentOnly: boolean;
   unitLkr: number;
   listingId?: string;
   listing?: Listing;
@@ -39,16 +40,18 @@ const STEPS = [
 ];
 
 export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; onClose: () => void }) {
-  const { buy, apiOnline, cardanoConfig, wallet, syncChainState, openWalletModal } = useStore();
+  const { buy, apiOnline, cardanoConfig, wallet, syncChainState, openWalletModal, refreshStudentCredential } = useStore();
   const [step, setStep] = useState(0);
   const [done, setDone] = useState(false);
   const [txHash, setTxHash] = useState<string>("");
   const [explorerUrl, setExplorerUrl] = useState<string>("https://preprod.cexplorer.io/tx/");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [studentClaim, setStudentClaim] = useState<ReturnType<typeof requireStudentPurchaseSource> | null>(null);
+  const [publicPermit, setPublicPermit] = useState("");
   const runningRef = useRef(false);
 
   const runLiveOrPreviewCheckout = useCallback(
-    async (activeItem: CheckoutItem) => {
+    async (activeItem: CheckoutItem, submittedPermit?: string) => {
       if (runningRef.current) return;
       runningRef.current = true;
       setErrorMsg(null);
@@ -65,6 +68,9 @@ export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; on
             !wallet.wrongNetwork &&
             wallet.hasCollateral,
         );
+        if (activeItem.studentOnly && (!canRunOnChain || !wallet?.pkh)) {
+          throw new Error("Connect your funded Cardano Preprod wallet and check that the live purchase service is available.");
+        }
 
         if (canRunOnChain && cardanoConfig && cardanoConfig.relayerPkh && wallet) {
           // 1. Check resale listing on-chain OR primary registry on-chain
@@ -143,22 +149,17 @@ export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; on
                   !onChain.beaconUnit.startsWith(cardanoConfig.policyId)) {
                 throw new Error("The wallet can authorize one ticket for the configured event and Cardano policy.");
               }
-              const readiness = await getPurchaseReadinessApi(activeItem.eventId, activeItem.tierId);
-              if (!readiness.purchaseReady) {
-                throw new Error(readiness.reason ?? "Student purchase authorization is not ready for this tier yet.");
-              }
-              const nullifierHex = await deriveEventNullifierHex(
-                onChain.datum.sourceContractAddress,
-                activeItem.eventId,
-                getOrCreateStudentSecret(),
-              );
-              const permitId = await derivePurchasePermitIdHex({
-                contractAddressHex: onChain.datum.sourceContractAddress,
-                eventId: activeItem.eventId,
-                tierId: activeItem.tierId,
-                buyerPaymentKeyHash: wallet.pkh,
-                nullifierHex,
+              const [readiness, registration, credential] = await Promise.all([
+                getPurchaseReadinessApi(activeItem.eventId, activeItem.tierId),
+                getEventChainRegistrationApi(activeItem.eventId),
+                refreshStudentCredential(),
+              ]);
+              const claim = requireStudentPurchaseSource({
+                eventId: activeItem.eventId, tierId: activeItem.tierId, readiness, registration, credential, registry: onChain.datum,
               });
+              setStudentClaim(claim);
+              if (!submittedPermit) return;
+              const permitId = publicStudentValue(submittedPermit, "permit ID");
               const auth = await obtainPurchaseAuthorization({
                 permitId,
                 eventId: activeItem.eventId,
@@ -220,6 +221,7 @@ export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; on
             return;
           }
         }
+        if (activeItem.studentOnly) throw new Error("The on-chain registry or student resale is unavailable for this purchase.");
 
         // Seamless demo preview fallback when offline / unregistered seed event / preview wallet
         await new Promise((r) => setTimeout(r, 700));
@@ -244,12 +246,14 @@ export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; on
         runningRef.current = false;
       }
     },
-    [apiOnline, buy, cardanoConfig, syncChainState, wallet],
+    [apiOnline, buy, cardanoConfig, syncChainState, wallet, refreshStudentCredential],
   );
 
   useEffect(() => {
     if (!item) return;
     const t = window.setTimeout(() => {
+      setStudentClaim(null);
+      setPublicPermit("");
       void runLiveOrPreviewCheckout(item);
     }, 0);
     return () => window.clearTimeout(t);
@@ -273,6 +277,27 @@ export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; on
           </div>
           <Price lkr={subtotal} stacked className="items-end" />
         </div>
+
+        {studentClaim && wallet && !item.listingId && !done && (
+          <form className="flex flex-col gap-2 rounded-control border border-subtle bg-canvas p-3" onSubmit={(event) => {
+            event.preventDefault();
+            void runLiveOrPreviewCheckout(item, publicPermit);
+          }}>
+            <p className="type-section">Claim a permit with the student CLI</p>
+            <p className="type-body text-[13px] text-ink-secondary">Run `claim-managed` with your private student file and the public values below. Paste the returned permit ID.</p>
+            <dl className="break-all text-[12px]">
+              <dt>Event ID</dt><dd className="font-mono">{item.eventId}</dd>
+              <dt>Tier ID</dt><dd className="font-mono">{item.tierId}</dd>
+              <dt>Buyer payment key hash</dt><dd className="font-mono">{wallet.pkh}</dd>
+              <dt>Midnight deployment</dt><dd className="font-mono">{studentClaim.deployment}</dd>
+            </dl>
+            <label className="type-body flex flex-col gap-1">Public permit ID
+              <input className="h-10 rounded-control border border-subtle bg-surface px-3 font-mono" required
+                spellCheck={false} autoComplete="off" value={publicPermit} onChange={(event) => setPublicPermit(event.target.value)} />
+            </label>
+            <Button type="submit" disabled={!publicPermit.trim()}>Check permit and sign</Button>
+          </form>
+        )}
 
         {/* Collateral / Network prompt if live wallet isn't ready */}
         {wallet?.isLive && !wallet.hasCollateral && !done && (
@@ -348,7 +373,7 @@ export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; on
               <TriangleAlert size={16} className="mt-0.5 shrink-0" />
               <span className="type-body text-[13px]">{errorMsg}</span>
             </div>
-            <Button variant="outline" onClick={() => void runLiveOrPreviewCheckout(item)}>
+            <Button variant="outline" onClick={() => void runLiveOrPreviewCheckout(item, publicPermit)}>
               Retry transaction
             </Button>
           </div>
