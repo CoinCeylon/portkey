@@ -6,6 +6,8 @@ import {
   createPortkeyStudent, locatePurchasePermit, PurchaseAlreadyClaimedError, PurchasePermitSubmissionError,
   readFinalizedPurchasePermit,
 } from '../../../contracts/midnight/src/portkey.ts';
+import { loadPurchaseApiConfig } from '../src/purchase-relay-config.ts';
+import { purchaseDeployment, usesFixtureBuyer } from '../src/purchase-route.ts';
 
 function studentSecret(path: string): Buffer {
   const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -32,13 +34,25 @@ async function main() {
     }
     return;
   }
-  if ((command !== 'claim' && command !== 'locate') || !path || !address ||
+  if ((command !== 'claim' && command !== 'claim-managed' && command !== 'locate') || !path || !address ||
       !eventId || !tierId || !buyerPaymentKeyHash || extra.length) {
     throw new Error('Invalid command arguments');
   }
 
   const request = { eventId, tierId, buyerPaymentKeyHash };
   const config = localNetworkConfig();
+  if (command === 'claim-managed') {
+    const { source } = loadPurchaseApiConfig(process.env);
+    if (!source || source.sourceContractAddress !== address || usesFixtureBuyer(buyerPaymentKeyHash) ||
+        purchaseDeployment(source) !== process.env.PORTKEY_STUDENT_CREDENTIAL_DEPLOYMENT) {
+      throw new Error('Use the confirmed credential deployment, registered source and buyer wallet key hash');
+    }
+    const [genesis, network] = await Promise.all([
+      localNodeRpc(config.node, 'chain_getBlockHash', [0]).then(hash32),
+      localNodeRpc(config.node, 'system_chain'),
+    ]);
+    if (genesis !== source.sourceGenesisHash || network !== source.sourceNetwork) throw new Error('Unexpected Midnight source');
+  }
   const secret = studentSecret(path);
   try {
     const permitId = locatePurchasePermit(address, request, secret);
