@@ -3,18 +3,17 @@
 import { Check, ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  authorizePurchaseApi,
   cosignStudentResaleApi,
   getCardanoRegistryApi,
   getCardanoTxStatusApi,
   getPurchaseReadinessApi,
-  requestPurchaseChallengeApi,
   submitCardanoTxApi,
 } from "@/lib/api";
 import { buyPreprodResaleTx, mintPreprodTicketTx } from "@/lib/cardano/tx-builders";
 import { getOrCreateStudentSecret } from "@/lib/cardano/student-client";
-import { signCip8Data } from "@/lib/cardano/wallet";
-import { deriveEventNullifierHex, derivePurchasePermitIdHex, hexToBytes } from "@sdk/cardano/datum.ts";
+import { obtainPurchaseAuthorization } from "@/lib/cardano/purchase-authorization";
+import { signCip30Data } from "@/lib/cardano/wallet";
+import { deriveEventNullifierHex, derivePurchasePermitIdHex } from "@sdk/cardano/datum.ts";
 import { LOVELACE_PER_ADA, NETWORK_FEE_ADA, type Listing } from "@/lib/data";
 import { formatAda } from "@/lib/format";
 import { useStore } from "@/lib/store";
@@ -137,9 +136,13 @@ export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; on
           if (registry?.registered && registry.onChain) {
             const onChain = registry.onChain;
             const tierCfg = onChain.datum.tiers.find((t) => t.tierId === activeItem.tierId);
-            let permitProof: { permitId: string; expiresAtUnixMs: string | number; signature: string } | undefined;
+            let permitProof: { permitId: string; expiresAtUnixMs: string; signature: string } | undefined;
 
             if (tierCfg?.studentOnly) {
+              if (activeItem.qty !== 1 || !cardanoConfig.policyId || onChain.datum.eventId !== activeItem.eventId ||
+                  !onChain.beaconUnit.startsWith(cardanoConfig.policyId)) {
+                throw new Error("The wallet can authorize one ticket for the configured event and Cardano policy.");
+              }
               const readiness = await getPurchaseReadinessApi(activeItem.eventId, activeItem.tierId);
               if (!readiness.purchaseReady) {
                 throw new Error(readiness.reason ?? "Student purchase authorization is not ready for this tier yet.");
@@ -156,24 +159,25 @@ export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; on
                 buyerPaymentKeyHash: wallet.pkh,
                 nullifierHex,
               });
-              const challenge = await requestPurchaseChallengeApi(
-                activeItem.eventId,
-                activeItem.tierId,
+              const auth = await obtainPurchaseAuthorization({
                 permitId,
-                wallet.addressHex,
-              );
-              setStep(1);
-              const sig = await signCip8Data(wallet.id, wallet.addressHex, hexToBytes(challenge.messageHex));
-              const auth = await authorizePurchaseApi(activeItem.eventId, activeItem.tierId, {
-                permitId,
-                challengeId: challenge.challengeId,
-                signature: sig.signature,
-                key: sig.key,
+                eventId: activeItem.eventId,
+                tierId: activeItem.tierId,
+                buyerPaymentKeyHash: wallet.pkh,
+                quantity: 1,
+                sourceGenesisHash: onChain.datum.sourceGenesisHash,
+                sourceContractAddress: onChain.datum.sourceContractAddress,
+                destinationGenesisHash: cardanoConfig.destinationGenesisHash,
+                destinationPolicyId: cardanoConfig.policyId,
+                verificationKey: onChain.datum.relayVerificationKey,
+              }, wallet.addressHex, (address, payload) => {
+                setStep(1);
+                return signCip30Data(wallet.id, address, payload);
               });
               permitProof = {
                 permitId: auth.authorization.permitId,
-                expiresAtUnixMs: Number(auth.authorization.expiresAtUnixMs),
-                signature: auth.signatureHex,
+                expiresAtUnixMs: auth.authorization.expiresAtUnixMs,
+                signature: auth.signature,
               };
             }
 

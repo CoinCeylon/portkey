@@ -162,12 +162,16 @@ export async function signCip8Data(
   addressHex: string,
   payloadBytes: Uint8Array,
 ): Promise<{ signature: string; key: string }> {
+  const payloadHex = Array.from(payloadBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return signCip30Data(id, addressHex, payloadHex);
+}
+
+export async function signCip30Data(id: WalletId, addressHex: string, payloadHex: string) {
   const ext = getCardanoExtensions()?.[id];
   if (!ext) {
     throw new Error("Live CIP-30 wallet extension not available");
   }
   const api = await ext.enable();
-  const payloadHex = Array.from(payloadBytes, (b) => b.toString(16).padStart(2, "0")).join("");
   return api.signData(addressHex, payloadHex);
 }
 

@@ -95,7 +95,7 @@ export function setCsrfToken(token: string | null) {
   csrfTokenCache = token;
 }
 
-async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<{ data: T; status: number; retryAfterMs?: number }> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
@@ -111,8 +111,11 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     credentials: "same-origin",
   });
 
+  const retryAfter = res.headers.get("Retry-After");
+  const delay = retryAfter && (/^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now());
+  const retryAfterMs = typeof delay === "number" && Number.isFinite(delay) ? Math.max(0, delay) : undefined;
   if (res.status === 204) {
-    return undefined as T;
+    return { data: undefined as T, status: res.status, retryAfterMs };
   }
 
   const text = await res.text();
@@ -131,11 +134,15 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
       res.status,
       errObj.code ?? "API_ERROR",
       errObj.message ?? `Request failed (${res.status})`,
-      errObj.retryAfterSeconds,
+      retryAfterMs === undefined ? errObj.retryAfterSeconds : retryAfterMs / 1000,
     );
   }
 
-  return json as T;
+  return { data: json as T, status: res.status, retryAfterMs };
+}
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await apiRequest<T>(path, init)).data;
 }
 
 export async function checkBackendHealth(): Promise<boolean> {
@@ -298,7 +305,8 @@ import type {
   ChainTicketView,
   EventRegistryData,
 } from "@shared/cardano.ts";
-import type { PurchaseAuthorizationV1 } from "@shared/purchase-permit.ts";
+import type { SignedPurchaseAuthorizationV1 } from "@shared/purchase-permit.ts";
+import type { CardanoDataSignature, CardanoWalletChallenge } from "@shared/wallet-signature.ts";
 
 export type StudentCredentialStatus = {
   state: "unissued" | "queued" | "submitted" | "confirmed" | "failed" | string;
@@ -366,36 +374,54 @@ export async function getPurchaseReadinessApi(eventId: string, tierId: string): 
   return apiFetch<PurchaseReadiness>(`/events/${eventId}/tiers/${tierId}/purchase-readiness`);
 }
 
-export async function requestPurchaseChallengeApi(
+export type AuthorizedPurchase = SignedPurchaseAuthorizationV1 & { state: "authorized" };
+type PendingPurchaseCode = "PERMIT_NOT_FINALIZED" | "AUTHORIZATION_NOT_ISSUED";
+export type PurchaseApiResult<T> =
+  | { state: "ready"; data: T }
+  | { state: "pending"; code: PendingPurchaseCode; retryAfterMs?: number };
+
+async function purchaseRequest<T>(path: string, init: RequestInit): Promise<PurchaseApiResult<T>> {
+  const response = await apiRequest<{ state?: string; code?: string }>(path, init);
+  if (response.status === 200) return { state: "ready", data: response.data as T };
+  const { state, code } = response.data;
+  if (response.status === 202 && state === "pending" && (code === "PERMIT_NOT_FINALIZED" || code === "AUTHORIZATION_NOT_ISSUED")) {
+    return { state, code, retryAfterMs: response.retryAfterMs };
+  }
+  throw new ApiClientError(response.status, "INVALID_PURCHASE_RESPONSE", "Unexpected purchase API response.");
+}
+
+export function requestPurchaseChallengeApi(
   eventId: string,
   tierId: string,
   permitId: string,
   addressHex: string,
-): Promise<{ challengeId: string; messageHex: string }> {
-  return apiFetch<{ challengeId: string; messageHex: string }>(
+  signal?: AbortSignal,
+): Promise<PurchaseApiResult<CardanoWalletChallenge>> {
+  return purchaseRequest<CardanoWalletChallenge>(
     `/events/${eventId}/tiers/${tierId}/purchase-authorizations/challenge`,
     {
       method: "POST",
+      signal,
       body: JSON.stringify({ permitId, addressHex }),
     },
   );
 }
 
-export async function authorizePurchaseApi(
+export function authorizePurchaseApi(
   eventId: string,
   tierId: string,
-  input: { permitId: string; challengeId: string; signature: string; key: string },
-): Promise<{
-  state: "authorized";
-  authorization: PurchaseAuthorizationV1;
-  payloadHex: string;
-  signatureHex: string;
-  verificationKey: string;
-}> {
-  return apiFetch(`/events/${eventId}/tiers/${tierId}/purchase-authorizations`, {
+  input: { permitId: string; challengeId: string } & CardanoDataSignature,
+  signal?: AbortSignal,
+): Promise<PurchaseApiResult<AuthorizedPurchase>> {
+  return purchaseRequest<AuthorizedPurchase>(`/events/${eventId}/tiers/${tierId}/purchase-authorizations`, {
     method: "POST",
+    signal,
     body: JSON.stringify(input),
   });
+}
+
+export function recoverPurchaseApi(eventId: string, tierId: string, permitId: string, signal?: AbortSignal) {
+  return purchaseRequest<AuthorizedPurchase>(`/events/${eventId}/tiers/${tierId}/purchase-authorizations/${permitId}`, { signal });
 }
 
 export async function getCardanoConfigApi(): Promise<CardanoPublicConfig | null> {

@@ -70,7 +70,7 @@ export async function mintPreprodTicketTx(params: {
   ticketName: string;
   organizerAddress?: string;
   buyerPkh: string;
-  permit?: { permitId: string; expiresAtUnixMs: string | number; signature: string };
+  permit?: { permitId: string; expiresAtUnixMs: string; signature: string };
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string; assetId: string }> {
   const { MeshTxBuilder, SLOT_CONFIG_NETWORK, pubKeyAddress, serializeAddressObj, unixTimeToEnclosingSlot } = await import(
@@ -84,6 +84,11 @@ export async function mintPreprodTicketTx(params: {
 
   const tierCfg = params.registryUtxo.datum.tiers.find((t) => t.tierId === params.tierId);
   if (!tierCfg) throw new Error("Tier not found inside on-chain EventRegistry");
+  if (tierCfg.studentOnly !== Boolean(params.permit)) throw new Error("Student tier requires a validated purchase authorization.");
+  const expiry = params.permit ? Number(params.permit.expiresAtUnixMs) : undefined;
+  if (expiry !== undefined && (!Number.isSafeInteger(expiry) || expiry - 10_000 <= Date.now())) {
+    throw new Error("The purchase authorization expires too soon to build a transaction.");
+  }
 
   const feeUtxo = utxos.find(
     (u) =>
@@ -184,9 +189,8 @@ export async function mintPreprodTicketTx(params: {
     txBuilder.txOut(organizerBech32, [{ unit: "lovelace", quantity: String(tierCfg.priceLovelace) }]);
   }
 
-  if (tierCfg.studentOnly && params.permit) {
-    const safeExpiry = Number(params.permit.expiresAtUnixMs) - 10_000;
-    txBuilder.invalidHereafter(unixTimeToEnclosingSlot(safeExpiry, SLOT_CONFIG_NETWORK.preprod));
+  if (expiry !== undefined) {
+    txBuilder.invalidHereafter(unixTimeToEnclosingSlot(expiry - 10_000, SLOT_CONFIG_NETWORK.preprod));
   }
 
   const unsignedTx = await txBuilder.complete();

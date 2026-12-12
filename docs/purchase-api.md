@@ -46,6 +46,8 @@ curl --fail-with-body -sS -b "$jar" -H "Origin: $origin" "$tier/purchase-authori
 
 A ready response includes the event and tier IDs, `studentOnly: true`, `registrationState: "registered"`, `purchaseReady: true` and `reason: null`. The purchase-ready state is separate from catalog listing. A signed response has `state: "authorized"`, the `authorization` object from the [258-byte wire specification](purchase-permits.md#cardano-handoff), `verificationKey` as 64 lowercase hex characters, `signature` as 128 lowercase hex characters, and `finalizedBlock` with height and lowercase hash. The envelope key and block are unsigned metadata. The builder verifies with the policy's configured key. See the complete [OpenAPI example](../apps/backend/openapi.json) and [signed test vector](../tests/purchase-authorization-v1.fixture.json).
 
+The browser checks the signed bindings against the selected ticket, connected wallet and Cardano registry, and verifies the signature with the registry's configured relay key. It keeps the signed expiry as a decimal string through authorization and checks safe numeric conversion when building the Cardano transaction. Pending requests back off for up to 60 seconds per stage and honor `Retry-After` within that window. After a lost authorization response, the browser can recover the stored envelope by permit ID.
+
 | HTTP | Purchase response or error codes |
 | --- | --- |
 | 200 | The challenge endpoint returns `challengeId`, `addressHex`, `payloadHex` and numeric `expiresAtUnixMs`. Submission and recovery return the signed `authorized` envelope. |
