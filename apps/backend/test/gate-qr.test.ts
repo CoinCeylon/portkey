@@ -1,114 +1,14 @@
 import assert from 'node:assert/strict';
-import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
-import { test, type TestContext } from 'node:test';
+import { createPublicKey, verify } from 'node:crypto';
+import { test } from 'node:test';
 import { decodeGateQr, encodeGateQr, encodeGateQrSigningBytes, GATE_QR_SLOT_MS, signGateQr } from '../../../packages/sdk/gate-qr.ts';
-import type { CardanoTicketIdentity, GateQrMessageV1, GateQrValidationResult, GateSessionInfo } from '../../../packages/shared-types/gate-session.ts';
-import type { CardanoWalletChallenge } from '../../../packages/shared-types/wallet-signature.ts';
+import type { GateSessionInfo } from '../../../packages/shared-types/gate-session.ts';
 import vector from '../../../tests/gate-qr-v1.fixture.json' with { type: 'json' };
-import { hashToken } from '../src/auth.ts';
 import { createGateQrValidator } from '../src/gate-qr.ts';
 import { createGateSessions } from '../src/gate-sessions.ts';
 import { createStaff } from '../src/staff.ts';
-import type { TicketOwnershipObservation, TicketOwnershipProvider } from '../src/ticket-ownership.ts';
-import { origin, purchaseFixture, type Session } from './support/purchase-fixture.ts';
-import { syntheticWallet } from './support/wallet-proof-fixture.ts';
-
-const eventTime = Date.parse('2027-01-02T10:05:00Z');
-const holder = syntheticWallet('B7.2a holder');
-const otherHolder = syntheticWallet('B7.2a other holder');
-const route = { destinationGenesisHash: 'a1'.repeat(32), policyId: 'b2'.repeat(28) };
-const ticket = { ...route, assetNameHex: '00415aff00' };
-
-function fixtureKey(label: string) {
-  const seed = createHash('sha256').update(label, 'utf8').digest();
-  return createPrivateKey({ format: 'der', type: 'pkcs8', key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]) });
-}
-const signingKey = fixtureKey(vector.testKeyLabel);
-const wrongKey = fixtureKey('Portkey B7.2a public wrong signing key');
-const privateKey = await crypto.subtle.importKey(
-  'pkcs8', Uint8Array.from(signingKey.export({ format: 'der', type: 'pkcs8' })), 'Ed25519', false, ['sign'],
-);
-
-function signed(message: GateQrMessageV1, key = signingKey) {
-  const signature = sign(null, encodeGateQrSigningBytes(message), key).toString('hex');
-  return encodeGateQr({ ...message, signature });
-}
-
-function decode(qr: string) {
-  const payload = decodeGateQr(qr);
-  assert.ok(payload);
-  return payload;
-}
-
-type Found = Extract<TicketOwnershipObservation, { state: 'found' }>;
-
-async function fixture(t: TestContext, { student = false, enabled = true } = {}) {
-  const state = { time: eventTime, calls: 0, height: 100, hash: 'ae'.repeat(32),
-    override: undefined as TicketOwnershipProvider['readTicket'] | undefined };
-  let ownership: Omit<Found, 'observation'>;
-  const now = () => state.time;
-  function read(ticketId: Readonly<CardanoTicketIdentity>): TicketOwnershipObservation {
-    assert.deepEqual(ticketId, ticket);
-    return { ...ownership, observation: { blockHeight: state.height, blockHash: state.hash, observedAtUnixMs: now() } };
-  }
-  const provider: TicketOwnershipProvider = {
-    async readTicket(ticketId, signal) {
-      state.calls++;
-      return state.override ? state.override(ticketId, signal) : read(ticketId);
-    },
-  };
-  const gateSessions = { route, ownershipProvider: provider };
-  const app = await purchaseFixture({ now, purchases: () => ({}), gateSessions: enabled ? gateSessions : undefined });
-  t.after(() => app.close());
-  const owner = await app.signIn('qr-owner@example.test');
-  const attendee = await app.signIn('qr-attendee@example.test');
-  const scanner = await app.signIn('qr-staff@example.test');
-  const event = await app.createEvent(owner, 'QR test event');
-  const tier = event.tiers[student ? 0 : 1];
-  ownership = { state: 'found', ticket, eventId: event.id, tierId: tier.id, ownerPaymentKeyHash: holder.paymentKeyHash, status: 'admissible' };
-
-  const base = `/events/${event.id}`;
-  const scanPath = `${base}/gate-qr/validate`;
-  const tokenHash = (account: Session) => hashToken(account.cookie.split('=')[1]);
-  const userId = (account: Session) => String(app.db.prepare('SELECT user_id FROM sessions WHERE token_hash = ?').get(tokenHash(account))?.user_id);
-  function grant(account = scanner, gate: string | null = 'north', role = 'scanner', eventId = event.id) {
-    app.db.prepare(`
-      INSERT INTO event_staff (event_id, user_id, role, gate, assigned_at) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(event_id, user_id, role) DO UPDATE SET gate = excluded.gate
-    `).run(eventId, userId(account), role, gate, now());
-  }
-
-  async function activate() {
-    const issued = await app.request<CardanoWalletChallenge>('POST', `${base}/gate-sessions/challenge`, attendee, {
-      policyId: ticket.policyId, assetNameHex: ticket.assetNameHex, addressHex: holder.addressHex,
-      temporaryPublicKey: vector.temporaryPublicKeyHex,
-    });
-    assert.equal(issued.status, 200, JSON.stringify(issued.data));
-    const activated = await app.request<GateSessionInfo>('POST', `${base}/gate-sessions`, attendee, holder.signChallenge(issued.data));
-    assert.equal(activated.status, 201, JSON.stringify(activated.data));
-    return activated.data;
-  }
-  async function render(session: GateSessionInfo) {
-    const result = await signGateQr(session, privateKey, now);
-    assert.ok(result);
-    return result.qr;
-  }
-  function scan(qr: string, caller = scanner, gate: string | null = 'north') {
-    return app.request<GateQrValidationResult & { error?: { code: string } }>('POST', scanPath, caller,
-      gate === null ? { qr } : { qr, gate });
-  }
-
-  const session = enabled ? await activate() : undefined;
-  return {
-    app, state, now, read, gateSessions, owner, scanner, attendee, event, tier, base, scanPath, tokenHash, userId, grant,
-    get ownership() { return ownership; },
-    set ownership(value) { ownership = value; },
-    get session() { assert.ok(session); return session; },
-    activate, render, scan,
-    async qr() { assert.ok(session); return render(session); },
-    revokeScanner: () => app.request('DELETE', `${base}/staff/${userId(scanner)}/scanner`, owner),
-  };
-}
+import { decode, eventTime, gateQrFixture as fixture, otherHolder, privateKey, signed, ticket, wrongKey } from './support/gate-qr-fixture.ts';
+import { origin } from './support/purchase-fixture.ts';
 
 test('Python fixture matches the exact canonical bytes and verifies independently with Node Ed25519', () => {
   const payload = decode(vector.qr);

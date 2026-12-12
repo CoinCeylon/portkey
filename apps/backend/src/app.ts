@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createAuth } from './auth.ts';
 import { emailSchema } from './config.ts';
 import { createEvents, createEventSchema, eventListSchema, gateSchema, organiserSchema, patchEventSchema, uuid } from './events.ts';
+import { createGateCheckIns, mountGateCheckIns } from './gate-checkins.ts';
 import { createGateQrValidator, mountGateQr } from './gate-qr.ts';
 import { createGateSessions, mountGateSessions, type GateSessionOptions } from './gate-sessions.ts';
 import { ApiError, errorHandler, jsonRequired, originPolicy, parse, requestLogging, securityHeaders, type LogEntry } from './http.ts';
@@ -155,7 +156,9 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
   mountPurchases(api, db, auth, purchases, now);
   const sessions = createGateSessions(db, now, gateSessions);
   mountGateSessions(api, auth, sessions);
-  mountGateQr(api, auth, createGateQrValidator(sessions, staff, now));
+  const gateQr = createGateQrValidator(sessions, staff, now);
+  mountGateQr(api, auth, gateQr);
+  mountGateCheckIns(api, auth, createGateCheckIns(db, staff, gateQr));
   app.use('/api/v1', api);
   app.use((_req, _res) => { throw new ApiError(404, 'NOT_FOUND', 'Route is unavailable'); });
   app.use(errorHandler);

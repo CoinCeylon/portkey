@@ -2489,6 +2489,228 @@
           }
         }
       }
+    },
+    "/events/{eventId}/check-ins": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        }
+      ],
+      "post": {
+        "summary": "Reserve one ticket for Cardano redemption",
+        "description": "Checks the scanned QR, current scanner permissions and fresh Cardano ownership. Atomically reserves one canonical ticket pending redemption. Limits are 30 requests per account and 180 per connected IP per minute.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GateQrValidationRequest"
+              },
+              "example": {
+                "qr": "[\"portkey:gate-qr\",1,\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"00415aff00\",\"a18cf5b5-3a7d-4006-a09f-e66174cec635\",59962810,1798884330000,\"96d29d8ad41f0d4527e41abadf5ec0c526182d65cee8a1898cdb36a297d60bf1e4175ea64bbe2115b14d742742c4591a001a6e0761480bc545e4e6c79bd1ac09\"]",
+                "gate": "north"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Local reservation awaiting authoritative redemption.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateCheckIn"
+                },
+                "example": {
+                  "state": "pending_redemption",
+                  "checkInId": "7373737373737373737373737373737373737373737373737373737373737373",
+                  "eventId": "a18cf5b5-3a7d-4006-a09f-e66174cec635",
+                  "tierId": "611d0d97-91ea-4e49-9825-b1cd-7513615ddaad",
+                  "gate": "north",
+                  "createdAtUnixMs": 1798884300000
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request, invalid QR encoding or expiry outside the allowed lifetime.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "Invalid signature, forbidden Origin or CSRF, or missing scanner or gate permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The authoritative provider did not find the ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ticket already has a reservation, or a current QR, session or ticket check failed. Duplicate details are limited to the caller’s event and gate scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/GateCheckInConflict"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The QR has reached its exclusive expiry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "description": "Cardano ownership is unavailable, its observation is stale, or its response is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/check-ins/{checkInId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        },
+        {
+          "in": "path",
+          "name": "checkInId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read local check-in status",
+        "description": "Requires current scanner or event-owner access to the recorded event and gate. Status is independent of the attendee gate session. Limits are 60 requests per account and 300 per connected IP per minute.",
+        "security": [
+          {
+            "DevelopmentSession": []
+          },
+          {
+            "SecureSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current local reservation state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateCheckIn"
+                },
+                "example": {
+                  "state": "pending_redemption",
+                  "checkInId": "7373737373737373737373737373737373737373737373737373737373737373",
+                  "eventId": "a18cf5b5-3a7d-4006-a09f-e66174cec635",
+                  "tierId": "611d0d97-91ea-4e49-9825-b1cd-7513615ddaad",
+                  "gate": "north",
+                  "createdAtUnixMs": 1798884300000
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Reservation is missing or outside the event or gate scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3988,6 +4210,60 @@
         "properties": {
           "state": {
             "const": "verified_not_admitted"
+          }
+        }
+      },
+      "GateCheckIn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "checkInId",
+          "eventId",
+          "tierId",
+          "gate",
+          "createdAtUnixMs"
+        ],
+        "properties": {
+          "state": {
+            "const": "pending_redemption"
+          },
+          "checkInId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "eventId": {
+            "$ref": "#/components/parameters/PurchaseEventId/schema"
+          },
+          "tierId": {
+            "$ref": "#/components/parameters/PurchaseTierId/schema"
+          },
+          "gate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "createdAtUnixMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "GateCheckInConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "const": "reservation_exists"
+          },
+          "reservation": {
+            "$ref": "#/components/schemas/GateCheckIn"
           }
         }
       },

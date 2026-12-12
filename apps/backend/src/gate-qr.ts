@@ -10,7 +10,7 @@ import { ApiError, jsonRequired, parse } from './http.ts';
 import type { createStaff } from './staff.ts';
 import { requireFreshOwnership, requireOwnershipAtLeast } from './ticket-ownership.ts';
 
-const validationInput = z.strictObject({ qr: z.string().min(1).max(GATE_QR_MAX_BYTES), gate: gateSchema.optional() });
+export const gateQrScanInput = z.strictObject({ qr: z.string().min(1).max(GATE_QR_MAX_BYTES), gate: gateSchema.optional() });
 
 function requireQrTime(qr: GateQrPayloadV1, now: number) {
   const startsAt = qr.timeSlot * GATE_QR_SLOT_MS;
@@ -66,7 +66,7 @@ export function createGateQrValidator(sessions: ReturnType<typeof createGateSess
         throw new ApiError(409, 'GATE_TICKET_OWNER_CHANGED', 'Cardano ticket ownership changed after gate session activation');
       }
 
-      // The future admission operation can reuse this synchronous check inside its write transaction.
+      // The check-in operation runs this again inside its write transaction.
       const recheckLocal = () => {
         if (requireScannerId() !== scannerId) throw new ApiError(403, 'SCANNER_FORBIDDEN', 'Scanning access is unavailable');
         requireAccess();
@@ -79,11 +79,12 @@ export function createGateQrValidator(sessions: ReturnType<typeof createGateSess
         requireQrTime(qr, time);
         requireBindings(qr, current, time);
         requireFreshOwnership(reading.observation, time);
+        return time;
       };
       recheckLocal();
       return {
         ticket: { ...session.ticket }, eventId, tierId: session.tierId, gateSessionId: session.gateSessionId,
-        observation: { ...reading.observation }, recheckLocal,
+        scannerId, ownerPaymentKeyHash: session.ownerPaymentKeyHash, observation: { ...reading.observation }, recheckLocal,
       };
     },
   };
@@ -94,7 +95,7 @@ export function mountGateQr(api: Router, auth: ReturnType<typeof createAuth>, va
     const identity = auth.requireIdentity(req, true);
     auth.limitRequests('gate-qr-validate', identity, req.socket.remoteAddress ?? 'unknown', 60, 300, 'GATE_QR_RATE_LIMITED');
     const eventId = parse(uuid, req.params.eventId);
-    const { gate, qr } = parse(validationInput, req.body);
+    const { gate, qr } = parse(gateQrScanInput, req.body);
     await validator.validate(eventId, gate, qr, () => auth.requireIdentity(req, true).id);
     res.json({ state: 'verified_not_admitted' } satisfies GateQrValidationResult);
   });

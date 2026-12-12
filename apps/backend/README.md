@@ -40,7 +40,7 @@ See the [purchase API runbook](../../docs/purchase-api.md) for owner registratio
 
 ## Wallet-authorized gate sessions
 
-See the [gate session runbook](../../docs/gate-sessions.md) for ticket identity, wallet consent, expiry, and the Cardano provider handoff. The [signed QR runbook](../../docs/gate-qr.md) covers the browser signing SDK and scanner validation. Gate challenge creation, activation, and QR validation require an authoritative Cardano ticket ownership provider. QR validation reports `verified_not_admitted`.
+See the [gate session runbook](../../docs/gate-sessions.md) for ticket identity, wallet consent, expiry, and the Cardano provider handoff. The [signed QR runbook](../../docs/gate-qr.md) covers the browser signing SDK and scanner validation. Gate challenge creation, activation, and QR validation require an authoritative Cardano ticket ownership provider. QR validation reports `verified_not_admitted`. See the [check-in runbook](../../docs/gate-checkins.md) for durable `pending_redemption` reservations, duplicate recovery and the Cardano handoff.
 
 ## Modules and database
 
@@ -54,6 +54,7 @@ See the [gate session runbook](../../docs/gate-sessions.md) for ticket identity,
 | `src/staff.ts` | Invitations, assignments, revocation, and scanner access |
 | `src/gate-sessions.ts` and `src/ticket-ownership.ts` | Wallet-authorized gate sessions and the Cardano ownership provider contract |
 | `src/gate-qr.ts` | Temporary-key signature, scanner assignment, session and live ticket validation |
+| `src/gate-checkins.ts` | Atomic ticket reservations and event- and gate-scoped status |
 | `src/student-eligibility.ts` and `src/student-issuance.ts` | Student OTP, credential reservation, and durable issuance reconciliation |
 | `test/backend.test.ts` | HTTP integration tests using synthetic accounts |
 
@@ -64,6 +65,7 @@ See the [gate session runbook](../../docs/gate-sessions.md) for ticket identity,
 | `otp_challenges`, `rate_limits`, `sessions` | Keyed OTP digests and attempt counts, scoped quota buckets, and hashed session tokens |
 | `wallet_challenges` | Short-lived session bindings, exact wallet consent payloads, attempt counts and consumption state |
 | `gate_sessions` | Ticket and temporary public key binding, originating login, expiry, revocation and observed ownership point |
+| `gate_checkins` | Durable pending-redemption reservations keyed by canonical Cardano ticket identity |
 | `events`, `ticket_tiers` | Owner, schedule, visibility, policy, and ordered lovelace-priced tiers |
 | `event_staff`, `invitations` | Event and optional gate assignments, recipient-bound invitation digests, and invitation lifecycle |
 
