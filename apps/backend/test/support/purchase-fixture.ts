@@ -37,9 +37,10 @@ export async function purchaseFixture(options: {
   const base = `http://127.0.0.1:${address.port}/api/v1`;
 
   async function request<T = { error?: { code: string }; state?: string; code?: string }>(
-    method: string, path: string, session?: Session, body?: object, requestOrigin = origin,
+    method: string, path: string, session?: Session, body?: object, requestOrigin = origin, extraHeaders?: HeadersInit,
   ) {
-    const headers = new Headers({ Origin: requestOrigin });
+    const headers = new Headers(extraHeaders);
+    headers.set('Origin', requestOrigin);
     if (body) headers.set('Content-Type', 'application/json');
     if (session) {
       headers.set('Cookie', session.cookie);

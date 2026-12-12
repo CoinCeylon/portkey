@@ -3,7 +3,7 @@
   "info": {
     "title": "Portkey Backend API",
     "version": "0.1.0",
-    "description": "Shared email identity, organiser drafts, event-scoped staff authorisation, and optional local Midnight student eligibility. Errors include a request ID. Browser clients send credentials and the exact frontend Origin. Authenticated purchase authorization uses finalized Midnight state."
+    "description": "Shared email identity, organiser drafts, event-scoped staff authorisation, and optional local Midnight student eligibility. Errors include a request ID. Browser clients send credentials and the exact frontend Origin. Authenticated purchase authorization requires session-bound Cardano wallet consent and finalized Midnight state."
   },
   "servers": [
     {
@@ -1726,7 +1726,7 @@
       ],
       "post": {
         "summary": "Authorize a finalized Midnight purchase permit",
-        "description": "Event and tier must match the finalized permit. The only request field is the public permit ID. The operator must pin the route before issuance. An expired authorization is retained without renewal. Known demo buyers and routes are rejected by managed purchases.",
+        "description": "Requires a valid CIP-30 wallet signature for a server challenge from the same session and purchase. Rechecks the authoritative finalized permit before consuming the challenge and issuing or returning the same authorization. Limits are 20 requests per account and 120 per connected IP per minute.",
         "security": [
           {
             "DevelopmentSession": [],
@@ -1754,10 +1754,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PurchasePermitSubmission"
-              },
-              "example": {
-                "permitId": "0caae3833a8d2439e0506b767fbc2a0947e024d16f8e9b586da442774f0d6187"
+                "$ref": "#/components/schemas/PurchaseAuthorizationSubmission"
               }
             }
           }
@@ -1776,16 +1773,44 @@
             "$ref": "#/components/responses/Unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "Origin or CSRF rejected, wallet proof invalid or challenge bound to a different session or operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "Challenge replay, unavailable event tier, permit mismatch or known test fixture input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "410": {
-            "$ref": "#/components/responses/ExpiredPurchaseAuthorization"
+            "description": "The application challenge or the existing purchase authorization expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ExpiredPurchaseAuthorization"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/TooLarge"
@@ -1793,11 +1818,146 @@
           "415": {
             "$ref": "#/components/responses/JsonRequired"
           },
+          "429": {
+            "description": "Purchase quota reached or the challenge exhausted its five proof attempts. Quota responses include Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
           "500": {
             "$ref": "#/components/responses/Internal"
           },
           "503": {
             "$ref": "#/components/responses/UnavailablePurchaseAuthorization"
+          }
+        }
+      }
+    },
+    "/events/{eventId}/tiers/{tierId}/purchase-authorizations/challenge": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        },
+        {
+          "$ref": "#/components/parameters/PurchaseTierId"
+        }
+      ],
+      "post": {
+        "summary": "Request a wallet consent challenge for a finalized Midnight permit",
+        "description": "Requires a ready tier and a payment address matching the finalized permit buyer. Creates a five-minute challenge tied to the current session. Limits are 15 requests per account and 120 per connected IP per minute.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchaseChallengeSubmission"
+              },
+              "example": {
+                "permitId": "0caae3833a8d2439e0506b767fbc2a0947e024d16f8e9b586da442774f0d6187",
+                "addressHex": "6012c7cb6570a3556ce75cb12b9edbeb8014cde2dd6f32bcf91bcf1986"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pass addressHex and payloadHex directly to CIP-30 signData(). No authorization has been issued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletChallenge"
+                }
+              }
+            }
+          },
+          "202": {
+            "$ref": "#/components/responses/PendingPurchaseAuthorization"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "Origin or CSRF rejected, or the address has an unsupported format or a different payment key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "description": "Wallet challenge capacity, purchase configuration or finalized Midnight data is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnavailablePurchaseAuthorization"
+                    }
+                  ]
+                }
+              }
+            }
           }
         }
       }
@@ -1816,7 +1976,7 @@
       ],
       "get": {
         "summary": "Recover an issued purchase authorization",
-        "description": "Requires a session. Rechecks finality and can return a persisted signature. This operation cannot issue a new authorization.",
+        "description": "Requires a session. Rechecks finality and can return a persisted buyer-bound signature. Recovery cannot issue or renew an authorization. Limits are 30 requests per account and 180 per connected IP per minute.",
         "security": [
           {
             "DevelopmentSession": []
@@ -1849,6 +2009,9 @@
           },
           "410": {
             "$ref": "#/components/responses/ExpiredPurchaseAuthorization"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
           },
           "500": {
             "$ref": "#/components/responses/Internal"
@@ -3097,11 +3260,12 @@
           }
         }
       },
-      "PurchasePermitSubmission": {
+      "PurchaseChallengeSubmission": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "permitId"
+          "permitId",
+          "addressHex"
         ],
         "properties": {
           "permitId": {
@@ -3109,6 +3273,90 @@
             "minLength": 64,
             "maxLength": 64,
             "pattern": "^[0-9a-f]+$"
+          },
+          "addressHex": {
+            "type": "string",
+            "minLength": 58,
+            "maxLength": 114,
+            "pattern": "^(?:[0-9a-f]{58}|[0-9a-f]{114})$",
+            "description": "Canonical raw lowercase hex for a supported Shelley testnet payment-key address."
+          }
+        }
+      },
+      "PurchaseAuthorizationSubmission": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "permitId",
+          "challengeId",
+          "signature",
+          "key"
+        ],
+        "properties": {
+          "permitId": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$"
+          },
+          "challengeId": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "description": "Random 32-byte challenge nonce and identifier."
+          },
+          "signature": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 10240,
+            "pattern": "^(?:[0-9A-Fa-f]{2})+$",
+            "description": "Hex-encoded wallet COSE_Sign1."
+          },
+          "key": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 1024,
+            "pattern": "^(?:[0-9A-Fa-f]{2})+$",
+            "description": "Hex-encoded wallet COSE_Key."
+          }
+        }
+      },
+      "WalletChallenge": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "challengeId",
+          "addressHex",
+          "payloadHex",
+          "expiresAtUnixMs"
+        ],
+        "properties": {
+          "challengeId": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "description": "Random 32-byte challenge nonce and identifier."
+          },
+          "addressHex": {
+            "type": "string",
+            "minLength": 58,
+            "maxLength": 114,
+            "pattern": "^(?:[0-9a-f]{58}|[0-9a-f]{114})$",
+            "description": "Canonical raw lowercase hex for a supported Shelley testnet payment-key address."
+          },
+          "payloadHex": {
+            "type": "string",
+            "minLength": 58,
+            "maxLength": 8192,
+            "pattern": "^(?:[0-9a-f]{2})+$",
+            "description": "Exact UTF-8 challenge bytes in lowercase hex. Sign them without transformation."
+          },
+          "expiresAtUnixMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Exclusive expiry in Unix milliseconds."
           }
         }
       },

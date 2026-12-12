@@ -1,4 +1,4 @@
-# B7.1a Cardano wallet verification
+# Cardano wallet verification
 
 `verifyCardanoWalletSignature` in [wallet-signature.ts](../apps/backend/src/wallet-signature.ts) is a synchronous, stateless verifier for CIP-30 `signData()`. It uses CIP-8 COSE framing. The purchase relay continues to use raw Ed25519 over its separate 258-byte authorization message. [CIP-8](https://cips.cardano.org/cip/CIP-0008) · [CIP-30](https://cips.cardano.org/cip/CIP-0030) · [Relay wire format](purchase-permits.md#cardano-handoff)
 
@@ -24,7 +24,7 @@ The [address parser](../apps/backend/src/cardano-address.ts) reads the high nibb
 | 2 | 57 | Key hash | Stake script hash |
 | 6 | 29 | Key hash | None |
 
-Mainnet and reserved network tags, reward addresses, script payment credentials, pointer addresses and Byron addresses return `null`. The testnet tag is shared by Preview, Preprod and other testnets. B7.1b challenges must bind the configured Cardano destination identity separately.
+Mainnet and reserved network tags, reward addresses, script payment credentials, pointer addresses and Byron addresses return `null`. The testnet tag is shared by Preview, Preprod and other testnets. Portkey challenges bind the configured Cardano destination identity separately.
 
 ## Verification profile
 
@@ -53,14 +53,20 @@ npm --prefix apps/backend run typecheck
 npm --prefix apps/backend run typecheck:students:devnet
 ```
 
-## Frontend and B7.1b handoff
+## Server-issued wallet challenges
 
-Use the future server-issued challenge's raw payment address and payload hex with the enabled CIP-30 wallet. Send the wallet response with the challenge identifier to that operation's verification endpoint once it exists.
+The [wallet challenge module](../apps/backend/src/wallet-challenges.ts) stores the exact UTF-8 JSON bytes as a SQLite BLOB. The version 1 envelope contains the domain `portkey:wallet-challenge`, version, operation purpose, 32-byte random nonce, creation and expiry in Unix milliseconds, wallet address, payment key hash, destination genesis, and an operation context with lexicographically sorted field names. The nonce also serves as the challenge ID. The purchase context contains the finalized permit ID, version, source genesis and contract, event, tier, quantity, destination policy and pinned relay verification key. Payloads are longer than a 28-byte CIP-8 payload digest.
+
+Each nonce is associated in SQLite with the originating session hash. The server verifies the session's account and current validity at issuance, verification and consumption. Payloads contain public purchase bindings and omit institutional email, session tokens and authentication keys. The five-minute challenge expires at its recorded Unix millisecond timestamp and can succeed once. The purchase transaction rechecks the current binding and marks the nonce consumed while saving or returning the authorization. Verification does not permanently link a wallet to a user account.
+
+## Frontend handoff
+
+Use the same authenticated session and CSRF configuration for both POSTs. With the finalized permit, post `{ permitId, addressHex }` to the [purchase challenge endpoint](purchase-api.md#student-purchase-sequence), then sign the exact response bytes.
 
 ```ts
-const { addressHex, payloadHex, challengeId } = serverChallenge;
-const proof = await walletApi.signData(addressHex, payloadHex);
-const response = { challengeId, signature: proof.signature, key: proof.key };
+const { challengeId, addressHex, payloadHex } = serverChallenge;
+const { signature, key } = await walletApi.signData(addressHex, payloadHex);
+const submission = { permitId, challengeId, signature, key };
 ```
 
-B7.1b must bind the challenge to its operation, unpredictable nonce, expiry, authenticated session, and destination context. Use those complete structured bytes as the expected message. A challenge longer than 28 bytes also distinguishes it from a CIP-8 digest when the unsigned hash marker has been altered. For purchases, obtain the expected payment key hash from finalized permit data before starting the authorization expiry. For gate sessions, include the proposed temporary public key in the signed challenge. Consume the nonce atomically with the authorized action and expose a generic invalid-proof error. A valid proof establishes control of a payment key for the supplied message. Ticket NFT ownership needs a separate Cardano ownership provider and an authoritative ownership check.
+POST the submission to the purchase authorization endpoint and hand the signed relay envelope to the transaction builder. Use GET by permit ID after a lost response. The challenge proves payment key control for this operation. Ticket NFT ownership requires a separate Cardano ownership provider. Gate-session activation can reuse the challenge module with its own purpose and the proposed temporary public key in the operation context.
