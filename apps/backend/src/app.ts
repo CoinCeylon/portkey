@@ -6,6 +6,7 @@ import { emailSchema } from './config.ts';
 import { createEvents, createEventSchema, eventListSchema, gateSchema, organiserSchema, patchEventSchema, uuid } from './events.ts';
 import { ApiError, errorHandler, jsonRequired, originPolicy, parse, requestLogging, securityHeaders, type LogEntry } from './http.ts';
 import type { Mailer } from './mail.ts';
+import { mountCardanoRoutes, type CardanoServiceOptions } from './cardano/routes.ts';
 import { mountPurchases, type PurchaseApiOptions } from './purchases.ts';
 import { credentialRetryRequest, createStudentEligibility, studentChallengeRequest, studentChallengeVerification,
   type StudentEligibilityOptions } from './student-eligibility.ts';
@@ -24,12 +25,14 @@ export type AppOptions = {
   secureCookies: boolean;
   studentEligibility?: StudentEligibilityOptions;
   purchases?: PurchaseApiOptions;
+  cardano?: CardanoServiceOptions;
+  env?: NodeJS.ProcessEnv;
   now?: () => number;
   log?: (entry: LogEntry) => void;
 };
 
-export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, studentEligibility, purchases = {}, now = Date.now,
-  log = (entry) => console.info(JSON.stringify(entry)) }: AppOptions) {
+export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, studentEligibility, purchases = {},
+  cardano, env = process.env, now = Date.now, log = (entry) => console.info(JSON.stringify(entry)) }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.use(requestLogging(log), securityHeaders(secureCookies), originPolicy(frontendOrigin));
@@ -150,6 +153,7 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
   });
 
   mountPurchases(api, db, auth, purchases, now);
+  mountCardanoRoutes(api, db, auth, staff, cardano, env, now);
   app.use('/api/v1', api);
   app.use((_req, _res) => { throw new ApiError(404, 'NOT_FOUND', 'Route is unavailable'); });
   app.use(errorHandler);

@@ -5,6 +5,7 @@ import { loadConfig } from './config.ts';
 import { openDatabase } from './db.ts';
 import { connectSmtp } from './mail.ts';
 import { prepareBlockchainServices } from './blockchain-services.ts';
+import { prepareCardanoService } from './cardano/routes.ts';
 import { createStudentIssuance } from './student-issuance.ts';
 
 async function start() {
@@ -28,8 +29,9 @@ async function start() {
   try {
     const log = (event: string) => console.error(JSON.stringify({ event }));
     blockchain = await prepareBlockchainServices(db, config, process.env, log);
+    const cardano = await prepareCardanoService(process.env, log);
     const app = createApp({
-      ...config, db, mailer, studentEligibility: blockchain.studentEligibility, purchases: blockchain.purchases,
+      ...config, db, mailer, studentEligibility: blockchain.studentEligibility, purchases: blockchain.purchases, cardano,
     });
     if (blockchain.studentIssuer) {
       stopWorker = createStudentIssuance(db, blockchain.studentIssuer).start(() => log('student_issuance_worker_failed'));
