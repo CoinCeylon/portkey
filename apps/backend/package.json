@@ -18,7 +18,8 @@
     "event:register": "node --env-file-if-exists=.env scripts/register-event.ts",
     "test:purchases:devnet": "node --test test/integration/purchases.devnet.ts",
     "student:client": "node scripts/credential-client.ts",
-    "student:provision:devnet": "node --env-file-if-exists=.env scripts/provision-student-devnet.ts"
+    "student:provision:devnet": "node --env-file-if-exists=.env scripts/provision-student-devnet.ts",
+    "cardano:generate-relayer": "node scripts/generate-cardano-relayer.ts"
   },
   "dependencies": {
     "@meshsdk/core": "2.0.1",

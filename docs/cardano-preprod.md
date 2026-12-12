@@ -1,0 +1,81 @@
+# Portkey Cardano Preprod Runbook
+
+Portkey uses **Cardano Preprod (`networkId = 0`)** with a unified Plutus V3 CIP-68 validator (`contracts/cardano/validators/portkey_ticket.ak`) paired with the Midnight eligibility/permit backend in `apps/backend/` and CIP-30 wallets (`Lace`, `Eternl`, `1AM`) in `web/`.
+
+## Architecture Summary
+
+- **Parameterized Plutus V3 Validator (`portkey_ticket.ak`)**:
+  - Parameters: `(platform_relayer_pkh: VerificationKeyHash, destination_genesis_hash: ByteArray)`.
+  - Compiling once yields a stable `policyId == own_script_hash` and `addr_test1...` script address (`packages/sdk/cardano/blueprint.ts`).
+  - **CIP-68 Tokens**:
+    - Registry Beacon: `"reg1" + take(blake2b_256(event_id), 28)` carrying `EventRegistry` (Constructor 1).
+    - Reference NFT `(100)`: `000643b0 + suffix` carrying `TicketRef` (Constructor 0: CIP-68 metadata, version `1`, `TicketState` extra).
+    - User NFT `(222)`: `000de140 + suffix` held in attendee's wallet (or locked in escrow alongside `(100)` while `Listed`).
+  - **Invariants Enforced On-Chain**:
+    - Exact 258-byte `SignedPurchaseAuthorizationV1` reconstruction and `verify_ed25519_signature` + `interval.is_entirely_before(validity_range, expires_at_unix_ms)` + `consumed_permits` replay list on `student_only` mints.
+    - Non-interactive resale escrow (`List` requires holding both `(100)` + `(222)`, enforces `ask_price * 10000 <= face_value * max_resale_bps`).
+    - Royalty enforcement on `BuyResale` with a `1_000_000` lovelace (1 tADA) protocol floor when `royalty_bps > 0`.
+    - `BuyResale` on `student_only` tickets requires `platform_relayer_pkh` co-signature (`/api/v1/cardano/resale/cosign`).
+    - Single-script-input anti-double-satisfaction guard on every `spend`.
+    - `Redeem` permanently flips `Active -> Redeemed` via `organizer_pkh` or `platform_relayer_pkh`.
+
+## 1. Configure Cardano Preprod Environment
+
+1. Generate a fresh Preprod relayer mnemonic & derived `policyId`:
+   ```bash
+   cd apps/backend
+   npm run cardano:generate-relayer
+   ```
+2. Fund the printed `addr_test1...` relayer address with test ADA from the [Cardano Preprod Faucet](https://docs.cardano.org/cardano-testnets/tools/faucet/).
+3. Populate `apps/backend/.env` (never commit `.env`):
+   ```env
+   BLOCKFROST_PROJECT_ID=preprod_your_project_id
+   CARDANO_RELAYER_MNEMONIC="your twenty four words..."
+   CARDANO_RELAYER_PKH=<56-hex-relayer-pkh>
+   PORTKEY_RELAY_DESTINATION_GENESIS_HASH=d4b8de7a11d929a323373cbab6c1a9bdc931beffff11db111cf9d57356ee1937
+   PORTKEY_RELAY_DESTINATION_POLICY_ID=<56-hex-policy-id>
+   CARDANO_EXPLORER_BASE_URL=https://preprod.cexplorer.io
+   CARDANO_REFERENCE_LKR_PER_ADA=200
+   ```
+   *(If using Demeter Blockfrost-compatible URL, set `BLOCKFROST_URL=...` instead of `BLOCKFROST_PROJECT_ID`.)*
+
+## 2. Verification Commands
+
+```bash
+# 1. Aiken Plutus V3 contract checks & build
+cd contracts/cardano && aiken check && aiken build
+
+# 2. Backend TypeScript & test suite
+cd apps/backend && npm run typecheck
+cd apps/backend && node --test test/cardano.test.ts test/backend.test.ts test/purchases.test.ts test/wallet-challenges.test.ts test/wallet-signature.test.ts test/student-eligibility.test.ts
+
+# 3. Frontend TypeScript, ESLint, & Next.js production build
+cd web && npx tsc --noEmit && npm run lint && npm run build
+```
+
+## 3. Start Backend + Frontend
+
+```bash
+# Terminal 1: Backend API
+cd apps/backend && npm start
+
+# Terminal 2: Next.js Web App
+cd web && npm run dev
+```
+
+## 4. End-to-End Demo Verification Flow
+
+1. **Host Registers Event (`/host` -> `/host/new` -> `/host/events/[id]`)**:
+   - Create an event, click **Register on-chain** in Manage Event to submit `EventRegistry` to Preprod (and queue Midnight registration when enabled).
+2. **Verify University Email (`VerifyDrawer`)**:
+   - Generate local 32-byte student secret commitment (`portkey:student:v1`) and verify OTP via `/api/v1/students/verification/*`.
+3. **Mint Student Ticket (`/events/[id]`)**:
+   - Connect `Lace`, `Eternl`, or `1AM` on **Preprod** (`networkId = 0`; ensure 5 tADA collateral is set).
+   - Purchase a student-only ticket: Midnight authorization + Cardano `MintTicket` Preprod tx -> inspect tx on `preprod.cexplorer.io`.
+   - Attempting a second student ticket or non-student resale buy is blocked.
+4. **Capped Resale (`/passes` -> `Resell` -> `/events/[id]` Resale tab)**:
+   - Slider enforces `max_resale_bps` cap (e.g., 105%). List on Preprod -> `(100)+(222)` lock into escrow.
+   - Purchase resale -> verifies organizer royalty payout (1 tADA floor minimum) + seller proceeds; `student_only` resales co-sign via `/api/v1/cardano/resale/cosign`.
+5. **Rotating Gate QR & On-Chain Redemption (`/passes` `Show QR` -> `/scan`)**:
+   - **Activate QR** signs one-time 15m CIP-8 delegation + acquires WakeLock + rotates 30s Ed25519 QR inside `#FFFFFF` quiet zone.
+   - `/scan` validates via `POST /api/v1/gate/scan`, locks SQLite immediately (`Valid` <1s), enqueues background Preprod `Redeem`, transitions `Syncing` -> `Redeemed · Synced` with `preprod.cexplorer.io` link, and blocks replay/expired scans.
