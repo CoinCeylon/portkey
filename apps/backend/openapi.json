@@ -2352,6 +2352,143 @@
           }
         }
       }
+    },
+    "/events/{eventId}/gate-qr/validate": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        }
+      ],
+      "post": {
+        "summary": "Verify a signed rotating gate QR",
+        "description": "Requires current scanner or event-owner permission. Restricted scanners must explicitly supply their assigned gate. Checks current Cardano ownership and local session and QR validity. Limits are 60 requests per account and 300 per connected IP per minute.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GateQrValidationRequest"
+              },
+              "example": {
+                "qr": "[\"portkey:gate-qr\",1,\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"00415aff00\",\"a18cf5b5-3a7d-4006-a09f-e66174cec635\",59962810,1798884330000,\"96d29d8ad41f0d4527e41abadf5ec0c526182d65cee8a1898cdb36a297d60bf1e4175ea64bbe2115b14d742742c4591a001a6e0761480bc545e4e6c79bd1ac09\"]",
+                "gate": "north"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "QR verified for the current ownership and scanner context. Admission has not been granted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateQrValidationResult"
+                },
+                "example": {
+                  "state": "verified_not_admitted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request, invalid QR encoding or expiry outside the allowed lifetime.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "Invalid signature, forbidden Origin or CSRF, or missing scanner or gate permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The authoritative provider did not find the ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Future QR, inactive session, mismatched scope, changed owner or ineligible ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The QR has reached its exclusive expiry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "description": "Cardano ownership is unavailable, its observation is stale, or its response is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3817,6 +3954,40 @@
               "expired",
               "invalidated"
             ]
+          }
+        }
+      },
+      "GateQrValidationRequest": {
+        "type": "object",
+        "required": [
+          "qr"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "qr": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[ -~]+$",
+            "description": "Exact canonical ASCII JSON array text from the scanned version 1 QR."
+          },
+          "gate": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Required for gate-restricted staff. Use the assigned gate slug."
+          }
+        }
+      },
+      "GateQrValidationResult": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "const": "verified_not_admitted"
           }
         }
       },

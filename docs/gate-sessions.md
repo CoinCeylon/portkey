@@ -110,20 +110,9 @@ const challenge = await post<CardanoWalletChallenge>(`${base}/challenge`, {
 });
 const { signature, key } = await walletApi.signData(challenge.addressHex, challenge.payloadHex);
 const gateSession = await post<GateSessionInfo>(base, { challengeId: challenge.challengeId, signature, key });
-// Keep keys.privateKey client-side for B7.2a.
+// Keep keys.privateKey client-side for the signed gate QR.
 ```
 
-## B7.2a handoff
+## Signed QR handoff
 
-The [shared types](../packages/shared-types/gate-session.ts) define session information and a proposed version 1 rotating QR payload. The intended signing bytes are UTF-8 JSON with no added whitespace and this fixed array order.
-
-```ts
-JSON.stringify([
-  'portkey:gate-qr', 1, gateSessionId, ticket.destinationGenesisHash, ticket.policyId,
-  ticket.assetNameHex, eventId, timeSlot, expiresAtUnixMs,
-])
-```
-
-Use canonical lowercase hex identifiers and integer Unix millisecond times. Set `timeSlot = Math.floor(nowUnixMs / 30_000)` and cap QR expiry at the end of that slot and the gate session expiry. The QR carries a lowercase hex Ed25519 signature of those bytes from the temporary private key. The backend's `getActive(eventId, gateSessionId)` returns the temporary verification key and stored ownership evidence only for locally active sessions. It must be combined with authenticated scanner authorization and a fresh authoritative ticket and redemption check at admission.
-
-A gate-session ID is a reference. A copied QR may remain usable during its validity window until authoritative single-use admission is enforced. Ownership, resale state and redemption may change after activation. QR signing, verification, check-in, real wallet interoperability and on-chain admission are outside this milestone.
+Use the [signed rotating QR SDK and validation endpoint](gate-qr.md) with the activated gate session and the temporary private key held by the attendee. The QR expires at the end of its 30-second slot or the session expiry, whichever comes first. The scanner result is `verified_not_admitted`. B7.2b will independently verify the QR and enforce single-use admission against the stable Cardano ticket identity.

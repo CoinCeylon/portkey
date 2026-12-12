@@ -61,15 +61,15 @@ function invalidChallenge() {
   return new ApiError(403, 'WALLET_CHALLENGE_INVALID', 'Wallet challenge does not match the gate session');
 }
 
-function temporaryKeyHash(hex: string) {
+export function parseGateTemporaryPublicKey(hex: string) {
+  if (!identifier.safeParse(hex).success) return null;
   try {
     const raw = Buffer.from(hex, 'hex');
     const point = ed25519.Point.fromBytes(raw, false);
-    if (!point.is0() && point.isTorsionFree()) return Buffer.from(blake2b(raw, { dkLen: 28 })).toString('hex');
+    return !point.is0() && point.isTorsionFree() ? raw : null;
   } catch {
-    // Malformed point.
+    return null;
   }
-  throw new ApiError(400, 'GATE_TEMPORARY_KEY_INVALID', 'A valid temporary Ed25519 public key is required');
 }
 
 function rowTicket(row: GateRow): CardanoTicketIdentity {
@@ -174,6 +174,16 @@ export function createGateSessions(db: DatabaseSync, now: () => number, options?
     return row;
   }
 
+  /** Local session/key lookup. Admission must re-read Cardano. */
+  function getActive(eventId: string, id: string) {
+    const row = byId.get(id, eventId) as GateRow | undefined;
+    if (row) {
+      const info = describe(row, now());
+      if (info.state === 'active') return { ...info, ownerPaymentKeyHash: row.owner_payment_key_hash, observation: ownershipPoint(row) };
+    }
+    return null;
+  }
+
   return {
     async issue(eventId: string, identity: Identity, input: z.infer<typeof challengeInput>) {
       const configured = requireConfig();
@@ -183,7 +193,9 @@ export function createGateSessions(db: DatabaseSync, now: () => number, options?
       requireWindow(eventId, now());
       const address = parseCardanoPaymentAddress(input.addressHex);
       if (!address) throw new ApiError(403, 'WALLET_ADDRESS_MISMATCH', 'A supported Cardano payment address is required');
-      const keyHash = temporaryKeyHash(input.temporaryPublicKey);
+      const key = parseGateTemporaryPublicKey(input.temporaryPublicKey);
+      if (!key) throw new ApiError(400, 'GATE_TEMPORARY_KEY_INVALID', 'A valid temporary Ed25519 public key is required');
+      const keyHash = Buffer.from(blake2b(key, { dkLen: 28 })).toString('hex');
       if (keyHash === address.paymentKeyHash) {
         throw new ApiError(400, 'GATE_TEMPORARY_KEY_INVALID', 'Use a temporary key distinct from the wallet payment key');
       }
@@ -273,14 +285,13 @@ export function createGateSessions(db: DatabaseSync, now: () => number, options?
       });
     },
 
-    /** Local session/key lookup for future scanner verification. Admission must re-read Cardano. */
-    getActive(eventId: string, id: string) {
-      const row = byId.get(id, eventId) as GateRow | undefined;
-      if (row) {
-        const info = describe(row, now());
-        if (info.state === 'active') return { ...info, ownerPaymentKeyHash: row.owner_payment_key_hash, observation: ownershipPoint(row) };
-      }
-      return null;
+    getActive,
+
+    prepareVerification(eventId: string, id: string) {
+      const { provider } = requireConfig();
+      const session = getActive(eventId, id);
+      if (!session) throw new ApiError(409, 'GATE_SESSION_INACTIVE', 'Gate session is inactive');
+      return { session, readOwnership: () => readAdmissionTicket(provider, session.ticket, now) };
     },
   };
 }

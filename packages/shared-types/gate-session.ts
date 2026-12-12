@@ -16,8 +16,8 @@ export interface GateSessionInfo {
   state: 'active' | 'expired' | 'revoked' | 'invalidated';
 }
 
-/** B7.2a wire design. See docs/gate-sessions.md for the exact unsigned bytes. */
-export interface GateQrPayloadV1 {
+/** Unsigned fields in the B7.2a protocol. See docs/gate-qr.md for the canonical array encoding. */
+export interface GateQrMessageV1 {
   domain: 'portkey:gate-qr';
   version: 1;
   gateSessionId: string;
@@ -25,5 +25,12 @@ export interface GateQrPayloadV1 {
   eventId: string;
   timeSlot: number; // Unix milliseconds divided by 30,000, rounded down
   expiresAtUnixMs: number;
+}
+
+export interface GateQrPayloadV1 extends GateQrMessageV1 {
   signature: string; // 64 raw Ed25519 signature bytes as lowercase hex
+}
+
+export interface GateQrValidationResult {
+  state: 'verified_not_admitted';
 }

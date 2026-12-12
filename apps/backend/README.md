@@ -40,7 +40,7 @@ See the [purchase API runbook](../../docs/purchase-api.md) for owner registratio
 
 ## Wallet-authorized gate sessions
 
-See the [gate session runbook](../../docs/gate-sessions.md) for ticket identity, wallet consent, expiry, and the Cardano provider handoff. Gate challenge creation and activation return 503 until an authoritative Cardano ticket ownership provider is wired into the app.
+See the [gate session runbook](../../docs/gate-sessions.md) for ticket identity, wallet consent, expiry, and the Cardano provider handoff. The [signed QR runbook](../../docs/gate-qr.md) covers the browser signing SDK and scanner validation. Gate challenge creation, activation, and QR validation require an authoritative Cardano ticket ownership provider. QR validation reports `verified_not_admitted`.
 
 ## Modules and database
 
@@ -53,6 +53,7 @@ See the [gate session runbook](../../docs/gate-sessions.md) for ticket identity,
 | `src/events.ts` | Organiser onboarding, owner-scoped drafts and edits, and the public catalog |
 | `src/staff.ts` | Invitations, assignments, revocation, and scanner access |
 | `src/gate-sessions.ts` and `src/ticket-ownership.ts` | Wallet-authorized gate sessions and the Cardano ownership provider contract |
+| `src/gate-qr.ts` | Temporary-key signature, scanner assignment, session and live ticket validation |
 | `src/student-eligibility.ts` and `src/student-issuance.ts` | Student OTP, credential reservation, and durable issuance reconciliation |
 | `test/backend.test.ts` | HTTP integration tests using synthetic accounts |
 
