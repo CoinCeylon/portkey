@@ -1,9 +1,10 @@
-import { mkdirSync } from 'node:fs';
+import { accessSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { openDatabase } from '../src/db.ts';
-import { loadPurchaseRelayConfig } from '../src/purchase-relay-config.ts';
-import { readRelaySigningKey, relayVerificationKey } from '../src/purchase-relay-key.ts';
+import { loadPurchaseApiConfig, loadPurchaseRelayConfig, managedPurchaseDatabasePath } from '../src/purchase-relay-config.ts';
+import { readConfiguredRelaySigningKey, readRelaySigningKey, relayVerificationKey } from '../src/purchase-relay-key.ts';
 import { createPurchaseRelay, PurchaseRelayError } from '../src/purchase-relay.ts';
+import { isFixtureDestination, usesFixtureRoute } from '../src/purchase-route.ts';
 
 async function main() {
   const [command, permitId, ...extra] = process.argv.slice(2);
@@ -13,23 +14,34 @@ async function main() {
     console.log(JSON.stringify({ verificationKey: relayVerificationKey(readRelaySigningKey(path)) }));
     return;
   }
-  if (command !== 'authorize' || !permitId || extra.length) {
+  if ((command !== 'authorize' && command !== 'authorize-fixture') || !permitId || extra.length) {
     throw new Error('Invalid relay arguments');
   }
 
-  const config = loadPurchaseRelayConfig(process.env);
-  const signingKey = readRelaySigningKey(config.keyFile);
+  const fixture = command === 'authorize-fixture' ? loadPurchaseRelayConfig(process.env) : undefined;
+  const managed = fixture ? undefined : loadPurchaseApiConfig(process.env);
+  const source = fixture ? {
+    sourceNetwork: fixture.sourceNetwork,
+    sourceGenesisHash: fixture.route.sourceGenesisHash,
+    sourceContractAddress: fixture.route.sourceContractAddress,
+  } : managed?.source;
+  const config = fixture ?? managed?.relay;
+  if (!config || !source) throw new Error('Configure the shared purchase route');
+  if (fixture && !isFixtureDestination(fixture.route)) throw new Error('Fixture authorization requires the published test destination');
+  if ('verificationKey' in config && usesFixtureRoute({ ...config.route, verificationKey: config.verificationKey })) {
+    throw new Error('Managed authorization requires the agreed Cardano destination and relay key');
+  }
+  const databasePath = fixture?.databasePath ?? managedPurchaseDatabasePath(process.env);
+  const signingKey = 'verificationKey' in config ? readConfiguredRelaySigningKey(config.keyFile, config.verificationKey) :
+    readRelaySigningKey(config.keyFile);
   const { createLocalRelayPermitReader } = await import('../../../contracts/midnight/src/relay-reader.ts');
-  const readFinalizedPermit = createLocalRelayPermitReader({
-    sourceNetwork: config.sourceNetwork,
-    sourceGenesisHash: config.route.sourceGenesisHash,
-    sourceContractAddress: config.route.sourceContractAddress,
-  });
+  const readFinalizedPermit = createLocalRelayPermitReader(source);
   process.umask(0o077);
-  mkdirSync(dirname(config.databasePath), { recursive: true, mode: 0o700 });
-  const db = openDatabase(config.databasePath);
+  if (fixture) mkdirSync(dirname(databasePath), { recursive: true, mode: 0o700 });
+  else accessSync(databasePath);
+  const db = openDatabase(databasePath);
   try {
-    const relay = createPurchaseRelay({ db, ...config, readFinalizedPermit, signingKey });
+    const relay = createPurchaseRelay({ db, ...config, allowedEventIds: fixture?.allowedEventIds, readFinalizedPermit, signingKey });
     console.log(JSON.stringify(await relay.authorize(permitId)));
   } finally {
     db.close();
