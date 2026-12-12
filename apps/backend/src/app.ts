@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createAuth } from './auth.ts';
 import { emailSchema } from './config.ts';
 import { createEvents, createEventSchema, eventListSchema, gateSchema, organiserSchema, patchEventSchema, uuid } from './events.ts';
+import { createGateSessions, mountGateSessions, type GateSessionOptions } from './gate-sessions.ts';
 import { ApiError, errorHandler, jsonRequired, originPolicy, parse, requestLogging, securityHeaders, type LogEntry } from './http.ts';
 import type { Mailer } from './mail.ts';
 import { mountPurchases, type PurchaseApiOptions } from './purchases.ts';
@@ -24,11 +25,12 @@ export type AppOptions = {
   secureCookies: boolean;
   studentEligibility?: StudentEligibilityOptions;
   purchases?: PurchaseApiOptions;
+  gateSessions?: GateSessionOptions;
   now?: () => number;
   log?: (entry: LogEntry) => void;
 };
 
-export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, studentEligibility, purchases = {}, now = Date.now,
+export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, studentEligibility, purchases = {}, gateSessions, now = Date.now,
   log = (entry) => console.info(JSON.stringify(entry)) }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
@@ -150,6 +152,7 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
   });
 
   mountPurchases(api, db, auth, purchases, now);
+  mountGateSessions(api, auth, createGateSessions(db, now, gateSessions));
   app.use('/api/v1', api);
   app.use((_req, _res) => { throw new ApiError(404, 'NOT_FOUND', 'Route is unavailable'); });
   app.use(errorHandler);

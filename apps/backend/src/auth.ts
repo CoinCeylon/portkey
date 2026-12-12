@@ -140,7 +140,8 @@ export function createAuth(db: DatabaseSync, key: Buffer, secureCookies: boolean
     return { id: identity.id, email: identity.email, portals: { consumer: true, organiser, scanner } };
   }
 
-  function limitRequests(bucket: string, identity: Identity, ip: string, accountLimit: number, ipLimit: number) {
+  function limitRequests(bucket: string, identity: Identity, ip: string, accountLimit: number, ipLimit: number,
+    code = 'PURCHASE_RATE_LIMITED') {
     const time = now();
     const allowed = transaction(db, () => {
       db.prepare('DELETE FROM rate_limits WHERE window_start < ?').run(time - 2 * 60 * minute);
@@ -148,7 +149,7 @@ export function createAuth(db: DatabaseSync, key: Buffer, secureCookies: boolean
         chargeQuota(db, `${bucket}-ip`, digest('ip', ip), time, minute, ipLimit);
     });
     if (!allowed) {
-      throw new ApiError(429, 'PURCHASE_RATE_LIMITED', 'Try again later', Math.ceil((minute - time % minute) / 1_000));
+      throw new ApiError(429, code, 'Try again later', Math.ceil((minute - time % minute) / 1_000));
     }
   }
 

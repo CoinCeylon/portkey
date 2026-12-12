@@ -38,6 +38,10 @@ The [B4 runbook](../../docs/student-eligibility.md) covers local Ledger 9 setup,
 
 See the [purchase API runbook](../../docs/purchase-api.md) for owner registration, session-bound wallet challenges, purchase authorization recovery and Cardano builder configuration.
 
+## Wallet-authorized gate sessions
+
+See the [gate session runbook](../../docs/gate-sessions.md) for ticket identity, wallet consent, expiry, and the Cardano provider handoff. Gate challenge creation and activation return 503 until an authoritative Cardano ticket ownership provider is wired into the app.
+
 ## Modules and database
 
 | Path | Responsibility |
@@ -48,6 +52,7 @@ See the [purchase API runbook](../../docs/purchase-api.md) for owner registratio
 | `src/auth.ts` | Shared accounts, OTP challenges, limits, sessions, and CSRF |
 | `src/events.ts` | Organiser onboarding, owner-scoped drafts and edits, and the public catalog |
 | `src/staff.ts` | Invitations, assignments, revocation, and scanner access |
+| `src/gate-sessions.ts` and `src/ticket-ownership.ts` | Wallet-authorized gate sessions and the Cardano ownership provider contract |
 | `src/student-eligibility.ts` and `src/student-issuance.ts` | Student OTP, credential reservation, and durable issuance reconciliation |
 | `test/backend.test.ts` | HTTP integration tests using synthetic accounts |
 
@@ -57,6 +62,7 @@ See the [purchase API runbook](../../docs/purchase-api.md) for owner registratio
 | `users`, `organiser_profiles` | Unique normalized email identity and optional organiser profile |
 | `otp_challenges`, `rate_limits`, `sessions` | Keyed OTP digests and attempt counts, scoped quota buckets, and hashed session tokens |
 | `wallet_challenges` | Short-lived session bindings, exact wallet consent payloads, attempt counts and consumption state |
+| `gate_sessions` | Ticket and temporary public key binding, originating login, expiry, revocation and observed ownership point |
 | `events`, `ticket_tiers` | Owner, schedule, visibility, policy, and ordered lovelace-priced tiers |
 | `event_staff`, `invitations` | Event and optional gate assignments, recipient-bound invitation digests, and invitation lifecycle |
 

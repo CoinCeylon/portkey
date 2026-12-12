@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import type { DatabaseSync } from 'node:sqlite';
-import { createApp } from '../../src/app.ts';
+import { createApp, type AppOptions } from '../../src/app.ts';
 import { openDatabase } from '../../src/db.ts';
 import type { LogEntry } from '../../src/http.ts';
 import type { PurchaseApiOptions } from '../../src/purchases.ts';
@@ -16,6 +16,7 @@ export async function purchaseFixture(options: {
   authKey?: Buffer;
   now?: () => number;
   purchases: (db: DatabaseSync) => PurchaseApiOptions | Promise<PurchaseApiOptions>;
+  gateSessions?: AppOptions['gateSessions'];
   studentEligibility?: StudentEligibilityOptions;
 }) {
   const db = openDatabase(options.path ?? ':memory:');
@@ -23,7 +24,8 @@ export async function purchaseFixture(options: {
   const logs: LogEntry[] = [];
   const purchases = await options.purchases(db);
   const server = createApp({
-    db, purchases, studentEligibility: options.studentEligibility, frontendOrigin: origin, secureCookies: false,
+    db, purchases, gateSessions: options.gateSessions, studentEligibility: options.studentEligibility, frontendOrigin: origin,
+    secureCookies: false,
     authKey: options.authKey ?? randomBytes(32), now: options.now,
     mailer: {
       async sendOtp(email, code) { sent.set(email, code); },
