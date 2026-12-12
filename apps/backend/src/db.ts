@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 const migrations = ['001_initial.sql', '002_indexes.sql', '003_student_credentials.sql',
-  '004_purchase_relay.sql', '005_event_registration.sql', '006_wallet_challenges.sql'] as const;
+  '004_purchase_relay.sql', '005_event_registration.sql', '006_wallet_challenges.sql', '007_gate_sessions.sql'] as const;
 
 export function transaction<T>(db: DatabaseSync, operation: () => T): T {
   db.exec('BEGIN IMMEDIATE');

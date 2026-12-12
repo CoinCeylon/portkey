@@ -3,7 +3,7 @@
   "info": {
     "title": "Portkey Backend API",
     "version": "0.1.0",
-    "description": "Shared email identity, organiser drafts, event-scoped staff authorisation, and optional local Midnight student eligibility. Errors include a request ID. Browser clients send credentials and the exact frontend Origin. Authenticated purchase authorization requires session-bound Cardano wallet consent and finalized Midnight state."
+    "description": "Shared email identity, organiser drafts, event-scoped staff authorisation, and optional local Midnight student eligibility. Errors include a request ID. Browser clients send credentials and the exact frontend Origin. Authenticated purchase authorization requires session-bound Cardano wallet consent and finalized Midnight state. Gate sessions require authoritative Cardano ticket ownership and wallet consent."
   },
   "servers": [
     {
@@ -2021,6 +2021,474 @@
           }
         }
       }
+    },
+    "/events/{eventId}/gate-sessions/challenge": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        }
+      ],
+      "post": {
+        "summary": "Request wallet consent for a ticket gate session",
+        "description": "Requires an eligible Cardano user token and a matching payment address during the event admission window. The five-minute challenge binds the ticket and temporary public key to this login. Limits are 10 per account and 120 per connected IP per minute.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GateChallengeSubmission"
+              },
+              "example": {
+                "policyId": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "assetNameHex": "00415aff00",
+                "addressHex": "6012c7cb6570a3556ce75cb12b9edbeb8014cde2dd6f32bcf91bcf1986",
+                "temporaryPublicKey": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Challenge bytes for CIP-30 signData().",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletChallenge"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "description": "Wallet challenge capacity, Cardano route or authoritative ownership service is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/gate-sessions": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        }
+      ],
+      "post": {
+        "summary": "Activate a wallet-authorized gate session",
+        "description": "Rechecks authoritative Cardano ownership and commits the gate session, any replacement, and single-use challenge consumption together. Limits are 12 per account and 120 per connected IP per minute.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GateActivationSubmission"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Gate session activated. The example uses synthetic asset values.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateSession"
+                },
+                "example": {
+                  "gateSessionId": "8989898989898989898989898989898989898989898989898989898989898989",
+                  "ticket": {
+                    "destinationGenesisHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                    "policyId": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                    "assetNameHex": "00415aff00"
+                  },
+                  "eventId": "a18cf5b5-3a7d-4006-a09f-e66174cec635",
+                  "tierId": "611d0d97-91ea-4e49-9825-b4e8994d4335",
+                  "temporaryPublicKey": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+                  "createdAtUnixMs": 1798884300000,
+                  "expiresAtUnixMs": 1798885200000,
+                  "state": "active"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "description": "The gate challenge expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "429": {
+            "description": "Request quota reached or the wallet challenge has exhausted its proof attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "description": "Gate session capacity, Cardano route or authoritative ownership service is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/gate-sessions/{gateSessionId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        },
+        {
+          "$ref": "#/components/parameters/GateSessionId"
+        }
+      ],
+      "get": {
+        "summary": "Read a gate session",
+        "description": "Requires the originating login. Returns local session state. Limits are 30 per account and 180 per connected IP per minute.",
+        "security": [
+          {
+            "DevelopmentSession": []
+          },
+          {
+            "SecureSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Local gate session status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Revoke a gate session",
+        "description": "Requires the originating login. Limits are 10 per account and 60 per connected IP per minute.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Gate session revoked."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/events/{eventId}/gate-qr/validate": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        }
+      ],
+      "post": {
+        "summary": "Verify a signed rotating gate QR",
+        "description": "Requires current scanner or event-owner permission. Restricted scanners must explicitly supply their assigned gate. Checks current Cardano ownership and local session and QR validity. Limits are 60 requests per account and 300 per connected IP per minute.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GateQrValidationRequest"
+              },
+              "example": {
+                "qr": "[\"portkey:gate-qr\",1,\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"00415aff00\",\"a18cf5b5-3a7d-4006-a09f-e66174cec635\",59962810,1798884330000,\"96d29d8ad41f0d4527e41abadf5ec0c526182d65cee8a1898cdb36a297d60bf1e4175ea64bbe2115b14d742742c4591a001a6e0761480bc545e4e6c79bd1ac09\"]",
+                "gate": "north"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "QR verified for the current ownership and scanner context. Admission has not been granted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateQrValidationResult"
+                },
+                "example": {
+                  "state": "verified_not_admitted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request, invalid QR encoding or expiry outside the allowed lifetime.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "Invalid signature, forbidden Origin or CSRF, or missing scanner or gate permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The authoritative provider did not find the ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Future QR, inactive session, mismatched scope, changed owner or ineligible ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The QR has reached its exclusive expiry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "description": "Cardano ownership is unavailable, its observation is stale, or its response is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3360,6 +3828,169 @@
           }
         }
       },
+      "CardanoTicketIdentity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "destinationGenesisHash",
+          "policyId",
+          "assetNameHex"
+        ],
+        "properties": {
+          "destinationGenesisHash": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$"
+          },
+          "policyId": {
+            "type": "string",
+            "minLength": 56,
+            "maxLength": 56,
+            "pattern": "^[0-9a-f]+$"
+          },
+          "assetNameHex": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^(?:[0-9a-f]{2}){0,32}$"
+          }
+        }
+      },
+      "GateChallengeSubmission": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policyId",
+          "assetNameHex",
+          "addressHex",
+          "temporaryPublicKey"
+        ],
+        "properties": {
+          "policyId": {
+            "$ref": "#/components/schemas/CardanoTicketIdentity/properties/policyId"
+          },
+          "assetNameHex": {
+            "$ref": "#/components/schemas/CardanoTicketIdentity/properties/assetNameHex"
+          },
+          "addressHex": {
+            "$ref": "#/components/schemas/WalletChallenge/properties/addressHex"
+          },
+          "temporaryPublicKey": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$"
+          }
+        }
+      },
+      "GateActivationSubmission": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "challengeId",
+          "signature",
+          "key"
+        ],
+        "properties": {
+          "challengeId": {
+            "$ref": "#/components/schemas/WalletChallenge/properties/challengeId"
+          },
+          "signature": {
+            "$ref": "#/components/schemas/PurchaseAuthorizationSubmission/properties/signature"
+          },
+          "key": {
+            "$ref": "#/components/schemas/PurchaseAuthorizationSubmission/properties/key"
+          }
+        }
+      },
+      "GateSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "gateSessionId",
+          "ticket",
+          "eventId",
+          "tierId",
+          "temporaryPublicKey",
+          "createdAtUnixMs",
+          "expiresAtUnixMs",
+          "state"
+        ],
+        "properties": {
+          "gateSessionId": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$"
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/CardanoTicketIdentity"
+          },
+          "eventId": {
+            "$ref": "#/components/parameters/PurchaseEventId/schema"
+          },
+          "tierId": {
+            "$ref": "#/components/parameters/PurchaseTierId/schema"
+          },
+          "temporaryPublicKey": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$"
+          },
+          "createdAtUnixMs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expiresAtUnixMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Exclusive. Capped by login expiry and event end."
+          },
+          "state": {
+            "enum": [
+              "active",
+              "revoked",
+              "expired",
+              "invalidated"
+            ]
+          }
+        }
+      },
+      "GateQrValidationRequest": {
+        "type": "object",
+        "required": [
+          "qr"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "qr": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[ -~]+$",
+            "description": "Exact canonical ASCII JSON array text from the scanned version 1 QR."
+          },
+          "gate": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Required for gate-restricted staff. Use the assigned gate slug."
+          }
+        }
+      },
+      "GateQrValidationResult": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "const": "verified_not_admitted"
+          }
+        }
+      },
       "AuthorizedPurchase": {
         "type": "object",
         "additionalProperties": false,
@@ -3748,6 +4379,17 @@
       "PurchasePermitId": {
         "in": "path",
         "name": "permitId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]+$"
+        }
+      },
+      "GateSessionId": {
+        "in": "path",
+        "name": "gateSessionId",
         "required": true,
         "schema": {
           "type": "string",

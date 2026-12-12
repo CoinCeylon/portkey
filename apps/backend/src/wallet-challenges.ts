@@ -106,6 +106,8 @@ export function createWalletChallenges(db: DatabaseSync, now: () => number) {
       }
       return {
         addressHex: row.address_hex,
+        /** Operation context from the exact server-issued bytes that passed verification. */
+        get signedBinding(): unknown { return JSON.parse(Buffer.from(row.payload).toString('utf8')); },
         /** Run in the same write transaction as the authorized operation. */
         consume(binding: WalletChallengeBinding): undefined {
           const time = now();

@@ -59,6 +59,8 @@ The [wallet challenge module](../apps/backend/src/wallet-challenges.ts) stores t
 
 Each nonce is associated in SQLite with the originating session hash. The server verifies the session's account and current validity at issuance, verification and consumption. Payloads contain public purchase bindings and omit institutional email, session tokens and authentication keys. The five-minute challenge expires at its recorded Unix millisecond timestamp and can succeed once. The purchase transaction rechecks the current binding and marks the nonce consumed while saving or returning the authorization. Verification does not permanently link a wallet to a user account.
 
+Gate sessions reuse the same challenge table and versioned byte encoding under the distinct `gate-session-activate` purpose. Their operation context binds the exact Cardano admission asset, event and tier, temporary Ed25519 public key, and ownership observation. The wallet proof is checked again against a fresh ticket ownership read at activation. See the [gate-session lifecycle and handoff](gate-sessions.md).
+
 ## Frontend handoff
 
 Use the same authenticated session and CSRF configuration for both POSTs. With the finalized permit, post `{ permitId, addressHex }` to the [purchase challenge endpoint](purchase-api.md#student-purchase-sequence), then sign the exact response bytes.
@@ -69,4 +71,4 @@ const { signature, key } = await walletApi.signData(addressHex, payloadHex);
 const submission = { permitId, challengeId, signature, key };
 ```
 
-POST the submission to the purchase authorization endpoint and hand the signed relay envelope to the transaction builder. Use GET by permit ID after a lost response. The challenge proves payment key control for this operation. Ticket NFT ownership requires a separate Cardano ownership provider. Gate-session activation can reuse the challenge module with its own purpose and the proposed temporary public key in the operation context.
+POST the submission to the purchase authorization endpoint and hand the signed relay envelope to the transaction builder. Use GET by permit ID after a lost response. The challenge proves payment key control for this operation. Ticket NFT ownership requires a separate Cardano ownership provider. The [gate session API](gate-sessions.md) uses the same signing call with a separate challenge and a client-held temporary key.
