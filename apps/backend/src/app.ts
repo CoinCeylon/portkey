@@ -149,7 +149,7 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
     res.json(staff.scannerEvent(auth.requireIdentity(req).id, parse(uuid, req.params.eventId), gate));
   });
 
-  mountPurchases(api, db, auth, purchases);
+  mountPurchases(api, db, auth, purchases, now);
   app.use('/api/v1', api);
   app.use((_req, _res) => { throw new ApiError(404, 'NOT_FOUND', 'Route is unavailable'); });
   app.use(errorHandler);

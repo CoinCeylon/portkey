@@ -19,6 +19,9 @@
     "student:provision:devnet": "node --env-file-if-exists=.env scripts/provision-student-devnet.ts"
   },
   "dependencies": {
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "cbor2": "2.4.2",
     "express": "5.3.0",
     "nodemailer": "10.6.4",
     "zod": "4.6.7"

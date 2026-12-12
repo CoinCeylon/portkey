@@ -5,18 +5,35 @@ import type { createAuth } from './auth.ts';
 import { createEventRegistration, matchesPurchaseSource, registrationRow, type PurchaseSource } from './event-registration.ts';
 import { uuid } from './events.ts';
 import { ApiError, jsonRequired, parse } from './http.ts';
-import { PurchaseRelayError, type createPurchaseRelay } from './purchase-relay.ts';
+import { PurchaseRelayError, type createPurchaseRelay, type PurchaseBinding } from './purchase-relay.ts';
 import { studentDeploymentMatches } from './purchase-route.ts';
+import { createWalletChallenges, type WalletChallengeBinding } from './wallet-challenges.ts';
 
 const permitIdSchema = z.string().length(64).regex(/^[0-9a-f]+$/);
-const permitInput = z.strictObject({ permitId: permitIdSchema });
+const challengeInput = z.strictObject({
+  permitId: permitIdSchema, addressHex: z.string().regex(/^(?:[0-9a-f]{58}|[0-9a-f]{114})$/),
+});
+const authorizationInput = z.strictObject({
+  permitId: permitIdSchema,
+  challengeId: z.string().length(64).regex(/^[0-9a-f]+$/),
+  signature: z.string().max(10_240).regex(/^(?:[0-9a-f]{2})+$/i),
+  key: z.string().max(1_024).regex(/^(?:[0-9a-f]{2})+$/i),
+});
+const purchasePurpose = 'purchase-authorization';
 const empty = z.strictObject({});
 
 export type PurchaseApiOptions = { source?: PurchaseSource; relay?: ReturnType<typeof createPurchaseRelay> };
 
+function walletBinding(addressHex: string, binding: PurchaseBinding, relayVerificationKey: string): WalletChallengeBinding {
+  const { buyerPaymentKeyHash, destinationGenesisHash, ...context } = binding;
+  return { purpose: purchasePurpose, addressHex, paymentKeyHash: buyerPaymentKeyHash, destinationGenesisHash,
+    context: { ...context, relayVerificationKey } };
+}
+
 export function mountPurchases(api: Router, db: DatabaseSync, auth: ReturnType<typeof createAuth>,
-  { source, relay }: PurchaseApiOptions) {
+  { source, relay }: PurchaseApiOptions, now: () => number) {
   const registrations = createEventRegistration(db, source);
+  const challenges = createWalletChallenges(db, now);
   const visible = db.prepare("SELECT visibility FROM events WHERE id = ? AND (visibility = 'listed' OR owner_id = ?)");
   const tierQuery = db.prepare('SELECT student_only FROM ticket_tiers WHERE id = ? AND event_id = ?');
   const registeredTier = db.prepare('SELECT student_only FROM event_midnight_registration_steps WHERE event_id = ? AND step_id = ?');
@@ -58,7 +75,9 @@ export function mountPurchases(api: Router, db: DatabaseSync, auth: ReturnType<t
   });
 
   const authorizationPath = '/events/:eventId/tiers/:tierId/purchase-authorizations';
-  async function purchase(eventId: string, tierId: string, userId: string, permitId: string, recover: boolean) {
+  type Scope = { eventId: string; tierId: string };
+  async function readyPurchase<T>(scope: Scope, userId: string, run: (relay: NonNullable<PurchaseApiOptions['relay']>) => Promise<T>) {
+    const { eventId, tierId } = scope;
     const status = readiness(eventId, tierId, userId);
     if (status.reason === 'PURCHASES_DISABLED' || status.reason === 'ROUTE_MISMATCH' ||
         status.reason === 'ROUTE_NOT_PINNED' || status.reason === 'CREDENTIAL_DEPLOYMENT_MISMATCH') {
@@ -67,9 +86,7 @@ export function mountPurchases(api: Router, db: DatabaseSync, auth: ReturnType<t
     if (!status.purchaseReady) throw new ApiError(409, status.reason ?? 'REGISTRATION_NOT_READY', 'The event tier is not ready for purchase');
     if (!relay) return { http: 503, body: { state: 'unavailable', code: 'PURCHASES_DISABLED' } };
     try {
-      const scope = { eventId, tierId };
-      const result = await (recover ? relay.recover(permitId, scope) : relay.authorize(permitId, scope));
-      return { http: 200, body: { state: 'authorized', ...result } };
+      return { http: 200, body: await run(relay) };
     } catch (error) {
       if (!(error instanceof PurchaseRelayError)) throw error;
       switch (error.code) {
@@ -94,16 +111,35 @@ export function mountPurchases(api: Router, db: DatabaseSync, auth: ReturnType<t
       }
     }
   }
+  api.post(`${authorizationPath}/challenge`, jsonRequired, async (req, res) => {
+    const identity = auth.requireIdentity(req, true);
+    auth.limitRequests('purchase-challenge', identity, req.socket.remoteAddress ?? 'unknown', 15, 120);
+    const { permitId, addressHex } = parse(challengeInput, req.body);
+    const scope = { eventId: parse(uuid, req.params.eventId), tierId: parse(uuid, req.params.tierId) };
+    const result = await readyPurchase(scope, identity.id, (relay) => relay.withFinalizedPermit(permitId, scope,
+      (binding) => challenges.issue(identity, walletBinding(addressHex, binding, relay.verificationKey))));
+    res.status(result.http).json(result.body);
+  });
   api.post(authorizationPath, jsonRequired, async (req, res) => {
     const identity = auth.requireIdentity(req, true);
-    const { permitId } = parse(permitInput, req.body);
-    const result = await purchase(parse(uuid, req.params.eventId), parse(uuid, req.params.tierId), identity.id, permitId, false);
+    auth.limitRequests('purchase-submit', identity, req.socket.remoteAddress ?? 'unknown', 20, 120);
+    const { permitId, challengeId, ...proof } = parse(authorizationInput, req.body);
+    const scope = { eventId: parse(uuid, req.params.eventId), tierId: parse(uuid, req.params.tierId) };
+    const result = await readyPurchase(scope, identity.id, async (relay) => {
+      const verified = challenges.verify(identity, purchasePurpose, challengeId, proof);
+      const signed = await relay.authorizeWithWalletProof(permitId, scope,
+        (binding) => verified.consume(walletBinding(verified.addressHex, binding, relay.verificationKey)));
+      return { state: 'authorized', ...signed };
+    });
     res.status(result.http).json(result.body);
   });
   api.get(`${authorizationPath}/:permitId`, async (req, res) => {
     const identity = auth.requireIdentity(req);
-    const result = await purchase(parse(uuid, req.params.eventId), parse(uuid, req.params.tierId), identity.id,
-      parse(permitIdSchema, req.params.permitId), true);
+    auth.limitRequests('purchase-recover', identity, req.socket.remoteAddress ?? 'unknown', 30, 180);
+    const scope = { eventId: parse(uuid, req.params.eventId), tierId: parse(uuid, req.params.tierId) };
+    const permitId = parse(permitIdSchema, req.params.permitId);
+    const result = await readyPurchase(scope, identity.id, async (relay) =>
+      ({ state: 'authorized', ...await relay.recover(permitId, scope) }));
     res.status(result.http).json(result.body);
   });
 }

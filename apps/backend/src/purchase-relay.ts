@@ -4,6 +4,7 @@ import { decodePermitId, encodePurchaseAuthorization, encodeUuid } from '../../.
 import type {
   PurchaseAuthorizationV1, PurchasePermitV1, SignedPurchaseAuthorizationV1,
 } from '../../../packages/shared-types/purchase-permit.ts';
+import { PURCHASE_PERMIT_VERSION } from '../../../packages/shared-types/purchase-permit.ts';
 import { transaction } from './db.ts';
 import { registrationRow } from './event-registration.ts';
 import { relayVerificationKey } from './purchase-relay-key.ts';
@@ -12,6 +13,7 @@ import {
 } from './purchase-route.ts';
 
 export type { PurchaseRelayRoute } from './purchase-route.ts';
+export type PurchaseBinding = Omit<PurchaseAuthorizationV1, 'expiresAtUnixMs'>;
 type FinalizedBlock = SignedPurchaseAuthorizationV1['finalizedBlock'];
 export type FinalizedPermitReader = (permitId: string) => Promise<{ permit?: PurchasePermitV1; block: FinalizedBlock }>;
 
@@ -113,18 +115,11 @@ export function createPurchaseRelay(options: {
     WHERE t.event_id = ? AND t.id = ? AND t.student_only = 1 AND s.student_only = 1
   `);
 
-  async function resolve(permitId: string, scope: Scope | undefined, existingOnly: boolean): Promise<SignedPurchaseAuthorizationV1> {
+  async function readPermit(permitId: string, scope?: Scope) {
     try {
       decodePermitId(permitId);
     } catch {
       throw new PurchaseRelayError('invalid_permit_id');
-    }
-    const savedExpiry = findAuthorization.get(route.sourceGenesisHash, route.sourceContractAddress, permitId);
-    if (typeof savedExpiry?.event_id === 'string' && eventRouteStatus(savedExpiry.event_id) === 'matching' &&
-        (!allowed || allowed.has(savedExpiry.event_id)) &&
-        (!scope || savedExpiry.event_id === scope.eventId && savedExpiry.tier_id === scope.tierId) &&
-        typeof savedExpiry.expires_at_unix_ms === 'number' && now() >= savedExpiry.expires_at_unix_ms) {
-      throw new PurchaseRelayError('authorization_expired');
     }
     let result;
     try {
@@ -139,20 +134,62 @@ export function createPurchaseRelay(options: {
     if (!permit) throw new PurchaseRelayError('permit_not_finalized');
     const { sourceGenesisHash, sourceContractAddress, destinationGenesisHash, destinationPolicyId } = route;
     if (permit.permitId !== permitId || permit.sourceGenesisHash !== sourceGenesisHash ||
-        permit.sourceContractAddress !== sourceContractAddress) {
+        permit.sourceContractAddress !== sourceContractAddress || permit.protocolVersion !== PURCHASE_PERMIT_VERSION ||
+        permit.quantity !== 1 || !isHex(permit.buyerPaymentKeyHash, 28)) {
       throw new PurchaseRelayError('permit_mismatch');
     }
     if (scope && (scope.eventId !== permit.eventId || scope.tierId !== permit.tierId)) {
       throw new PurchaseRelayError('permit_scope_mismatch');
     }
     if (allowed && !allowed.has(permit.eventId)) throw new PurchaseRelayError('event_not_allowed');
-    const binding: Omit<PurchaseAuthorizationV1, 'expiresAtUnixMs'> = {
+    const binding: PurchaseBinding = {
       sourceGenesisHash, sourceContractAddress, permitId,
       protocolVersion: permit.protocolVersion, eventId: permit.eventId, tierId: permit.tierId,
       buyerPaymentKeyHash: permit.buyerPaymentKeyHash, quantity: permit.quantity,
       destinationGenesisHash, destinationPolicyId,
     };
 
+    return { binding, block };
+  }
+
+  function checkRoute(binding: PurchaseBinding, block: FinalizedBlock, managed: boolean) {
+    const { sourceGenesisHash, sourceContractAddress, eventId, tierId, buyerPaymentKeyHash } = binding;
+    const event = managedEvent.get(eventId);
+    if (managed || event) {
+      const registration = registrationRow(db, eventId);
+      if (event?.visibility !== 'listed' || registration?.state !== 'registered' || !managedTier.get(eventId, tierId)) {
+        throw new PurchaseRelayError('event_not_ready');
+      }
+      if (registration.source_network !== 'undeployed1' || registration.source_genesis_hash !== sourceGenesisHash ||
+          registration.source_contract_address !== sourceContractAddress) {
+        throw new PurchaseRelayError('route_conflict');
+      }
+      if (!studentDeploymentMatches(db, { sourceNetwork: 'undeployed1', sourceGenesisHash, sourceContractAddress })) {
+        throw new PurchaseRelayError('credential_deployment_mismatch');
+      }
+      if (eventRouteStatus(eventId) === 'missing') throw new PurchaseRelayError('route_not_pinned');
+      if (usesFixtureRoute(pin) || usesFixtureBuyer(buyerPaymentKeyHash)) throw new PurchaseRelayError('fixture_purchase_input');
+      if (registration.finalized_block_height === null || block.height < registration.finalized_block_height ||
+          (block.height === registration.finalized_block_height && block.hash !== registration.finalized_block_hash)) {
+        throw new PurchaseRelayError('midnight_unavailable');
+      }
+    } else if (!allowed) {
+      throw new PurchaseRelayError('event_not_allowed');
+    }
+    if (eventRouteStatus(eventId) === 'conflict') throw new PurchaseRelayError('route_conflict');
+    return event;
+  }
+
+  async function resolve(permitId: string, scope: Scope | undefined, existingOnly: boolean,
+    consume?: (binding: PurchaseBinding) => undefined): Promise<SignedPurchaseAuthorizationV1> {
+    const savedExpiry = findAuthorization.get(route.sourceGenesisHash, route.sourceContractAddress, permitId);
+    if (typeof savedExpiry?.event_id === 'string' && eventRouteStatus(savedExpiry.event_id) === 'matching' &&
+        (!allowed || allowed.has(savedExpiry.event_id)) &&
+        (!scope || savedExpiry.event_id === scope.eventId && savedExpiry.tier_id === scope.tierId) &&
+        typeof savedExpiry.expires_at_unix_ms === 'number' && now() >= savedExpiry.expires_at_unix_ms) {
+      throw new PurchaseRelayError('authorization_expired');
+    }
+    const { binding, block } = await readPermit(permitId, scope);
     return transaction(db, () => {
       const timestamp = now();
       const expiry = timestamp + ttlMs;
@@ -166,30 +203,8 @@ export function createPurchaseRelay(options: {
       } catch {
         throw new PurchaseRelayError('permit_mismatch');
       }
-      const { eventId, tierId, buyerPaymentKeyHash } = binding;
-      const event = managedEvent.get(eventId);
-      if (scope || event) {
-        const registration = registrationRow(db, eventId);
-        if (event?.visibility !== 'listed' || registration?.state !== 'registered' || !managedTier.get(eventId, tierId)) {
-          throw new PurchaseRelayError('event_not_ready');
-        }
-        if (registration.source_network !== 'undeployed1' || registration.source_genesis_hash !== sourceGenesisHash ||
-            registration.source_contract_address !== sourceContractAddress) {
-          throw new PurchaseRelayError('route_conflict');
-        }
-        if (!studentDeploymentMatches(db, { sourceNetwork: 'undeployed1', sourceGenesisHash, sourceContractAddress })) {
-          throw new PurchaseRelayError('credential_deployment_mismatch');
-        }
-        if (eventRouteStatus(eventId) === 'missing') throw new PurchaseRelayError('route_not_pinned');
-        if (usesFixtureRoute(pin) || usesFixtureBuyer(buyerPaymentKeyHash)) throw new PurchaseRelayError('fixture_purchase_input');
-        if (registration.finalized_block_height === null || block.height < registration.finalized_block_height ||
-            (block.height === registration.finalized_block_height && block.hash !== registration.finalized_block_hash)) {
-          throw new PurchaseRelayError('midnight_unavailable');
-        }
-      } else if (!allowed) {
-        throw new PurchaseRelayError('event_not_allowed');
-      }
-      if (eventRouteStatus(eventId) === 'conflict') throw new PurchaseRelayError('route_conflict');
+      const event = checkRoute(binding, block, scope !== undefined);
+      const { sourceGenesisHash, sourceContractAddress, eventId, tierId, buyerPaymentKeyHash } = binding;
       const saved = findAuthorization.get(sourceGenesisHash, sourceContractAddress, permitId);
       if (saved) {
         if (saved.event_id !== eventId || saved.tier_id !== tierId ||
@@ -211,6 +226,7 @@ export function createPurchaseRelay(options: {
         if (!verifyPurchaseAuthorization(envelope, verificationKey, BigInt(timestamp))) {
           throw new PurchaseRelayError('authorization_corrupt');
         }
+        consume?.(binding);
         return envelope;
       }
 
@@ -219,6 +235,7 @@ export function createPurchaseRelay(options: {
       const signature = sign(null, message, signingKey).toString('hex');
       saveAuthorization.run(sourceGenesisHash, sourceContractAddress, permitId, eventId, tierId, buyerPaymentKeyHash,
         expiry, signature, block.height, block.hash);
+      consume?.(binding);
       return {
         authorization: { ...binding, expiresAtUnixMs: String(expiry) },
         signature, verificationKey, finalizedBlock: { height: block.height, hash: block.hash },
@@ -227,6 +244,16 @@ export function createPurchaseRelay(options: {
   }
 
   return {
+    async withFinalizedPermit<T>(permitId: string, scope: Scope, run: (binding: PurchaseBinding) => T): Promise<T> {
+      const { binding, block } = await readPermit(permitId, scope);
+      return transaction(db, () => {
+        checkRoute(binding, block, true);
+        return run(binding);
+      });
+    },
+    authorizeWithWalletProof: (permitId: string, scope: Scope, consume: (binding: PurchaseBinding) => undefined) =>
+      resolve(permitId, scope, false, consume),
+    // Trusted operator path. HTTP issuance uses authorizeWithWalletProof.
     authorize: (permitId: string, scope?: Scope) => resolve(permitId, scope, false),
     recover: (permitId: string, scope: Scope) => resolve(permitId, scope, true),
     eventRouteStatus,

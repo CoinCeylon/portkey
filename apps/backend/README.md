@@ -36,7 +36,7 @@ The [B4 runbook](../../docs/student-eligibility.md) covers local Ledger 9 setup,
 
 ## Purchase authorization and event registration
 
-See the [B5.3 API runbook](../../docs/purchase-api.md) for owner registration, student purchase requests and Cardano builder configuration.
+See the [purchase API runbook](../../docs/purchase-api.md) for owner registration, session-bound wallet challenges, purchase authorization recovery and Cardano builder configuration.
 
 ## Modules and database
 
@@ -56,6 +56,7 @@ See the [B5.3 API runbook](../../docs/purchase-api.md) for owner registration, s
 | `schema_migrations` | Applied schema versions |
 | `users`, `organiser_profiles` | Unique normalized email identity and optional organiser profile |
 | `otp_challenges`, `rate_limits`, `sessions` | Keyed OTP digests and attempt counts, scoped quota buckets, and hashed session tokens |
+| `wallet_challenges` | Short-lived session bindings, exact wallet consent payloads, attempt counts and consumption state |
 | `events`, `ticket_tiers` | Owner, schedule, visibility, policy, and ordered lovelace-priced tiers |
 | `event_staff`, `invitations` | Event and optional gate assignments, recipient-bound invitation digests, and invitation lifecycle |
 

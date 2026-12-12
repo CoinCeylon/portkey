@@ -14,11 +14,13 @@ import { createPortkeyIssuer, readConfirmedPortkey } from '../../../../contracts
 import { createLocalRelayPermitReader } from '../../../../contracts/midnight/src/relay-reader.ts';
 import { encodeEventId, encodeTierId } from '../../../../contracts/midnight/src/credential-witnesses.ts';
 import type { SignedPurchaseAuthorizationV1 } from '../../../../packages/shared-types/purchase-permit.ts';
+import type { CardanoWalletChallenge } from '../../../../packages/shared-types/wallet-signature.ts';
 import { createPurchaseRelay } from '../../src/purchase-relay.ts';
 import { purchaseDeployment } from '../../src/purchase-route.ts';
 import { relayVerificationKey } from '../../src/purchase-relay-key.ts';
 import { purchaseFixture } from '../support/purchase-fixture.ts';
 import { canonicalMessage } from '../support/relay-fixture.ts';
+import { syntheticWallet } from '../support/wallet-proof-fixture.ts';
 
 const exec = promisify(execFile);
 const operator = fileURLToPath(new URL('../../scripts/register-event.ts', import.meta.url));
@@ -35,7 +37,7 @@ async function invoke<T>(file: string, args: string[], env: NodeJS.ProcessEnv) {
   }
 }
 
-test('owner event registration, private student claim and authenticated purchase recovery on live Ledger 9',
+test('owner registration, private student claim, wallet consent and purchase recovery on live Ledger 9',
   { timeout: 720_000 }, async (t) => {
     assert.ok(process.env.PORTKEY_MIDNIGHT_LOCAL_WALLET_SEED, 'Configure the public dev-wallet fixture');
     const directory = await mkdtemp(join(tmpdir(), 'portkey-b53-devnet-'));
@@ -93,7 +95,8 @@ test('owner event registration, private student claim and authenticated purchase
       }),
     };
     const app = await purchaseFixture(fixtureOptions);
-    const buyerKeyHash = randomBytes(28).toString('hex');
+    const wallet = syntheticWallet('Ledger 9 B7.1b buyer');
+    const buyerKeyHash = wallet.paymentKeyHash;
     let proofRequest;
     try {
       const owner = await app.signIn('owner@example.test');
@@ -133,16 +136,21 @@ test('owner event registration, private student claim and authenticated purchase
           PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS: sourceContractAddress, PORTKEY_STUDENT_CREDENTIAL_DEPLOYMENT: deployment },
       );
       const until = Date.now() + 60_000;
-      let signed;
+      let challenge;
       while (Date.now() < until) {
-        const response = await app.request<SignedPurchaseAuthorizationV1 & { state: string }>(
-          'POST', purchasePath, buyer, { permitId: claim.permitId },
+        const response = await app.request<CardanoWalletChallenge>(
+          'POST', `${purchasePath}/challenge`, buyer, { permitId: claim.permitId, addressHex: wallet.addressHex },
         );
-        if (response.status === 200) { signed = response.data; break; }
+        if (response.status === 200) { challenge = response.data; break; }
         assert.equal(response.status, 202);
-        await delay(1_000);
+        await delay(5_000);
       }
-      assert.ok(signed);
+      assert.ok(challenge);
+      assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM purchase_relay_authorizations').get()?.n, 0);
+      const body = { permitId: claim.permitId, ...wallet.signChallenge(challenge) };
+      const response = await app.request<SignedPurchaseAuthorizationV1 & { state: string }>('POST', purchasePath, buyer, body);
+      assert.equal(response.status, 200);
+      const signed = response.data;
       assert.equal(signed.state, 'authorized');
       assert.equal(signed.authorization.eventId, event.id);
       assert.equal(signed.authorization.tierId, studentTier.id);
@@ -156,6 +164,9 @@ test('owner event registration, private student claim and authenticated purchase
         'Ed25519', key, Uint8Array.from(Buffer.from(signed.signature, 'hex')), Uint8Array.from(bytes),
       ));
       assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM purchase_relay_authorizations').get()?.n, 1);
+      const replay = await app.request('POST', purchasePath, buyer, body);
+      assert.equal(replay.status, 409);
+      assert.equal(replay.data.error?.code, 'WALLET_CHALLENGE_REPLAYED');
       const recoveredByOperator = await invoke<SignedPurchaseAuthorizationV1>(relayCli, ['authorize', claim.permitId], {
         ...managedEnv, PORTKEY_MIDNIGHT_NODE_PORT: childEnv.PORTKEY_MIDNIGHT_NODE_PORT,
         PORTKEY_MIDNIGHT_INDEXER_PORT: childEnv.PORTKEY_MIDNIGHT_INDEXER_PORT,
@@ -164,7 +175,7 @@ test('owner event registration, private student claim and authenticated purchase
       assert.equal(state, 'authorized');
       assert.deepEqual(recoveredByOperator, envelope);
       proofRequest = { buyer, path: `${purchasePath}/${claim.permitId}`, signed };
-      t.diagnostic(JSON.stringify({ claim, signed, signatureVerified: true }));
+      t.diagnostic(JSON.stringify({ claim, finalizedBlock: signed.finalizedBlock, signatureVerified: true }));
     } finally { await app.close(); }
     const reopened = await purchaseFixture(fixtureOptions);
     try {

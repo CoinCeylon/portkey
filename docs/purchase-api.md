@@ -1,6 +1,6 @@
-# B5.3 purchase authorization API
+# Purchase authorization API
 
-Express queues owner registration requests, reports finalized Midnight registration, and calls the B5.2 relay for student purchase authorization. The [OpenAPI document](../apps/backend/openapi.json) defines exact JSON schemas, authentication and signed response examples.
+Express queues owner registration requests, reports finalized Midnight registration, and calls the relay for student purchases after verifying Cardano wallet consent. The [OpenAPI document](../apps/backend/openapi.json) defines exact JSON schemas, authentication and signed response examples.
 
 ## Registration lifecycle
 
@@ -21,7 +21,8 @@ All paths are under `/api/v1` and require the existing session cookie. POST requ
 | `POST /events/{eventId}/chain-registration` | Owner queues registration with `{}` |
 | `GET /events/{eventId}/chain-registration` | Read lifecycle, source and transaction evidence |
 | `GET /events/{eventId}/tiers/{tierId}/purchase-readiness` | Read student-tier purchase readiness |
-| `POST /events/{eventId}/tiers/{tierId}/purchase-authorizations` | Submit `{"permitId":"<64 lowercase hex characters>"}` |
+| `POST /events/{eventId}/tiers/{tierId}/purchase-authorizations/challenge` | Submit `{"permitId":"<64 lowercase hex>","addressHex":"<raw lowercase hex>"}` |
+| `POST /events/{eventId}/tiers/{tierId}/purchase-authorizations` | Submit `{"permitId":"…","challengeId":"…","signature":"…","key":"…"}` |
 | `GET /events/{eventId}/tiers/{tierId}/purchase-authorizations/{permitId}` | Recover an existing authorization |
 
 ```bash
@@ -31,7 +32,13 @@ curl -fsS -b "$jar" -H "Origin: $origin" -H "X-CSRF-Token: $csrf" \
   -H 'Content-Type: application/json' -d '{}' "$registration"
 curl -fsS -b "$jar" -H "Origin: $origin" "$registration"
 curl -fsS -b "$jar" -H "Origin: $origin" "$tier/purchase-readiness"
-jq -nc --arg permitId "$permit_id" '{permitId:$permitId}' |
+jq -nc --arg permitId "$permit_id" --arg addressHex "$address_hex" '{permitId:$permitId,addressHex:$addressHex}' |
+  curl --fail-with-body -sS -b "$jar" -H "Origin: $origin" -H "X-CSRF-Token: $csrf" \
+    -H 'Content-Type: application/json' --data-binary @- "$tier/purchase-authorizations/challenge"
+
+# Use the wallet to obtain wallet_signature and wallet_key from the challenge response.
+jq -nc --arg permitId "$permit_id" --arg challengeId "$challenge_id" \
+  --arg signature "$wallet_signature" --arg key "$wallet_key" '{permitId:$permitId,challengeId:$challengeId,signature:$signature,key:$key}' |
   curl --fail-with-body -sS -b "$jar" -H "Origin: $origin" -H "X-CSRF-Token: $csrf" \
     -H 'Content-Type: application/json' --data-binary @- "$tier/purchase-authorizations"
 curl --fail-with-body -sS -b "$jar" -H "Origin: $origin" "$tier/purchase-authorizations/$permit_id"
@@ -41,14 +48,16 @@ A ready response includes the event and tier IDs, `studentOnly: true`, `registra
 
 | HTTP | Purchase response or error codes |
 | --- | --- |
-| 200 | `authorized`. Authorization is ready to use in a Cardano mint attempt. |
-| 202 | `pending`, with `PERMIT_NOT_FINALIZED` or `AUTHORIZATION_NOT_ISSUED`. An unknown permit and an unfinalized permit both look absent at the verified snapshot. |
-| 400 | `INVALID_REQUEST`, including malformed IDs or extra submission fields. |
-| 401, 403 | `UNAUTHENTICATED`, `CSRF_INVALID` or `ORIGIN_FORBIDDEN`. |
+| 200 | The challenge endpoint returns `challengeId`, `addressHex`, `payloadHex` and numeric `expiresAtUnixMs`. Submission and recovery return the signed `authorized` envelope. |
+| 202 | `PERMIT_NOT_FINALIZED` means the permit was absent at the verified snapshot. GET can also return `AUTHORIZATION_NOT_ISSUED`. |
+| 400, 413, 415 | `INVALID_REQUEST` for malformed or extra fields, `BODY_TOO_LARGE` for bodies over 32 KiB, or `JSON_REQUIRED`. |
+| 401 | `UNAUTHENTICATED` includes a session revoked or expired while Midnight was being read. |
+| 403 | `CSRF_INVALID`, `ORIGIN_FORBIDDEN`, `WALLET_ADDRESS_MISMATCH`, `WALLET_PROOF_INVALID` or `WALLET_CHALLENGE_INVALID` for an unknown challenge or a mismatched session, purpose or operation. |
 | 404 | `EVENT_NOT_FOUND` or `TIER_NOT_FOUND`. Drafts are visible to owners only. |
-| 409 | `REGISTRATION_NOT_READY`, `TIER_NOT_STUDENT_ONLY`, `EVENT_NOT_LISTED` or `PERMIT_MISMATCH` or `FIXTURE_PURCHASE_INPUT`. |
-| 410 | `expired` with `AUTHORIZATION_EXPIRED`. The original record is retained. Requests for the matching saved authorization can report expiry during a Midnight outage. |
-| 503 | `unavailable`, with `PURCHASES_DISABLED`, `ROUTE_MISMATCH`, `MIDNIGHT_UNAVAILABLE`, `ROUTE_CONFLICT` or `AUTHORIZATION_CORRUPT`, `ROUTE_NOT_PINNED` or `CREDENTIAL_DEPLOYMENT_MISMATCH`. |
+| 409 | `REGISTRATION_NOT_READY`, `TIER_NOT_STUDENT_ONLY`, `EVENT_NOT_LISTED`, `PERMIT_MISMATCH`, `FIXTURE_PURCHASE_INPUT` or `WALLET_CHALLENGE_REPLAYED`. |
+| 410 | `WALLET_CHALLENGE_EXPIRED` permits a new wallet challenge. `AUTHORIZATION_EXPIRED` is terminal for the permit's persisted authorization and can be reported during a Midnight outage. |
+| 429 | `PURCHASE_RATE_LIMITED` includes `Retry-After`. `WALLET_CHALLENGE_ATTEMPTS_EXHAUSTED` requires a new challenge. |
+| 503 | `PURCHASES_DISABLED`, `ROUTE_MISMATCH`, `MIDNIGHT_UNAVAILABLE`, `ROUTE_CONFLICT`, `AUTHORIZATION_CORRUPT`, `ROUTE_NOT_PINNED`, `CREDENTIAL_DEPLOYMENT_MISMATCH` or `WALLET_CHALLENGE_CAPACITY`. |
 
 Registration POST also returns `REGISTRATION_DISABLED` (503) or `REGISTRATION_SOURCE_CONFLICT` / `CREDENTIAL_DEPLOYMENT_MISMATCH` (409). Editing frozen settings or deleting a queued event returns `EVENT_SETTINGS_FROZEN` (409). Ordinary API errors use an `error` object with a request ID. Purchase lifecycle responses have a top-level state and, where applicable, a code.
 
@@ -57,14 +66,32 @@ Registration POST also returns `REGISTRATION_DISABLED` (503) or `REGISTRATION_SO
 1. Sign in and read `GET /api/v1/students/credential`. Require `state: "confirmed"` and compare `deployment` to the network, genesis hash and address from the event registration endpoint. Existing B4 credential databases remain pinned to B4. Use an isolated B5.1 issuer and application database for this demonstration.
 2. Check the student tier's purchase readiness and get the buyer's 28-byte Cardano payment verification key hash from the wallet.
 3. Run the [separate student CLI](student-eligibility.md#student-client-and-http-api) with `claim-managed <private-file> <contract-address> <event-uuid> <tier-uuid> <buyer-hash>` and the dedicated loopback student prover. Export the three public `PORTKEY_RELAY_SOURCE_*` values from the event registration and set `PORTKEY_STUDENT_CREDENTIAL_DEPLOYMENT` to the confirmed credential status value. The CLI checks those values against the node before proving. The student secret and membership path stay outside Express. The demonstration uses the CLI for proving.
-4. POST only the public permit ID in the JSON body. A 202 indicates the permit is not finalized or that no authorization has been saved. After an ambiguous response, GET the authorization. Retry POST for `AUTHORIZATION_NOT_ISSUED`. Repeated successful requests return the same unexpired authorization.
-5. Pass the signed envelope to the Cardano builder. Require the bound buyer to sign and receive the ownership output. Verify destination, event, tier, one-ticket quantity and expiry, and atomically consume the replay identity on Cardano. A failed mint can retry before expiry with the same authorization. Renewal awaits authoritative Cardano consumption checks. An expired authorization is terminal for this release. Do not start a new Midnight claim to work around expiry.
+4. Wait for finalized state. POST the permit ID and exact raw Cardano address to `/challenge`. A `202 PERMIT_NOT_FINALIZED` response has no challenge. Poll with backoff and respect `Retry-After`. The five-minute wallet challenge begins when issued. Purchase authorization expiry starts only when an authorization is saved.
+5. Present the purchase for consent in the wallet using `walletApi.signData(addressHex, payloadHex)` from the challenge response. Submit the original permit ID, challenge ID, and returned `signature` and `key` from the same authenticated session. The server rechecks the finalized permit, buyer and route.
+6. Receive the signed relay authorization. After a timeout or ambiguous response, GET by permit ID. A recovered envelope has the original expiry. If GET returns `AUTHORIZATION_NOT_ISSUED`, retry submission with the same valid challenge or request a fresh one if it expired. A consumed challenge returns `WALLET_CHALLENGE_REPLAYED`. Use GET to recover that authorization.
+7. Pass the signed envelope to the Cardano builder. Require the bound buyer to sign and receive the ownership output. The Cardano policy must verify destination, event, tier, one-ticket quantity and expiry, and atomically consume the replay identity. A failed mint can retry before expiry with the same authorization. An expired authorization is terminal for this release. Do not start a new Midnight claim to work around expiry.
 
-A session authenticates the API caller. Cardano establishes wallet ownership. Any session with a public permit ID may access its buyer-bound authorization for a listed ready event. The authorization table contains public purchase bindings without student account IDs or institutional emails. The backend can still correlate an authenticated request with the permit while handling it. Request logging omits URLs and bodies. The relay relies on trusted Midnight node and indexer state, and the Cardano validator trusts the configured relay key. A purchase succeeds when Cardano confirms the mint. The relay database cannot replace Cardano's single-use enforcement.
+## Limits and trust boundaries
+
+| Endpoint | Per account per minute | Per connected IP per minute |
+| --- | ---: | ---: |
+| Issue challenge | 15 | 120 |
+| Submit proof | 20 | 120 |
+| Recover authorization | 30 | 180 |
+
+The quotas persist in SQLite and use fixed one-minute windows. IP scope uses the connected peer. Reverse proxies share their connection quota. A challenge allows five well-formed requests with failing wallet proofs. Cleanup removes expired challenges at issuance and removes the session's challenge rows on logout. The challenge table is capped at 10,000 rows.
+
+SQLite commits proof consumption with authorization persistence. Chain reads complete before the transaction begins. A failing signature, chain outage or failed write leaves the permit's authorization expiry unchanged. A new valid challenge for an already authorized permit returns the original envelope before expiry.
+
+The challenge table links the session hash to public purchase bindings temporarily. The authorization table has no session identifier or institutional email. The backend can correlate requests while handling them and while their challenge rows remain. Request logs contain request ID, method, status and duration. Any authenticated caller with the public permit ID can recover a previously issued buyer-bound authorization for a listed, ready tier. GET only reads existing authorization state.
+
+The managed `relay -- authorize` command can issue and start expiry without browser wallet proof. Access requires the operator's configured key, database and route. Treat shell and signing-key access as privileged. The HTTP API requires wallet proof for issuance. Both paths share the persistent database and pins, and an operator-issued authorization retains its original expiry.
+
+The Cardano testnet address tag applies to multiple testnets. Wallet consent signs the configured destination genesis and policy explicitly. The relay trusts the configured Midnight node and indexer, and the Cardano validator trusts its configured relay key. An authorized purchase becomes a ticket after a Cardano mint confirms. This milestone tested the local Midnight path with a synthetic wallet and destination. Live Lace and Eternl interoperability and Cardano minting remain unverified.
 
 ## Configuration and Cardano teammate inputs
 
-Express uses `DATABASE_PATH` for registration and authorization. Migration 005 adds registration tables. Express and both operator commands load the same `apps/backend/.env` by default. They share `DATABASE_PATH` and the same source, Cardano route and relay key configuration. The managed relay rejects a separate `PORTKEY_RELAY_DB_PATH`. Use a separate database and port for a demo with B5.1 student issuance. Keep the original B4, database and SMTP configuration for the current instance.
+Express uses `DATABASE_PATH` for registration and authorization. Migration 005 adds registration tables and migration 006 adds wallet challenges. Express and both operator commands load the same `apps/backend/.env` by default. They share `DATABASE_PATH` and the same source, Cardano route and relay key configuration. The managed relay rejects a separate `PORTKEY_RELAY_DB_PATH`. Use a separate database and port for a demo with B5.1 student issuance. Keep the original B4, database and SMTP configuration for the current instance.
 
 | Variable | Required value |
 | --- | --- |
@@ -136,4 +163,8 @@ Local regression checks passed 40 backend tests, 23 Compact tests, the counter t
 - All 42 backend tests and strict TypeScript checks passed. The tests cover a mismatched credential deployment, a missing or changed route pin, frozen settings before and after finalization, rejection of the published demo buyer, policy and key, ordinary login and listing with an unavailable relay, and terminal expiry without a Midnight read.
 - This was a regression with isolated data, a fresh test key and a synthetic destination. The final Cardano purchase still requires the actual buyer wallet, agreed Cardano deployment and relay verification key.
 
+## December 12, 2026 wallet challenge integration
 
+The isolated local Ledger 9 test used the running node, indexer, and operator and student proof servers. A fresh B5.1 contract was deployed at block 12884 and its credential was registered at block 12888. Event and tier registration finalized at block 12905. The student process claimed the permit at block 12915 in transaction `008d438a0351500e1f7393da1db199649f9018b7e2bcfc37aa24e4c0e4cd657cb3`.
+
+HTTP issued a challenge without an authorization row, verified the synthetic wallet signature and persisted one authorization. A repeated proof returned `409 WALLET_CHALLENGE_REPLAYED`. Web Crypto verified the relay signature over the existing 258-byte message. The managed operator CLI and GET after restarting Express returned the same envelope from the isolated SQLite database.
