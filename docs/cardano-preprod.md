@@ -76,6 +76,4 @@ cd web && npm run dev
 4. **Capped Resale (`/passes` -> `Resell` -> `/events/[id]` Resale tab)**:
    - Slider enforces `max_resale_bps` cap (e.g., 105%). List on Preprod -> `(100)+(222)` lock into escrow.
    - Purchase resale -> verifies organizer royalty payout (1 tADA floor minimum) + seller proceeds; `student_only` resales co-sign via `/api/v1/cardano/resale/cosign`.
-5. **Rotating Gate QR & On-Chain Redemption (`/passes` `Show QR` -> `/scan`)**:
-   - **Activate QR** signs one-time 15m CIP-8 delegation + acquires WakeLock + rotates 30s Ed25519 QR inside `#FFFFFF` quiet zone.
-   - `/scan` validates via `POST /api/v1/gate/scan`, locks SQLite immediately (`Valid` <1s), enqueues background Preprod `Redeem`, transitions `Syncing` -> `Redeemed · Synced` with `preprod.cexplorer.io` link, and blocks replay/expired scans.
+5. **Gate admission** is paused in the scanner UI pending the Cardano handoff. The retired `POST /api/v1/gate/scan` returns `410 GATE_LEGACY_DISABLED`. Legacy records remain available to authorized staff as historical audit data. The supported backend lifecycle uses wallet-authorized gate sessions, canonical signed QRs, atomic check-in and durable redemption. [Gate check-in API](gate-checkins.md) · [Cardano redemption handoff](gate-redemption.md)

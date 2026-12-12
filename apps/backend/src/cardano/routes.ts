@@ -20,7 +20,7 @@ import {
   toPublicCardanoConfig,
   type CardanoConfig,
 } from './config.ts';
-import { createGateService, gateScanInput } from './gate.ts';
+import { createLegacyGateHistory } from './gate.ts';
 import {
   findEventRegistryUtxo,
   findTicketRefByAssetId,
@@ -79,7 +79,6 @@ export interface CardanoServiceOptions {
   relayer?: RelayerWalletHandle | null;
   queue?: SerialTaskQueue;
   mintRegistry?: (registry: EventRegistryData) => Promise<{ txHash: string; beaconUnit: string }>;
-  redeemTicket?: (assetId: string) => Promise<{ txHash: string }>;
 }
 
 export async function prepareCardanoService(
@@ -162,22 +161,7 @@ export function mountCardanoRoutes(
   const provider = options?.provider ?? null;
   const relayer = options?.relayer ?? null;
 
-  const gate = createGateService(
-    db,
-    staff,
-    {
-      explorerBaseUrl: cfg.explorerBaseUrl,
-      policyId: cfg.policyId,
-      scriptAddress: cfg.scriptAddress,
-      scriptCbor: cfg.scriptCbor,
-      client,
-      provider,
-      relayer,
-      queue,
-      redeemTicket: options?.redeemTicket,
-    },
-    now,
-  );
+  const listLegacyGateHistory = createLegacyGateHistory(db, staff, cfg.explorerBaseUrl);
 
   function requireScriptConfig() {
     if (!cfg.policyId || !cfg.scriptAddress || !cfg.scriptCbor || !cfg.relayerPkh) {
@@ -494,17 +478,14 @@ export function mountCardanoRoutes(
     });
   });
 
-  api.post('/gate/scan', jsonRequired, async (req, res) => {
-    const identity = auth.requireIdentity(req, true);
-    const payload = parse(gateScanInput, req.body);
-    const result = await gate.scanTicket(identity.id, payload);
-    return res.json(result);
+  api.post('/gate/scan', (req, _res) => {
+    auth.requireIdentity(req, true);
+    throw new ApiError(410, 'GATE_LEGACY_DISABLED', 'Legacy gate admission is disabled. Use the event-scoped check-in integration.');
   });
 
-  api.get('/gate/scans', async (req, res) => {
+  api.get('/gate/scans', (req, res) => {
     const identity = auth.requireIdentity(req);
     const { eventId } = parse(gateScansQuery, req.query);
-    const scans = await gate.listScans(identity.id, eventId);
-    return res.json({ scans });
+    res.json({ scans: listLegacyGateHistory(identity.id, eventId.toLowerCase()) });
   });
 }

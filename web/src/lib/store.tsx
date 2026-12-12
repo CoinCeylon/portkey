@@ -41,7 +41,7 @@ import {
   setupPreprodCollateral,
   type ConnectedCardanoWallet,
 } from "./cardano/wallet";
-import type { CardanoPublicConfig, GateScanRecord } from "@shared/cardano.ts";
+import type { CardanoPublicConfig } from "@shared/cardano.ts";
 import {
   LKR_PER_ADA,
   LOVELACE_PER_ADA,
@@ -75,19 +75,6 @@ export type UserSession = {
 
 export type Wallet = ConnectedCardanoWallet;
 
-export type ScanStatus = "valid" | "used" | "expired";
-export type ScanEntry = {
-  id: string;
-  passId: string;
-  time: string;
-  gate: string;
-  status: ScanStatus;
-  synced: boolean;
-  txHash?: string | null;
-  explorerUrl?: string | null;
-  detail?: string;
-};
-
 export type ScanAuth = {
   allowed: boolean;
   badge?: "Event creator" | "Authorized staff";
@@ -120,7 +107,6 @@ type Store = Persisted & {
   hydrated: boolean;
   apiOnline: boolean;
   cardanoConfig: CardanoPublicConfig | null;
-  scans: ScanEntry[];
   scannerEvents: BackendScannerEvent[];
   walletModalOpen: boolean;
   verifyOpen: boolean;
@@ -158,8 +144,6 @@ type Store = Persisted & {
   listPass: (passId: string, priceLkr: number, txHash?: string) => void;
   keepPass: (passId: string, txHash?: string) => void;
   addEvent: (e: EventItem) => Promise<EventItem>;
-  recordScan: (eventId: string, status: ScanStatus, gateLabel?: string) => ScanEntry;
-  recordGateScanResult: (eventId: string, status: ScanStatus, gateLabel: string, scan?: GateScanRecord, detail?: string) => ScanEntry;
   resetDemo: () => void;
 };
 
@@ -177,18 +161,7 @@ const DEFAULTS: Persisted = {
   claimedCounts: {},
 };
 
-const SEED_SCANS: ScanEntry[] = [
-  { id: "s4", passId: "PK-0476", time: "19:41:52", gate: "Gate A", status: "valid", synced: true },
-  { id: "s3", passId: "PK-0451", time: "19:41:07", gate: "Gate A", status: "valid", synced: true },
-  { id: "s2", passId: "PK-0399", time: "19:40:33", gate: "Gate A", status: "used", synced: true },
-  { id: "s1", passId: "PK-0388", time: "19:39:58", gate: "Gate A", status: "valid", synced: true },
-];
-
 const StoreContext = createContext<Store | null>(null);
-
-function nowTime() {
-  return new Date().toLocaleTimeString("en-GB", { hour12: false });
-}
 
 function walletFromId(id: WalletId): Wallet {
   const w = WALLETS.find((x) => x.id === id)!;
@@ -271,7 +244,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [apiOnline, setApiOnline] = useState(false);
   const [cardanoConfig, setCardanoConfig] = useState<CardanoPublicConfig | null>(null);
-  const [scans, setScans] = useState<ScanEntry[]>(SEED_SCANS);
   const [scannerEvents, setScannerEvents] = useState<BackendScannerEvent[]>([]);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
@@ -894,61 +866,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const validScanSeq = useRef(482);
-
-  const recordScan = useCallback((eventId: string, status: ScanStatus, gateLabel?: string) => {
-    const passId =
-      status === "valid"
-        ? `PK-${String(validScanSeq.current++).padStart(4, "0")}`
-        : status === "used"
-          ? "PK-0482"
-          : "PK-0317";
-    const entry: ScanEntry = {
-      id: randomHex(8),
-      passId,
-      time: nowTime(),
-      gate: gateLabel && gateLabel !== "All gates" ? gateLabel : "Gate A",
-      status,
-      synced: status !== "valid",
-    };
-    setScans((list) => [entry, ...list].slice(0, 5));
-    if (status === "valid") {
-      setState((s) => ({
-        ...s,
-        events: s.events.map((e) => (e.id === eventId ? { ...e, checkedIn: e.checkedIn + 1 } : e)),
-      }));
-      setTimeout(() => {
-        setScans((list) => list.map((x) => (x.id === entry.id ? { ...x, synced: true } : x)));
-      }, 4000);
-    }
-    return entry;
-  }, []);
-
-  const recordGateScanResult = useCallback(
-    (eventId: string, status: ScanStatus, gateLabel: string, scan?: GateScanRecord, detail?: string): ScanEntry => {
-      const entry: ScanEntry = {
-        id: scan?.assetId ? `${scan.assetId.slice(0, 8)}-${Date.now()}` : randomHex(8),
-        passId: scan ? `PK-${scan.assetId.slice(0, 6).toUpperCase()}` : "QR-CHECK",
-        time: scan ? new Date(scan.checkedInAt).toLocaleTimeString("en-GB", { hour12: false }) : nowTime(),
-        gate: gateLabel && gateLabel !== "All gates" ? gateLabel : "Gate A",
-        status,
-        synced: scan ? scan.redeemState === "confirmed" : status !== "valid",
-        txHash: scan?.redeemTxHash ?? null,
-        explorerUrl: scan?.explorerUrl ?? null,
-        detail,
-      };
-      setScans((list) => [entry, ...list].slice(0, 5));
-      if (status === "valid") {
-        setState((s) => ({
-          ...s,
-          events: s.events.map((e) => (e.id === eventId ? { ...e, checkedIn: e.checkedIn + 1 } : e)),
-        }));
-      }
-      return entry;
-    },
-    [],
-  );
-
   const value = useMemo<Store>(
     () => ({
       ...state,
@@ -956,7 +873,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       hydrated,
       apiOnline,
       cardanoConfig,
-      scans,
       scannerEvents,
       walletModalOpen,
       verifyOpen,
@@ -997,12 +913,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       listPass,
       keepPass,
       addEvent,
-      recordScan,
-      recordGateScanResult,
       resetDemo: () => {
         window.localStorage.removeItem(STORAGE_KEY);
         setState(DEFAULTS);
-        setScans(SEED_SCANS);
       },
     }),
     [
@@ -1010,7 +923,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       hydrated,
       apiOnline,
       cardanoConfig,
-      scans,
       scannerEvents,
       walletModalOpen,
       verifyOpen,
@@ -1035,8 +947,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       listPass,
       keepPass,
       addEvent,
-      recordScan,
-      recordGateScanResult,
     ],
   );
 

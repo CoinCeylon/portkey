@@ -26,12 +26,12 @@ import {
 } from '../../../packages/sdk/cardano/datum.ts';
 import { createApp } from '../src/app.ts';
 import { CARDANO_PREPROD_GENESIS_HASH, derivePortkeyScript, loadCardanoConfig } from '../src/cardano/config.ts';
-import { encodeGateDelegationPayload } from '../src/cardano/gate.ts';
 import type { CardanoChainClient } from '../src/cardano/queries.ts';
 import { createSerialQueue } from '../src/cardano/relayer.ts';
 import type { CardanoServiceOptions } from '../src/cardano/routes.ts';
 import { openDatabase } from '../src/db.ts';
 import type { Mailer } from '../src/mail.ts';
+import { purchaseFixture } from './support/purchase-fixture.ts';
 
 const origin = 'http://localhost:3000';
 const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
@@ -93,6 +93,35 @@ async function loginPortal(baseUrl: string, otps: Map<string, string>, email: st
     csrf: String(verRes.body.csrfToken),
   };
 }
+
+function legacyQr(eventId: string, assetId: string, time: number) {
+  const wallet = generateKeyPairSync('ed25519');
+  const publicKey = Buffer.from(wallet.publicKey.export({ format: 'jwk' }).x!, 'base64url');
+  const address = '60' + Buffer.from(blake2b(publicKey, { dkLen: 28 })).toString('hex');
+  const gate = generateKeyPairSync('ed25519');
+  const meta = {
+    domain: 'portkey:gate-session:v1', assetId, eventId,
+    gatePubKey: Buffer.from(gate.publicKey.export({ format: 'jwk' }).x!, 'base64url').toString('hex'),
+    validUntil: time + 15 * 60_000, walletAddressHex: address,
+  };
+  const delegation = { ...meta, ...signCip8Delegation(wallet, address, Buffer.from(JSON.stringify(meta))) };
+  const sig = sign(null, Buffer.from(`${assetId}|${time}`), gate.privateKey).toString('hex');
+  return { v: 1, assetId, eventId, ts: time, sig, delegation };
+}
+
+test('a signed legacy QR for a fabricated ticket cannot grant admission without Cardano configuration', async (t) => {
+  const f = await purchaseFixture({ purchases: () => ({}), now: () => Date.UTC(2027, 0, 2, 10, 30) });
+  t.after(() => f.close());
+  const owner = await f.signIn('legacy-scan@example.test');
+  const event = await f.createEvent(owner);
+  const fabricated = legacyQr(event.id, '90'.repeat(28), Date.UTC(2027, 0, 2, 10, 30));
+  const result = await f.request('POST', '/gate/scan', owner, fabricated);
+  assert.equal(result.status, 410);
+  assert.equal(result.data.error?.code, 'GATE_LEGACY_DISABLED');
+  assert.equal((await f.request('POST', `/events/${event.id}/check-ins`, owner, { qr: JSON.stringify(fabricated) })).status, 400);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM cardano_gate_redemptions').get()?.n, 0);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM gate_checkins').get()?.n, 0);
+});
 
 test('datum codecs round-trip TicketRef and EventRegistry through Mesh serializeData/deserializeDatum', () => {
   const eventId = randomUUID();
@@ -210,7 +239,7 @@ test('createSerialQueue serializes async tasks in strict FIFO order despite reje
   assert.deepEqual(events, ['t1-start', 't1-end', 't2-fail', 't3-start', 't3-end']);
 });
 
-test('Cardano endpoints + CIP-8/Ed25519 gate scan lock, reject duplicates/expired QRs, and confirm async Preprod redeem', async (t: TestContext) => {
+test('Cardano registry and ticket queries remain available while legacy gate records are read-only', async (t: TestContext) => {
   const db = openDatabase(':memory:');
   const otps = new Map<string, string>();
   const mail: Mailer = {
@@ -220,7 +249,7 @@ test('Cardano endpoints + CIP-8/Ed25519 gate scan lock, reject duplicates/expire
     async sendInvitation() {},
   };
 
-  let currentTime = Date.UTC(2026, 11, 12, 12, 0, 0);
+  const currentTime = Date.UTC(2026, 11, 12, 12, 0, 0);
   const relayerPkh = '11'.repeat(28);
   const derived = derivePortkeyScript(relayerPkh, CARDANO_PREPROD_GENESIS_HASH);
 
@@ -228,7 +257,6 @@ test('Cardano endpoints + CIP-8/Ed25519 gate scan lock, reject duplicates/expire
   const walletKp = generateKeyPairSync('ed25519');
   const walletPubRaw = Uint8Array.from(Buffer.from(walletKp.publicKey.export({ format: 'jwk' }).x!, 'base64url'));
   const holderPkh = Buffer.from(blake2b(walletPubRaw, { dkLen: 28 })).toString('hex');
-  const walletAddressHex = `60${holderPkh}`;
   const walletBech32 = serializeAddressObj(pubKeyAddress(holderPkh), 0);
 
   const assetSuffix = 'aa'.repeat(28);
@@ -236,7 +264,6 @@ test('Cardano endpoints + CIP-8/Ed25519 gate scan lock, reject duplicates/expire
   let activeEventId = '';
   let activeTierId = '';
 
-  const confirmedTxs = new Set<string>();
   const mockClient: CardanoChainClient = {
     async fetchScriptUtxos() {
       if (!activeEventId || !activeTierId) return [];
@@ -318,8 +345,8 @@ test('Cardano endpoints + CIP-8/Ed25519 gate scan lock, reject duplicates/expire
         },
       ];
     },
-    async fetchTxInfo(hash) {
-      return { confirmed: confirmedTxs.has(hash), blockHeight: 12345 };
+    async fetchTxInfo() {
+      return { confirmed: true, blockHeight: 12345 };
     },
     async submitTx() {
       return '78'.repeat(32);
@@ -347,10 +374,6 @@ test('Cardano endpoints + CIP-8/Ed25519 gate scan lock, reject duplicates/expire
       txHash: '88'.repeat(32),
       beaconUnit: `${derived.policyId}72656731${'00'.repeat(28)}`,
     }),
-    redeemTicket: async () => {
-      confirmedTxs.add(redeemTxHash);
-      return { txHash: redeemTxHash };
-    },
   };
 
   const app = createApp({
@@ -426,110 +449,21 @@ test('Cardano endpoints + CIP-8/Ed25519 gate scan lock, reject duplicates/expire
   assert.equal(resalesRes.status, 200);
   assert.equal((resalesRes.body.listings as unknown[]).length, 1);
 
-  // Build ephemeral Ed25519 key + CIP-8 delegation for Gate QR
-  const gateKp = generateKeyPairSync('ed25519');
-  const gatePubHex = Buffer.from(gateKp.publicKey.export({ format: 'jwk' }).x!, 'base64url').toString('hex');
-  const validUntil = currentTime + 15 * 60_000;
-  const delegationMeta = {
-    domain: 'portkey:gate-session:v1' as const,
-    assetId: assetSuffix,
-    eventId: activeEventId,
-    gatePubKey: gatePubHex,
-    validUntil,
-    walletAddressHex,
-  };
-  const delegationSigs = signCip8Delegation(walletKp, walletAddressHex, encodeGateDelegationPayload(delegationMeta));
-  const qrSig = Buffer.from(sign(null, Buffer.from(`${assetSuffix}|${currentTime}`), gateKp.privateKey)).toString('hex');
-
-  // 1. Valid scan
-  const scanOk = await httpJson(baseUrl, '/gate/scan', {
-    method: 'POST',
-    cookie: host.cookie,
-    csrf: host.csrf,
-    body: {
-      v: 1,
-      assetId: assetSuffix,
-      eventId: activeEventId,
-      ts: currentTime,
-      sig: qrSig,
-      delegation: { ...delegationMeta, ...delegationSigs },
-      gate: 'Gate A',
-    },
+  db.prepare(`
+    INSERT INTO cardano_gate_redemptions
+      (asset_id, event_id, tier_id, gate, holder_pkh, checked_in_at, redeem_state, redeem_tx_hash)
+    VALUES (?, ?, ?, ?, ?, ?, 'submitted', ?)
+  `).run(assetSuffix, activeEventId, activeTierId, 'north', holderPkh, currentTime, redeemTxHash);
+  const result = await httpJson(baseUrl, '/gate/scan', {
+    method: 'POST', cookie: host.cookie, csrf: host.csrf,
+    body: legacyQr(activeEventId, listedSuffix, currentTime),
   });
-  assert.equal(scanOk.status, 200);
-  assert.equal(scanOk.body.verdict, 'valid', JSON.stringify(scanOk.body));
-
-  // Wait for queued background redeem to run
-  await queue.enqueue(async () => undefined);
-  const scansList = await httpJson(baseUrl, `/gate/scans?eventId=${activeEventId}`, { cookie: host.cookie });
-  assert.equal(scansList.status, 200);
-  const firstScan = (scansList.body.scans as Array<{ redeemState: string; redeemTxHash: string }>)[0]!;
-  assert.equal(firstScan.redeemState, 'confirmed');
-  assert.equal(firstScan.redeemTxHash, redeemTxHash);
-
-  // 2. Duplicate scan blocked
-  const scanDup = await httpJson(baseUrl, '/gate/scan', {
-    method: 'POST',
-    cookie: host.cookie,
-    csrf: host.csrf,
-    body: {
-      v: 1,
-      assetId: assetSuffix,
-      eventId: activeEventId,
-      ts: currentTime,
-      sig: qrSig,
-      delegation: { ...delegationMeta, ...delegationSigs },
-    },
-  });
-  assert.equal(scanDup.status, 200);
-  assert.equal(scanDup.body.verdict, 'used');
-  assert.equal(scanDup.body.code, 'ALREADY_USED');
-
-  // 3. Expired QR (>30s) blocked
-  const staleTs = currentTime - 31_000;
-  const staleSig = Buffer.from(sign(null, Buffer.from(`${assetSuffix}|${staleTs}`), gateKp.privateKey)).toString('hex');
-  const scanExpired = await httpJson(baseUrl, '/gate/scan', {
-    method: 'POST',
-    cookie: host.cookie,
-    csrf: host.csrf,
-    body: {
-      v: 1,
-      assetId: assetSuffix,
-      eventId: activeEventId,
-      ts: staleTs,
-      sig: staleSig,
-      delegation: { ...delegationMeta, ...delegationSigs },
-    },
-  });
-  assert.equal(scanExpired.status, 200);
-  assert.equal(scanExpired.body.verdict, 'expired');
-  assert.equal(scanExpired.body.code, 'QR_EXPIRED');
-
-  // 4. Listed resale ticket blocked at gate
-  const listedDelegMeta = {
-    domain: 'portkey:gate-session:v1' as const,
-    assetId: listedSuffix,
-    eventId: activeEventId,
-    gatePubKey: gatePubHex,
-    validUntil,
-    walletAddressHex,
-  };
-  const listedSigs = signCip8Delegation(walletKp, walletAddressHex, encodeGateDelegationPayload(listedDelegMeta));
-  const listedQrSig = Buffer.from(sign(null, Buffer.from(`${listedSuffix}|${currentTime}`), gateKp.privateKey)).toString('hex');
-  const scanListed = await httpJson(baseUrl, '/gate/scan', {
-    method: 'POST',
-    cookie: host.cookie,
-    csrf: host.csrf,
-    body: {
-      v: 1,
-      assetId: listedSuffix,
-      eventId: activeEventId,
-      ts: currentTime,
-      sig: listedQrSig,
-      delegation: { ...listedDelegMeta, ...listedSigs },
-    },
-  });
-  assert.equal(scanListed.status, 200);
-  assert.equal(scanListed.body.verdict, 'invalid');
-  assert.equal(scanListed.body.code, 'TICKET_LISTED_FOR_RESALE');
+  assert.equal(result.status, 410);
+  assert.equal((result.body.error as { code: string }).code, 'GATE_LEGACY_DISABLED');
+  const scans = await httpJson(baseUrl, `/gate/scans?eventId=${activeEventId}`, { cookie: host.cookie });
+  assert.equal(scans.status, 200);
+  assert.deepEqual((scans.body.scans as Array<{ redeemState: string; redeemTxHash: string }>)
+    .map(({ redeemState, redeemTxHash }) => ({ redeemState, redeemTxHash })), [{ redeemState: 'submitted', redeemTxHash }]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM gate_redemptions').get()?.n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM cardano_gate_redemptions').get()?.n, 1);
 });

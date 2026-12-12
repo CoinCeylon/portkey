@@ -297,7 +297,6 @@ import type {
   ChainResaleListingView,
   ChainTicketView,
   EventRegistryData,
-  GateScanRecord,
 } from "@shared/cardano.ts";
 import type { PurchaseAuthorizationV1 } from "@shared/purchase-permit.ts";
 
@@ -499,25 +498,4 @@ export async function getCardanoTxStatusApi(txHash: string): Promise<{
   explorerUrl: string;
 }> {
   return apiFetch(`/cardano/tx/${txHash}`);
-}
-
-export async function postGateScanApi(payload: Record<string, unknown>): Promise<{
-  verdict: "valid" | "used" | "expired" | "invalid";
-  code: string;
-  message: string;
-  scan?: GateScanRecord;
-}> {
-  return apiFetch("/gate/scan", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function getGateScansApi(eventId: string): Promise<GateScanRecord[]> {
-  try {
-    const res = await apiFetch<{ scans: GateScanRecord[] }>(`/gate/scans?eventId=${encodeURIComponent(eventId)}`);
-    return res.scans;
-  } catch {
-    return [];
-  }
 }
