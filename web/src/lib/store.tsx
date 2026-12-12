@@ -18,6 +18,7 @@ import {
   fetchMe,
   getCardanoConfigApi,
   getCardanoResalesApi,
+  getCardanoRegistryApi,
   getCardanoTicketsApi,
   getOrganiserProfile,
   getStudentCredentialApi,
@@ -38,6 +39,7 @@ import {
   type StudentCredentialStatus,
 } from "./api";
 import { confirmedStudentCredential } from "./cardano/student-purchase";
+import { walletPendingPurchases } from "./cardano/live-purchase";
 import {
   connectCip30Wallet,
   setupPreprodCollateral,
@@ -49,7 +51,6 @@ import {
   LOVELACE_PER_ADA,
   POSTER_PRESETS,
   SEED_EVENTS,
-  SEED_PASSES,
   WALLETS,
   formatGateLabel,
   randomHex,
@@ -90,16 +91,6 @@ type Persisted = {
   wallet: Wallet | null;
   events: EventItem[];
   passes: Pass[];
-  claimedCounts: Record<string, number>;
-};
-
-type BuyInput = {
-  eventId: string;
-  tierId: string;
-  qty: number;
-  listingId?: string;
-  txHash?: string;
-  assetId?: string;
 };
 
 type Store = Persisted & {
@@ -143,7 +134,6 @@ type Store = Persisted & {
   revokeInvitation: (eventId: string, invitationId: string) => Promise<void>;
   acceptStaffInvitation: (token: string) => Promise<{ eventId: string; gate: string | null }>;
   updateEventVisibility: (eventId: string, visibility: EventVisibility) => Promise<void>;
-  buy: (input: BuyInput) => Pass[];
   listPass: (passId: string, priceLkr: number, txHash?: string) => void;
   keepPass: (passId: string, txHash?: string) => void;
   addEvent: (e: EventItem) => Promise<EventItem>;
@@ -159,8 +149,7 @@ const DEFAULTS: Persisted = {
   guestBrowsing: false,
   wallet: null,
   events: SEED_EVENTS,
-  passes: SEED_PASSES,
-  claimedCounts: {},
+  passes: [],
 };
 
 const StoreContext = createContext<Store | null>(null);
@@ -223,6 +212,7 @@ function mapBackendEvent(ev: BackendEvent, owner: { id: string; name: string; em
     tiers: ev.tiers.map((t) => ({
       id: t.id,
       name: t.name,
+      priceLovelace: t.priceLovelace,
       priceLkr: Math.round((t.priceLovelace / LOVELACE_PER_ADA) * LKR_PER_ADA),
       supply: t.supply,
       sold: 0,
@@ -275,8 +265,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const initialScope = studentScope.current;
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      const parsed = raw ? (JSON.parse(raw) as Partial<Persisted> & { verified?: boolean }) : {};
+      const parsed = raw ? (JSON.parse(raw) as Partial<Persisted> & { verified?: boolean; claimedCounts?: unknown }) : {};
       delete parsed.verified;
+      delete parsed.claimedCounts;
+      // Rebuild live inventory from the provider after hydration.
+      delete parsed.passes;
       cachedAccountId = parsed.session?.id;
       const paramTheme = new URLSearchParams(window.location.search).get("theme");
       const resolvedTheme: ThemeMode =
@@ -399,57 +392,58 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!apiOnline || !cardanoConfig?.enabled) return;
     const rate = cardanoConfig.referenceRateLkrPerAda || LKR_PER_ADA;
     const currentWallet = stateRef.current.wallet;
-    const [chainTickets, chainListings] = await Promise.all([
+    const [chainTickets, chainListings, registry] = await Promise.all([
       currentWallet?.isLive && !currentWallet.wrongNetwork
         ? getCardanoTicketsApi(currentWallet.bech32Address)
         : Promise.resolve([]),
       getCardanoResalesApi(eventId),
+      eventId ? getCardanoRegistryApi(eventId) : null,
     ]);
 
-    setState((s) => {
-      let nextPasses = s.passes;
-      if (chainTickets.length > 0) {
-        const mappedPasses: Pass[] = chainTickets.map((ct) => {
-          const ev = s.events.find((e) => e.id === ct.ticket.extra.eventId);
-          const tierName = ev?.tiers.find((t) => t.id === ct.ticket.extra.tierId)?.name ?? "Ticket";
-          return {
-            id: `PK-${ct.assetId.slice(0, 6).toUpperCase()}`,
-            eventId: ct.ticket.extra.eventId,
-            tierId: ct.ticket.extra.tierId,
-            tierName,
-            status:
-              ct.ticket.extra.status === "listed"
-                ? "listed"
-                : ct.ticket.extra.status === "redeemed"
-                  ? "past"
-                  : "active",
-            ...(ct.ticket.extra.askPriceLovelace !== undefined
-              ? { listedPriceLkr: Math.round((ct.ticket.extra.askPriceLovelace / LOVELACE_PER_ADA) * rate) }
-              : {}),
-            txHash: ct.refUtxoTxHash,
-            assetId: ct.assetId,
-            refUtxoTxHash: ct.refUtxoTxHash,
-            refUtxoIndex: ct.refUtxoIndex,
-            chainTicket: ct.ticket,
-          };
-        });
-        const onChainAssetIds = new Set(mappedPasses.map((p) => p.assetId));
-        nextPasses = [
-          ...mappedPasses,
-          ...s.passes.filter((p) => !p.assetId || !onChainAssetIds.has(p.assetId)),
-        ];
+    let heldTickets = chainTickets;
+    if (currentWallet?.pkh && cardanoConfig.policyId) {
+      try {
+        const pending = new Set(walletPendingPurchases(window.localStorage, {
+          buyerPkh: currentWallet.pkh, destinationGenesisHash: cardanoConfig.destinationGenesisHash, policyId: cardanoConfig.policyId,
+        }).map((purchase) => purchase.assetId));
+        heldTickets = chainTickets.filter((ticket) => !pending.has(ticket.assetId));
+      } catch {
+        // Corrupt purchase recovery data must not surface an unconfirmed pass.
+        heldTickets = [];
       }
+    }
+
+    setState((s) => {
+      const nextPasses: Pass[] = s.wallet?.pkh !== currentWallet?.pkh ? s.passes : heldTickets.map((ct) => {
+        const ev = s.events.find((e) => e.id === ct.ticket.extra.eventId);
+        const tierName = ev?.tiers.find((t) => t.id === ct.ticket.extra.tierId)?.name ?? "Ticket";
+        return {
+          id: `PK-${ct.assetId.slice(0, 6).toUpperCase()}`,
+          eventId: ct.ticket.extra.eventId,
+          tierId: ct.ticket.extra.tierId,
+          tierName,
+          status: ct.ticket.extra.status === "listed" ? "listed" : ct.ticket.extra.status === "redeemed" ? "past" : "active",
+          ...(ct.ticket.extra.askPriceLovelace !== undefined
+            ? { listedPriceLkr: Math.round((ct.ticket.extra.askPriceLovelace / LOVELACE_PER_ADA) * rate) } : {}),
+          txHash: ct.refUtxoTxHash,
+          assetId: ct.assetId,
+          refUtxoTxHash: ct.refUtxoTxHash,
+          refUtxoIndex: ct.refUtxoIndex,
+          chainTicket: ct.ticket,
+        };
+      });
 
       let nextEvents = s.events;
-      if (chainListings.length > 0 || eventId) {
+      if (apiOnline) {
         nextEvents = s.events.map((ev) => {
           if (eventId && ev.id !== eventId) return ev;
           const evChain = chainListings.filter((l) => l.ticket.extra.eventId === ev.id);
-          if (evChain.length === 0) return ev;
+          if (!ev.fromApi) return ev;
           const mappedListings = evChain.map((l) => ({
             id: `chain-${l.assetId}`,
             tierId: l.ticket.extra.tierId,
             tierName: ev.tiers.find((t) => t.id === l.ticket.extra.tierId)?.name ?? l.ticket.name,
+            askPriceLovelace: l.askPriceLovelace,
             priceLkr: Math.round((l.askPriceLovelace / LOVELACE_PER_ADA) * rate),
             seller: `${l.sellerPkh.slice(0, 8)}…${l.sellerPkh.slice(-4)}`,
             mine: Boolean(currentWallet?.pkh && l.sellerPkh.toLowerCase() === currentWallet.pkh.toLowerCase()),
@@ -464,10 +458,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             faceValueLovelace: l.ticket.extra.faceValueLovelace,
             ticketName: l.ticket.name,
           }));
-          const chainIds = new Set(mappedListings.map((m) => m.id));
           return {
             ...ev,
-            resale: [...mappedListings, ...ev.resale.filter((r) => !r.assetId && !chainIds.has(r.id))],
+            tiers: registry?.eventId === ev.id && registry.onChain ? ev.tiers.map((tier) => {
+              const registered = registry.onChain?.datum.tiers.find((entry) => entry.tierId === tier.id);
+              return registered ? { ...tier, sold: registered.sold } : tier;
+            }) : ev.tiers,
+            resale: mappedListings,
           };
         });
       }
@@ -811,48 +808,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [apiOnline, patch],
   );
 
-  const buy = useCallback((input: BuyInput) => {
-    const current = stateRef.current.events.find((e) => e.id === input.eventId);
-    const tier = current?.tiers.find((t) => t.id === input.tierId);
-    if (!current || !tier) return [];
-    const created: Pass[] = Array.from({ length: input.qty }, () => ({
-      id: input.assetId ? `PK-${input.assetId.slice(0, 6).toUpperCase()}` : `PK-${String(500 + Math.floor(Math.random() * 499)).padStart(4, "0")}`,
-      eventId: current.id,
-      tierId: tier.id,
-      tierName: tier.name,
-      status: "active" as const,
-      txHash: input.txHash ?? randomHex(64),
-      ...(input.assetId ? { assetId: input.assetId } : {}),
-    }));
-    setState((s) => {
-      const events = s.events.map((e) => {
-        if (e.id !== input.eventId) return e;
-        if (input.listingId) {
-          const listing = e.resale.find((l) => l.id === input.listingId);
-          return {
-            ...e,
-            resale: e.resale.filter((l) => l.id !== input.listingId),
-            royaltiesLkr:
-              e.royaltiesLkr + (listing ? Math.round((listing.priceLkr * e.rules.royaltyPct) / 100) : 0),
-          };
-        }
-        return {
-          ...e,
-          tiers: e.tiers.map((t) => (t.id === input.tierId ? { ...t, sold: Math.min(t.supply, t.sold + input.qty) } : t)),
-        };
-      });
-      const claimedCounts = input.listingId
-        ? s.claimedCounts
-        : {
-            ...s.claimedCounts,
-            [`${input.eventId}:${tier.studentOnly ? "student" : "person"}`]:
-              (s.claimedCounts[`${input.eventId}:${tier.studentOnly ? "student" : "person"}`] ?? 0) + input.qty,
-          };
-      return { ...s, events, passes: [...created, ...s.passes], claimedCounts };
-    });
-    return created;
-  }, []);
-
   const listPass = useCallback((passId: string, priceLkr: number, txHash?: string) => {
     setState((s) => {
       const pass = s.passes.find((p) => p.id === passId);
@@ -903,6 +858,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Store>(
     () => ({
       ...state,
+      passes: state.wallet?.isLive && !state.wallet.wrongNetwork
+        ? state.passes.filter((pass) => pass.chainTicket?.extra.authorizedHolderPkh === state.wallet?.pkh) : [],
       role: state.session?.role ?? "attendee",
       hydrated,
       apiOnline,
@@ -950,7 +907,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       revokeInvitation,
       acceptStaffInvitation,
       updateEventVisibility,
-      buy,
       listPass,
       keepPass,
       addEvent,
@@ -991,7 +947,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       revokeInvitation,
       acceptStaffInvitation,
       updateEventVisibility,
-      buy,
       listPass,
       keepPass,
       addEvent,

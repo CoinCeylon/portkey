@@ -23,7 +23,6 @@ import {
 } from "@sdk/cardano/datum.ts";
 import type { EventRegistryData, TicketRefData } from "@shared/cardano.ts";
 import type { WalletId } from "../data";
-import { extractPkhFromAddressHex } from "./wallet";
 
 const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
 
@@ -40,7 +39,7 @@ async function deriveClientScript(relayerPkh: string, destinationGenesisHash: st
 }
 
 async function prepareWalletTxContext(walletId: WalletId) {
-  const { BrowserWallet } = await import("@meshsdk/core");
+  const { BrowserWallet, deserializeAddress } = await import("@meshsdk/core");
   const wallet = await BrowserWallet.enable(walletId);
   const networkId = await wallet.getNetworkId();
   if (networkId !== 0) {
@@ -48,16 +47,12 @@ async function prepareWalletTxContext(walletId: WalletId) {
   }
   const utxos = await wallet.getUtxos();
   const collateralUtxos = await wallet.getCollateral();
-  const collateral =
-    collateralUtxos[0] ??
-    utxos.find((u) => u.output.amount.length === 1 && u.output.amount[0]?.unit === "lovelace" && BigInt(u.output.amount[0].quantity) >= 2_000_000n);
+  const collateral = collateralUtxos[0];
   if (!collateral) {
     throw new Error("No Preprod collateral UTxO found. Set up 5 tADA collateral in Wallet first.");
   }
   const changeAddress = await wallet.getChangeAddress();
-  const addresses = await wallet.getUsedAddresses();
-  const changeHex = addresses[0] ?? changeAddress;
-  const pkh = extractPkhFromAddressHex(changeHex);
+  const pkh = deserializeAddress(changeAddress).pubKeyHash;
   return { wallet, utxos, collateral, changeAddress, pkh };
 }
 
@@ -65,18 +60,23 @@ export async function mintPreprodTicketTx(params: {
   walletId: WalletId;
   relayerPkh: string;
   destinationGenesisHash: string;
-  registryUtxo: { txHash: string; outputIndex: number; lovelace?: string; beaconUnit: string; datum: EventRegistryData };
+  registryUtxo: { txHash: string; outputIndex: number; lovelace: string; beaconUnit: string; datum: EventRegistryData };
   tierId: string;
   ticketName: string;
   organizerAddress?: string;
   buyerPkh: string;
   permit?: { permitId: string; expiresAtUnixMs: string; signature: string };
+  requirePreprodCollateral: (txHash: string) => Promise<void>;
+  onSignatureRequested: () => void;
+  beforeSubmit: (transaction: { txHash: string; assetId: string }) => void;
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string; assetId: string }> {
-  const { MeshTxBuilder, SLOT_CONFIG_NETWORK, pubKeyAddress, serializeAddressObj, unixTimeToEnclosingSlot } = await import(
+  const { MeshTxBuilder, SLOT_CONFIG_NETWORK, pubKeyAddress, resolveTxHash, serializeAddressObj, unixTimeToEnclosingSlot } = await import(
     "@meshsdk/core"
   );
-  const { wallet, utxos, collateral, changeAddress } = await prepareWalletTxContext(params.walletId);
+  const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
+  if (pkh !== params.buyerPkh) throw new Error("The Cardano wallet account changed. Reopen checkout with the correct wallet.");
+  await params.requirePreprodCollateral(collateral.input.txHash);
   const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
     params.relayerPkh,
     params.destinationGenesisHash,
@@ -84,6 +84,7 @@ export async function mintPreprodTicketTx(params: {
 
   const tierCfg = params.registryUtxo.datum.tiers.find((t) => t.tierId === params.tierId);
   if (!tierCfg) throw new Error("Tier not found inside on-chain EventRegistry");
+  if (tierCfg.sold >= tierCfg.supply) throw new Error("This ticket tier is sold out on Cardano.");
   if (tierCfg.studentOnly !== Boolean(params.permit)) throw new Error("Student tier requires a validated purchase authorization.");
   const expiry = params.permit ? Number(params.permit.expiresAtUnixMs) : undefined;
   if (expiry !== undefined && (!Number.isSafeInteger(expiry) || expiry - 10_000 <= Date.now())) {
@@ -108,7 +109,7 @@ export async function mintPreprodTicketTx(params: {
   const names = deriveTicketAssetNames(blake2b256, firstInput.txHash, firstInput.outputIndex);
 
   const regInAmount = [
-    { unit: "lovelace", quantity: params.registryUtxo.lovelace ?? String(MIN_SCRIPT_LOVELACE) },
+    { unit: "lovelace", quantity: params.registryUtxo.lovelace },
     { unit: params.registryUtxo.beaconUnit, quantity: "1" },
   ];
 
@@ -194,15 +195,13 @@ export async function mintPreprodTicketTx(params: {
   }
 
   const unsignedTx = await txBuilder.complete();
+  params.onSignatureRequested();
   const signedTx = await wallet.signTx(unsignedTx, false);
-  let txHash = "";
-  try {
-    txHash = await wallet.submitTx(signedTx);
-  } catch {
-    const fallback = await params.submitViaBackend(signedTx);
-    txHash = fallback.txHash;
-  }
-  return { txHash, assetId: names.suffix };
+  const txHash = resolveTxHash(unsignedTx);
+  if (resolveTxHash(signedTx) !== txHash) throw new Error("The wallet changed the transaction body.");
+  params.beforeSubmit({ txHash, assetId: names.suffix });
+  const submitted = await params.submitViaBackend(signedTx);
+  return { txHash: submitted.txHash, assetId: names.suffix };
 }
 
 export async function listPreprodTicketTx(params: {
@@ -351,15 +350,21 @@ export async function buyPreprodResaleTx(params: {
   assetId: string;
   refUtxoTxHash: string;
   refUtxoIndex: number;
+  refUtxoLovelace: string;
   askPriceLovelace: number;
   sellerPkh: string;
   ticket: TicketRefData;
   buyerPkh: string;
+  requirePreprodCollateral: (txHash: string) => Promise<void>;
+  onSignatureRequested: () => void;
+  beforeSubmit: (transaction: { txHash: string; assetId: string }) => void;
   cosignStudentResale: (input: { assetId: string; buyerPkh: string; txHex: string }) => Promise<{ txHash: string }>;
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string }> {
-  const { MeshTxBuilder, pubKeyAddress, serializeAddressObj } = await import("@meshsdk/core");
-  const { wallet, utxos, collateral, changeAddress } = await prepareWalletTxContext(params.walletId);
+  const { MeshTxBuilder, pubKeyAddress, resolveTxHash, serializeAddressObj } = await import("@meshsdk/core");
+  const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
+  if (pkh !== params.buyerPkh) throw new Error("The Cardano wallet account changed. Reopen checkout with the correct wallet.");
+  await params.requirePreprodCollateral(collateral.input.txHash);
   const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
     params.relayerPkh,
     params.destinationGenesisHash,
@@ -391,7 +396,7 @@ export async function buyPreprodResaleTx(params: {
       params.refUtxoTxHash,
       params.refUtxoIndex,
       [
-        { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+        { unit: "lovelace", quantity: params.refUtxoLovelace },
         { unit: unit100, quantity: "1" },
         { unit: unit222, quantity: "1" },
       ],
@@ -417,7 +422,8 @@ export async function buyPreprodResaleTx(params: {
     )
     .requiredSignerHash(params.buyerPkh.toLowerCase())
     .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos);
+    .selectUtxosFrom(utxos.filter((utxo) =>
+      utxo.input.txHash !== collateral.input.txHash || utxo.input.outputIndex !== collateral.input.outputIndex));
 
   if (params.sellerPkh.toLowerCase() === params.ticket.extra.organizerPkh.toLowerCase()) {
     builder.txOut(organizerBech32, [{ unit: "lovelace", quantity: String(params.askPriceLovelace) }]);
@@ -433,20 +439,19 @@ export async function buyPreprodResaleTx(params: {
   }
 
   const unsignedTx = await builder.complete();
+  params.onSignatureRequested();
+  const signedTx = await wallet.signTx(unsignedTx, params.ticket.extra.studentOnly);
+  const txHash = resolveTxHash(unsignedTx);
+  if (resolveTxHash(signedTx) !== txHash) throw new Error("The wallet changed the transaction body.");
+  params.beforeSubmit({ txHash, assetId: params.assetId });
   if (params.ticket.extra.studentOnly) {
-    const partialSigned = await wallet.signTx(unsignedTx, true);
     const res = await params.cosignStudentResale({
       assetId: params.assetId,
       buyerPkh: params.buyerPkh,
-      txHex: partialSigned,
+      txHex: signedTx,
     });
     return { txHash: res.txHash };
   }
 
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  try {
-    return { txHash: await wallet.submitTx(signedTx) };
-  } catch {
-    return params.submitViaBackend(signedTx);
-  }
+  return params.submitViaBackend(signedTx);
 }

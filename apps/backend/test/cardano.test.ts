@@ -19,6 +19,7 @@ import {
   decodeEventRegistryDatum,
   decodeTicketRefDatum,
   deriveTicketAssetNames,
+  deriveRegistryBeaconName,
   encodeEventRegistryDatum,
   encodeOutputReferencePlutusCbor,
   encodeTicketRefDatum,
@@ -32,6 +33,7 @@ import type { CardanoServiceOptions } from '../src/cardano/routes.ts';
 import { openDatabase } from '../src/db.ts';
 import type { Mailer } from '../src/mail.ts';
 import { purchaseFixture } from './support/purchase-fixture.ts';
+import type { EventRegistryData } from '../../../packages/shared-types/cardano.ts';
 
 const origin = 'http://localhost:3000';
 const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
@@ -121,6 +123,7 @@ test('a signed legacy QR for a fabricated ticket cannot grant admission without 
   assert.equal((await f.request('POST', `/events/${event.id}/check-ins`, owner, { qr: JSON.stringify(fabricated) })).status, 400);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM cardano_gate_redemptions').get()?.n, 0);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM gate_checkins').get()?.n, 0);
+  assert.equal((await f.request('GET', `/cardano/tx/${'78'.repeat(32)}`)).status, 503);
 });
 
 test('datum codecs round-trip TicketRef and EventRegistry through Mesh serializeData/deserializeDatum', () => {
@@ -263,6 +266,10 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
   const listedSuffix = 'bb'.repeat(28);
   let activeEventId = '';
   let activeTierId = '';
+  let registryDatum: EventRegistryData | undefined;
+  let registryVisible = false;
+  let confirmed = false;
+  const registryTxHash = '88'.repeat(32);
 
   const mockClient: CardanoChainClient = {
     async fetchScriptUtxos() {
@@ -329,6 +336,19 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
           },
         },
       ];
+      if (registryVisible && registryDatum) {
+        scriptUtxos.push({
+          input: { txHash: registryTxHash, outputIndex: 1 },
+          output: {
+            address: derived.scriptAddress,
+            amount: [
+              { unit: 'lovelace', quantity: '3400000' },
+              { unit: derived.policyId + deriveRegistryBeaconName(blake2b256, activeEventId), quantity: '1' },
+            ],
+            plutusData: serializeData(encodeEventRegistryDatum(registryDatum), 'JSON'),
+          },
+        });
+      }
       return scriptUtxos;
     },
     async fetchAddressUtxos() {
@@ -346,7 +366,8 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
       ];
     },
     async fetchTxInfo() {
-      return { confirmed: true, blockHeight: 12345 };
+      if (!confirmed) return { state: 'awaiting_confirmation' };
+      return { state: 'confirmed', blockHeight: 12345, blockHash: '9b'.repeat(32), confirmations: 3 };
     },
     async submitTx() {
       return '78'.repeat(32);
@@ -370,10 +391,10 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
     },
     client: mockClient,
     queue,
-    mintRegistry: async () => ({
-      txHash: '88'.repeat(32),
-      beaconUnit: `${derived.policyId}72656731${'00'.repeat(28)}`,
-    }),
+    mintRegistry: async (datum) => {
+      registryDatum = datum;
+      return { txHash: registryTxHash, beaconUnit: derived.policyId + deriveRegistryBeaconName(blake2b256, activeEventId) };
+    },
   };
 
   const app = createApp({
@@ -436,8 +457,26 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
     csrf: host.csrf,
     body: { organizerPkh: relayerPkh },
   });
-  assert.equal(regRes.status, 201);
+  assert.equal(regRes.status, 202);
+  assert.equal(regRes.body.state, 'submitted');
+  assert.equal(regRes.body.registered, false);
   assert.equal(regRes.body.txHash, '88'.repeat(32));
+  const registryPath = `/cardano/events/${activeEventId}/registry`;
+  for (const visible of [false, true]) {
+    registryVisible = visible;
+    const observed = await httpJson(baseUrl, registryPath);
+    assert.equal(observed.body.state, 'submitted');
+    assert.equal(observed.body.registered, false);
+    assert.equal(observed.body.onChain, null);
+  }
+  const txUrl = `/cardano/tx/${registryTxHash}`;
+  assert.equal((await httpJson(baseUrl, txUrl)).body.confirmed, false);
+  confirmed = true;
+  const installed = await httpJson(baseUrl, registryPath);
+  assert.equal(installed.body.state, 'confirmed');
+  assert.equal(installed.body.registered, true);
+  assert.equal((installed.body.onChain as { lovelace: string }).lovelace, '3400000');
+  assert.equal((await httpJson(baseUrl, txUrl)).body.confirmations, 3);
 
   // Query live wallet tickets & resale listings
   const ticketsRes = await httpJson(baseUrl, `/cardano/tickets?walletAddress=${encodeURIComponent(walletBech32)}`);

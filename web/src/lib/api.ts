@@ -301,6 +301,7 @@ export async function listApiScannerEvents(): Promise<BackendScannerEvent[]> {
 
 import type {
   CardanoPublicConfig,
+  CardanoTransactionStatus,
   ChainResaleListingView,
   ChainTicketView,
   EventRegistryData,
@@ -451,6 +452,7 @@ export async function getCardanoConfigApi(): Promise<CardanoPublicConfig | null>
 
 export type CardanoRegistryView = {
   eventId: string;
+  state: "unregistered" | "submitted" | "confirmed" | "unavailable";
   registered: boolean;
   local: {
     policyId: string;
@@ -463,6 +465,7 @@ export type CardanoRegistryView = {
   onChain: {
     txHash: string;
     outputIndex: number;
+    lovelace: string;
     beaconUnit: string;
     datum: EventRegistryData;
   } | null;
@@ -470,7 +473,10 @@ export type CardanoRegistryView = {
 
 export async function getCardanoRegistryApi(eventId: string): Promise<CardanoRegistryView | null> {
   try {
-    return await apiFetch<CardanoRegistryView>(`/cardano/events/${eventId}/registry`);
+    return await apiFetch<CardanoRegistryView>(`/cardano/events/${eventId}/registry`, {
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
   } catch {
     return null;
   }
@@ -482,6 +488,7 @@ export async function registerCardanoEventApi(
 ): Promise<{
   eventId: string;
   registered: boolean;
+  state: "submitted";
   txHash: string;
   policyId: string;
   scriptAddress: string;
@@ -508,7 +515,10 @@ export async function getCardanoTicketsApi(walletAddress: string): Promise<Chain
 export async function getCardanoResalesApi(eventId?: string): Promise<ChainResaleListingView[]> {
   try {
     const q = eventId ? `?eventId=${encodeURIComponent(eventId)}` : "";
-    const res = await apiFetch<{ listings: ChainResaleListingView[] }>(`/cardano/resales${q}`);
+    const res = await apiFetch<{ listings: ChainResaleListingView[] }>(`/cardano/resales${q}`, {
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
     return res.listings;
   } catch {
     return [];
@@ -523,6 +533,7 @@ export async function cosignStudentResaleApi(input: {
 }): Promise<{ signedTxHex: string; txHash: string | null; explorerUrl?: string }> {
   return apiFetch("/cardano/resale/cosign", {
     method: "POST",
+    signal: AbortSignal.timeout(25_000),
     body: JSON.stringify(input),
   });
 }
@@ -530,15 +541,15 @@ export async function cosignStudentResaleApi(input: {
 export async function submitCardanoTxApi(txHex: string): Promise<{ txHash: string; explorerUrl: string }> {
   return apiFetch("/cardano/submit", {
     method: "POST",
+    signal: AbortSignal.timeout(20_000),
     body: JSON.stringify({ txHex }),
   });
 }
 
-export async function getCardanoTxStatusApi(txHash: string): Promise<{
-  txHash: string;
-  confirmed: boolean;
-  blockHeight?: number;
-  explorerUrl: string;
-}> {
-  return apiFetch(`/cardano/tx/${txHash}`);
+export function getCardanoTxStatusApi(txHash: string, signal?: AbortSignal): Promise<CardanoTransactionStatus> {
+  const deadline = AbortSignal.timeout(5000);
+  return apiFetch(`/cardano/tx/${txHash}`, {
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+    cache: "no-store",
+  });
 }

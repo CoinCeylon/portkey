@@ -11,6 +11,7 @@ import { parseCardanoPaymentAddress } from '../cardano-address.ts';
 import { registrationRow } from '../event-registration.ts';
 import { requireEventOwner, uuid } from '../events.ts';
 import { ApiError, jsonRequired, parse } from '../http.ts';
+import { withCardanoDeadline } from '../ticket-ownership.ts';
 import { insertRoutePin, routePinStatus, usesFixtureRoute } from '../purchase-route.ts';
 import type { createStaff } from '../staff.ts';
 import {
@@ -20,6 +21,7 @@ import {
   toPublicCardanoConfig,
   type CardanoConfig,
 } from './config.ts';
+import { readCardanoTransaction } from './confirmation.ts';
 import { createLegacyGateHistory } from './gate.ts';
 import {
   findEventRegistryUtxo,
@@ -97,21 +99,25 @@ export async function prepareCardanoService(
         url: config.blockfrostUrl,
       });
       provider = bf;
-      client = {
-        fetchScriptUtxos: (addr) => bf.fetchAddressUTxOs(addr),
-        fetchAddressUtxos: (addr) => bf.fetchAddressUTxOs(addr),
-        fetchTxInfo: async (hash) => {
-          try {
-            const info = await bf.fetchTxInfo(hash);
-            return {
-              confirmed: Boolean(info.block),
-              ...(typeof info.blockHeight === 'number' ? { blockHeight: info.blockHeight } : {}),
-            };
-          } catch {
-            return { confirmed: false };
+      let preprod: Promise<void> | undefined;
+      function assertPreprod() {
+        preprod ??= withCardanoDeadline(async () => {
+          const genesis: unknown = await bf.get('genesis');
+          if (!genesis || typeof genesis !== 'object' || !('network_magic' in genesis) || genesis.network_magic !== 1) {
+            throw new Error('Cardano provider must serve Preprod');
           }
-        },
-        submitTx: (txHex) => bf.submitTx(txHex),
+        }).catch((error) => {
+          preprod = undefined;
+          throw error;
+        });
+        return preprod;
+      }
+      client = {
+        assertPreprod,
+        async fetchScriptUtxos(addr) { await assertPreprod(); return bf.fetchAddressUTxOs(addr); },
+        async fetchAddressUtxos(addr) { await assertPreprod(); return bf.fetchAddressUTxOs(addr); },
+        async fetchTxInfo(hash) { await assertPreprod(); return readCardanoTransaction(bf, hash); },
+        async submitTx(txHex) { await assertPreprod(); return bf.submitTx(txHex); },
       };
     } catch {
       log('cardano_provider_unavailable');
@@ -187,61 +193,37 @@ export function mountCardanoRoutes(
       | { event_id: string; policy_id: string; script_address: string; organizer_pkh: string; tx_hash: string; created_at: number }
       | undefined;
 
-    if (!cfg.policyId || !cfg.scriptAddress) {
-      return res.json({
-        eventId,
-        registered: Boolean(localRow),
-        local: localRow
-          ? {
-              policyId: localRow.policy_id,
-              scriptAddress: localRow.script_address,
-              organizerPkh: localRow.organizer_pkh,
-              txHash: localRow.tx_hash,
-              explorerUrl: buildExplorerTxUrl(cfg.explorerBaseUrl, localRow.tx_hash),
-              createdAt: localRow.created_at,
-            }
-          : null,
-        onChain: null,
-      });
-    }
+    const local = localRow ? {
+      policyId: localRow.policy_id,
+      scriptAddress: localRow.script_address,
+      organizerPkh: localRow.organizer_pkh,
+      txHash: localRow.tx_hash,
+      explorerUrl: buildExplorerTxUrl(cfg.explorerBaseUrl, localRow.tx_hash),
+      createdAt: localRow.created_at,
+    } : null;
+    const unavailable = { eventId, state: 'unavailable', registered: false, local, onChain: null };
+    const { policyId, scriptAddress } = cfg;
+    if (!client || !policyId || !scriptAddress) return res.json(unavailable);
 
-    let onChain: {
-      txHash: string;
-      outputIndex: number;
-      beaconUnit: string;
-      datum: EventRegistryData;
-    } | null = null;
-    if (client) {
-      try {
-        const found = await findEventRegistryUtxo(client, cfg.policyId, cfg.scriptAddress, eventId);
-        if (found) {
-          onChain = {
-            txHash: found.utxo.input.txHash,
-            outputIndex: found.utxo.input.outputIndex,
-            beaconUnit: found.beaconUnit,
-            datum: found.datum,
-          };
-        }
-      } catch {
-        /* fallback to local cache when Preprod query fails */
+    try {
+      const found = await withCardanoDeadline(() => findEventRegistryUtxo(client, policyId, scriptAddress, eventId));
+      if (!found) {
+        return res.json({ eventId, state: local ? 'submitted' : 'unregistered', registered: false, local, onChain: null });
       }
+      const txHash = found.utxo.input.txHash;
+      const observation = await withCardanoDeadline(() => client.fetchTxInfo(txHash));
+      if (observation.state === 'awaiting_confirmation') {
+        return res.json({ eventId, state: 'submitted', registered: false, local, onChain: null });
+      }
+      const lovelace = found.utxo.output.amount.find((asset) => asset.unit === 'lovelace')?.quantity;
+      if (observation.state !== 'confirmed' || !lovelace || !/^[1-9][0-9]*$/.test(lovelace)) return res.json(unavailable);
+      return res.json({
+        eventId, state: 'confirmed', registered: true, local,
+        onChain: { txHash, outputIndex: found.utxo.input.outputIndex, lovelace, beaconUnit: found.beaconUnit, datum: found.datum },
+      });
+    } catch {
+      return res.json(unavailable);
     }
-
-    return res.json({
-      eventId,
-      registered: Boolean(localRow || onChain),
-      local: localRow
-        ? {
-            policyId: localRow.policy_id,
-            scriptAddress: localRow.script_address,
-            organizerPkh: localRow.organizer_pkh,
-            txHash: localRow.tx_hash,
-            explorerUrl: buildExplorerTxUrl(cfg.explorerBaseUrl, localRow.tx_hash),
-            createdAt: localRow.created_at,
-          }
-        : null,
-      onChain,
-    });
   });
 
   async function handleRegisterEvent(req: Parameters<Router['post']>[1] extends (req: infer R, ...args: never[]) => unknown ? R : never, res: any) {
@@ -260,7 +242,8 @@ export function mountCardanoRoutes(
     if (existing) {
       return res.status(200).json({
         eventId,
-        registered: true,
+        registered: false,
+        state: 'submitted',
         txHash: existing.tx_hash,
         policyId: existing.policy_id,
         scriptAddress: existing.script_address,
@@ -354,15 +337,21 @@ export function mountCardanoRoutes(
       throw new ApiError(503, 'CARDANO_RELAYER_UNAVAILABLE', 'Cardano Preprod provider or relayer mnemonic is not configured');
     }
 
+    try {
+      await client?.assertPreprod?.();
+    } catch {
+      throw new ApiError(503, 'CARDANO_PROVIDER_UNAVAILABLE', 'Cardano Preprod provider verification is unavailable');
+    }
     const minted = await queue.enqueue(() => submitMintRegistry(registryDatum));
     db.prepare(`
       INSERT INTO event_cardano_registries (event_id, policy_id, script_address, organizer_pkh, tx_hash, created_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(eventId, policyId, scriptAddress, organizerPkh, minted.txHash, now());
 
-    return res.status(201).json({
+    return res.status(202).json({
       eventId,
-      registered: true,
+      registered: false,
+      state: 'submitted',
       txHash: minted.txHash,
       beaconUnit: minted.beaconUnit ?? policyId + deriveRegistryBeaconName(blake2b256, eventId),
       policyId,
@@ -453,16 +442,13 @@ export function mountCardanoRoutes(
   api.get('/cardano/tx/:txHash', async (req, res) => {
     const hash = parse(txHashParam, req.params.txHash).toLowerCase();
     const explorerUrl = buildExplorerTxUrl(cfg.explorerBaseUrl, hash);
-    if (!client) {
-      return res.json({ txHash: hash, confirmed: false, explorerUrl });
+    if (!client) throw new ApiError(503, 'CARDANO_PROVIDER_UNAVAILABLE', 'Cardano Preprod confirmation is unavailable');
+    try {
+      const info = await withCardanoDeadline(() => client.fetchTxInfo(hash));
+      return res.json({ ...info, txHash: hash, confirmed: info.state === 'confirmed', explorerUrl });
+    } catch {
+      throw new ApiError(503, 'CARDANO_CONFIRMATION_UNAVAILABLE', 'Cardano Preprod confirmation is unavailable');
     }
-    const info = await client.fetchTxInfo(hash);
-    return res.json({
-      txHash: hash,
-      confirmed: info.confirmed,
-      ...(info.blockHeight !== undefined ? { blockHeight: info.blockHeight } : {}),
-      explorerUrl,
-    });
   });
 
   api.post('/cardano/submit', jsonRequired, async (req, res) => {

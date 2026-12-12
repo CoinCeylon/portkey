@@ -56,6 +56,18 @@ export interface CardanoPublicConfig {
   referenceRateLkrPerAda: number;
 }
 
+export const CARDANO_PREPROD_CONFIRMATION_DEPTH = 3;
+
+export type CardanoTransactionObservation =
+  | { state: 'awaiting_confirmation' }
+  | { state: 'confirmed' | 'failed'; blockHeight: number; blockHash: string; confirmations: number };
+
+export type CardanoTransactionStatus = CardanoTransactionObservation & {
+  txHash: string;
+  confirmed: boolean;
+  explorerUrl: string;
+};
+
 export interface ChainTicketView {
   assetId: string; // 64 hex suffix (28B suffix = 56 hex chars)
   unit222: string; // policyId + '000de140' + suffix
@@ -71,6 +83,7 @@ export interface ChainResaleListingView {
   unit100: string;
   refUtxoTxHash: string;
   refUtxoIndex: number;
+  refUtxoLovelace: string;
   askPriceLovelace: number;
   sellerPkh: string;
   ticket: TicketRefData;

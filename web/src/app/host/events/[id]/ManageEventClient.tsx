@@ -136,6 +136,13 @@ export function ManageEventClient() {
   }
 
   const totalSold = event.tiers.reduce((s, t) => s + t.sold, 0);
+  const registryStatus = cardanoReg?.eventId === event.id ? cardanoReg.state : "unavailable";
+  const registryLabel = {
+    confirmed: "Preprod active",
+    submitted: "Awaiting Preprod confirmation",
+    unregistered: "Unregistered",
+    unavailable: "Preprod status unavailable",
+  }[registryStatus];
   const totalSupply = event.tiers.reduce((s, t) => s + t.supply, 0);
   const primaryRevLkr = event.tiers.reduce((s, t) => s + t.sold * t.priceLkr, 0);
 
@@ -476,14 +483,16 @@ export function ManageEventClient() {
             <div className="flex flex-col gap-3 border-t border-subtle pt-4">
               <div className="flex items-center justify-between gap-2">
                 <MicroLabel className="text-ink-muted">On-chain registration</MicroLabel>
-                <Badge tone={cardanoReg?.registered ? "green" : "neutral"}>
-                  {cardanoReg?.registered ? "Preprod Active" : "Unregistered"}
+                <Badge tone={registryStatus === "confirmed" ? "green" : "neutral"}>
+                  {registryLabel}
                 </Badge>
               </div>
               <p className="type-body text-[12px] text-ink-secondary">
-                {cardanoReg?.registered
-                  ? "EventRegistry UTxO is live on Cardano Preprod. Resale cap and royalty settings are locked."
-                  : "Register this event on Midnight and Cardano Preprod to enable verifiable CIP-68 ticket minting."}
+                {registryStatus === "confirmed"
+                  ? "The EventRegistry is confirmed on Cardano Preprod."
+                  : registryStatus === "submitted"
+                    ? "The registry is waiting for Cardano confirmation before purchases can begin."
+                    : "Verifiable CIP-68 minting requires a confirmed Cardano registry."}
               </p>
               {midnightReg && midnightReg.state !== "unregistered" && (
                 <p className="type-data text-[12px] text-ink-muted">Midnight: {midnightReg.state}</p>
@@ -499,7 +508,7 @@ export function ManageEventClient() {
                 </a>
               )}
               {chainError && <p className="type-body text-[12px] text-status-red">{chainError}</p>}
-              {!cardanoReg?.registered && cardanoConfig?.enabled && (
+              {registryStatus === "unregistered" && cardanoConfig?.enabled && (
                 <Button
                   type="button"
                   variant="outline"
@@ -508,11 +517,9 @@ export function ManageEventClient() {
                     setChainBusy(true);
                     setChainError(null);
                     try {
-                      try {
+                      if (event.tiers.some((tier) => tier.studentOnly)) {
                         const mid = await requestEventChainRegistrationApi(event.id);
                         setMidnightReg(mid);
-                      } catch {
-                        /* Midnight registration may be disabled when testing Cardano standalone */
                       }
                       await registerCardanoEventApi(
                         event.id,
@@ -530,6 +537,16 @@ export function ManageEventClient() {
                   {chainBusy && <LoaderCircle size={14} className="animate-spin" />}
                   Register on-chain
                 </Button>
+              )}
+              {(registryStatus === "submitted" || registryStatus === "unavailable") && (
+                <Button type="button" variant="outline" disabled={chainBusy} onClick={async () => {
+                  setChainBusy(true);
+                  setChainError(null);
+                  const [mid, registry] = await Promise.all([getEventChainRegistrationApi(event.id), getCardanoRegistryApi(event.id)]);
+                  setMidnightReg(mid);
+                  setCardanoReg(registry);
+                  setChainBusy(false);
+                }}>Refresh chain status</Button>
               )}
             </div>
           )}
