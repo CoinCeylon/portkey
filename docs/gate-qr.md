@@ -66,7 +66,7 @@ The server first checks scanner rights, slot timing, active gate session, exact 
 | 429 | `GATE_QR_RATE_LIMITED` with `Retry-After`. |
 | 503 | `GATE_OWNERSHIP_UNAVAILABLE`, `GATE_OWNERSHIP_INVALID` or `GATE_OWNERSHIP_STALE`. |
 
-The persistent limits are 60 requests per account and 300 per connected IP in each one-minute window. The IP scope is the connected peer. A reverse proxy's clients share that peer's quota. Quotas apply before signature and Cardano verification. The service records rate-limit counters only. It leaves gate sessions, ticket entitlement, redemption and admission data untouched.
+The persistent limits are 60 requests per account and 300 per connected IP in each one-minute window. The IP scope is the connected peer. A reverse proxy's clients share that peer's quota. Quotas apply before signature and Cardano verification. The validation endpoint records only rate-limit counters. It leaves gate sessions, ticket entitlement, redemption and admission data untouched.
 
 ## Frontend handoff
 
@@ -95,10 +95,6 @@ if (response.ok && verdict.state === 'verified_not_admitted') {
 }
 ```
 
-## B7.2b admission handoff
+## Check-in handoff
 
-Repeated validation can succeed while a QR remains valid. A screenshot or photograph can preserve the same signed text during that window. No validation result grants admission, reserves a ticket, marks redemption or creates a check-in.
-
-The later admission endpoint must pass the scanned text through `createGateQrValidator(...).validate` again. Its trusted scanner callback must re-read the authenticated login. The validator returns the exact ticket identity, tier and Cardano observation, with a synchronous `recheckLocal()` to run inside the admission write transaction after the asynchronous ownership read. Do not accept verification state, timestamps or ownership evidence from an earlier client response.
-
-Enforce atomic uniqueness by the Cardano genesis hash, policy ID and exact asset name. The gate session ID and time slot change independently of the ticket. Cardano ownership can change between the authoritative read and a local check-in, and a pair of owner snapshots cannot prove continuous ownership between them. Coordinate admission with resale restrictions and authoritative Cardano redemption to address that race.
+Repeated validation can succeed within the QR's validity window, including for a copied screenshot. To reserve a ticket, use the separate check-in endpoint. It verifies the exact signed text again, then calls `recheckLocal()` inside the SQLite write transaction. The reservation starts at `pending_redemption`. The [check-in runbook](gate-checkins.md) covers duplicate recovery, scanner integration, and the remaining Cardano redemption handoff.
