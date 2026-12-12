@@ -9,6 +9,10 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@meshsdk/core": "2.0.1",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "jsqr": "1.4.0",
     "lucide-react": "^1.88.0",
     "next": "16.5.1",
     "qrcode.react": "^4.2.0",

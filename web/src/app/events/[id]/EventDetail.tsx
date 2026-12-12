@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, CalendarDays, Lock, MapPin, Minus, Plus, Settings, ShieldCheck, TriangleAlert } from "lucide-react";
 import { CheckoutModal, type CheckoutItem } from "@/components/CheckoutModal";
 import { Badge, Button, EmptyState, Price, RulesStrip, Tabs, cx } from "@/components/ui";
@@ -48,12 +48,17 @@ export function EventDetail() {
 }
 
 function EventView({ event }: { event: EventItem }) {
-  const { session, canManageEvent, currency } = useStore();
+  const { session, canManageEvent, currency, syncChainState, cardanoConfig } = useStore();
   const [tab, setTab] = useState<"tickets" | "resale">("tickets");
   const [checkout, setCheckout] = useState<CheckoutItem | null>(null);
   const isCreator = canManageEvent(event);
   const isAttendee = !session || session.role === "attendee";
   const minTier = event.tiers.find((t) => t.sold < t.supply) ?? event.tiers[0];
+
+  useEffect(() => {
+    if (!cardanoConfig?.enabled) return;
+    void syncChainState(event.id);
+  }, [event.id, cardanoConfig?.enabled, syncChainState]);
 
   if (session?.role === "host" && !isCreator) {
     return (
@@ -421,6 +426,7 @@ function ResalePanel({ event, onCheckout }: { event: EventItem; onCheckout: (c: 
           qty: 1,
           unitLkr: l.priceLkr,
           listingId: l.id,
+          listing: l,
           royaltyPct: event.rules.royaltyPct,
         }),
       { checkLimit: false, onLimit: () => {} },

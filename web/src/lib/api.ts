@@ -289,3 +289,235 @@ export async function listApiScannerEvents(): Promise<BackendScannerEvent[]> {
   const data = await apiFetch<{ events: BackendScannerEvent[] }>("/scanner/events");
   return data.events;
 }
+
+/* ───────── Midnight Eligibility, Purchases & Cardano Preprod API ───────── */
+
+import type {
+  CardanoPublicConfig,
+  ChainResaleListingView,
+  ChainTicketView,
+  EventRegistryData,
+  GateScanRecord,
+} from "@shared/cardano.ts";
+import type { PurchaseAuthorizationV1 } from "@shared/purchase-permit.ts";
+
+export type StudentCredentialStatus = {
+  state: "unissued" | "queued" | "submitted" | "confirmed" | "failed" | string;
+  txId?: string | null;
+  confirmedBlockHeight?: number | null;
+};
+
+export async function requestStudentVerificationApi(email: string, commitment: string): Promise<void> {
+  await apiFetch("/students/verification/request", {
+    method: "POST",
+    body: JSON.stringify({ email, commitment }),
+  });
+}
+
+export async function verifyStudentOtpApi(
+  email: string,
+  commitment: string,
+  code: string,
+): Promise<StudentCredentialStatus> {
+  return apiFetch<StudentCredentialStatus>("/students/verification/verify", {
+    method: "POST",
+    body: JSON.stringify({ email, commitment, code }),
+  });
+}
+
+export async function getStudentCredentialApi(): Promise<StudentCredentialStatus | null> {
+  try {
+    return await apiFetch<StudentCredentialStatus>("/students/credential");
+  } catch {
+    return null;
+  }
+}
+
+export type ChainRegistrationStatus = {
+  eventId: string;
+  state: "unregistered" | "pending" | "unavailable" | "conflict" | "registered";
+  finalizedBlock?: { height: number; hash: string } | null;
+};
+
+export async function getEventChainRegistrationApi(eventId: string): Promise<ChainRegistrationStatus | null> {
+  try {
+    return await apiFetch<ChainRegistrationStatus>(`/events/${eventId}/chain-registration`);
+  } catch {
+    return null;
+  }
+}
+
+export async function requestEventChainRegistrationApi(eventId: string): Promise<ChainRegistrationStatus> {
+  return apiFetch<ChainRegistrationStatus>(`/events/${eventId}/chain-registration`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export type PurchaseReadiness = {
+  eventId: string;
+  tierId: string;
+  studentOnly: boolean;
+  registrationState: string;
+  purchaseReady: boolean;
+  reason: string | null;
+};
+
+export async function getPurchaseReadinessApi(eventId: string, tierId: string): Promise<PurchaseReadiness> {
+  return apiFetch<PurchaseReadiness>(`/events/${eventId}/tiers/${tierId}/purchase-readiness`);
+}
+
+export async function requestPurchaseChallengeApi(
+  eventId: string,
+  tierId: string,
+  permitId: string,
+  addressHex: string,
+): Promise<{ challengeId: string; messageHex: string }> {
+  return apiFetch<{ challengeId: string; messageHex: string }>(
+    `/events/${eventId}/tiers/${tierId}/purchase-authorizations/challenge`,
+    {
+      method: "POST",
+      body: JSON.stringify({ permitId, addressHex }),
+    },
+  );
+}
+
+export async function authorizePurchaseApi(
+  eventId: string,
+  tierId: string,
+  input: { permitId: string; challengeId: string; signature: string; key: string },
+): Promise<{
+  state: "authorized";
+  authorization: PurchaseAuthorizationV1;
+  payloadHex: string;
+  signatureHex: string;
+  verificationKey: string;
+}> {
+  return apiFetch(`/events/${eventId}/tiers/${tierId}/purchase-authorizations`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getCardanoConfigApi(): Promise<CardanoPublicConfig | null> {
+  try {
+    return await apiFetch<CardanoPublicConfig>("/cardano/config");
+  } catch {
+    return null;
+  }
+}
+
+export type CardanoRegistryView = {
+  eventId: string;
+  registered: boolean;
+  local: {
+    policyId: string;
+    scriptAddress: string;
+    organizerPkh: string;
+    txHash: string;
+    explorerUrl: string;
+    createdAt: number;
+  } | null;
+  onChain: {
+    txHash: string;
+    outputIndex: number;
+    beaconUnit: string;
+    datum: EventRegistryData;
+  } | null;
+};
+
+export async function getCardanoRegistryApi(eventId: string): Promise<CardanoRegistryView | null> {
+  try {
+    return await apiFetch<CardanoRegistryView>(`/cardano/events/${eventId}/registry`);
+  } catch {
+    return null;
+  }
+}
+
+export async function registerCardanoEventApi(
+  eventId: string,
+  input: { organizerAddressHex?: string; organizerPkh?: string },
+): Promise<{
+  eventId: string;
+  registered: boolean;
+  txHash: string;
+  policyId: string;
+  scriptAddress: string;
+  organizerPkh: string;
+  explorerUrl: string;
+}> {
+  return apiFetch(`/cardano/events/${eventId}/registry`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getCardanoTicketsApi(walletAddress: string): Promise<ChainTicketView[]> {
+  try {
+    const res = await apiFetch<{ tickets: ChainTicketView[] }>(
+      `/cardano/tickets?walletAddress=${encodeURIComponent(walletAddress)}`,
+    );
+    return res.tickets;
+  } catch {
+    return [];
+  }
+}
+
+export async function getCardanoResalesApi(eventId?: string): Promise<ChainResaleListingView[]> {
+  try {
+    const q = eventId ? `?eventId=${encodeURIComponent(eventId)}` : "";
+    const res = await apiFetch<{ listings: ChainResaleListingView[] }>(`/cardano/resales${q}`);
+    return res.listings;
+  } catch {
+    return [];
+  }
+}
+
+export async function cosignStudentResaleApi(input: {
+  assetId: string;
+  buyerPkh: string;
+  txHex: string;
+  submit?: boolean;
+}): Promise<{ signedTxHex: string; txHash: string | null; explorerUrl?: string }> {
+  return apiFetch("/cardano/resale/cosign", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function submitCardanoTxApi(txHex: string): Promise<{ txHash: string; explorerUrl: string }> {
+  return apiFetch("/cardano/submit", {
+    method: "POST",
+    body: JSON.stringify({ txHex }),
+  });
+}
+
+export async function getCardanoTxStatusApi(txHash: string): Promise<{
+  txHash: string;
+  confirmed: boolean;
+  blockHeight?: number;
+  explorerUrl: string;
+}> {
+  return apiFetch(`/cardano/tx/${txHash}`);
+}
+
+export async function postGateScanApi(payload: Record<string, unknown>): Promise<{
+  verdict: "valid" | "used" | "expired" | "invalid";
+  code: string;
+  message: string;
+  scan?: GateScanRecord;
+}> {
+  return apiFetch("/gate/scan", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getGateScansApi(eventId: string): Promise<GateScanRecord[]> {
+  try {
+    const res = await apiFetch<{ scans: GateScanRecord[] }>(`/gate/scans?eventId=${encodeURIComponent(eventId)}`);
+    return res.scans;
+  } catch {
+    return [];
+  }
+}

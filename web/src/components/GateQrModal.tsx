@@ -1,9 +1,11 @@
 "use client";
 
-import { LoaderCircle, ShieldCheck, X } from "lucide-react";
+import { LoaderCircle, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useState } from "react";
+import { activateGateSession, buildRotatingQrPayload, type ActiveGateSession } from "@/lib/cardano/gate-session";
 import { randomHex, type EventItem, type Pass } from "@/lib/data";
+import { useStore } from "@/lib/store";
 import { Badge, Button, MicroLabel } from "./ui";
 
 const ROTATION_SECONDS = 30;
@@ -17,19 +19,21 @@ export function GateQrModal({
   event: EventItem | null;
   onClose: () => void;
 }) {
-  const [activated, setActivated] = useState(false);
+  const { wallet } = useStore();
+  const [gateSession, setGateSession] = useState<ActiveGateSession | null>(null);
   const [activating, setActivating] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(ROTATION_SECONDS);
-  const [nonce, setNonce] = useState("init");
+  const [payload, setPayload] = useState("");
 
-  // Reset state whenever a pass is opened.
   useEffect(() => {
     if (!pass) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setActivated(false);
+    setGateSession(null);
     setActivating(false);
+    setErrorMsg(null);
     setSecondsLeft(ROTATION_SECONDS);
-    setNonce("init");
+    setPayload("");
   }, [pass]);
 
   // Lock body scroll and close on Escape.
@@ -45,39 +49,66 @@ export function GateQrModal({
     };
   }, [pass, onClose]);
 
+  // Keep screen awake while live QR is displayed.
+  useEffect(() => {
+    if (!pass || !gateSession) return;
+    let wakeLock: { release: () => Promise<void> } | null = null;
+    let released = false;
+    const wl = (navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> } })
+      .wakeLock;
+    if (wl) {
+      wl.request("screen")
+        .then((sentinel) => {
+          if (released) {
+            void sentinel.release().catch(() => {});
+          } else {
+            wakeLock = sentinel;
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      released = true;
+      void wakeLock?.release().catch(() => {});
+    };
+  }, [pass, gateSession]);
+
   // Live 30-second rotation countdown.
   useEffect(() => {
-    if (!pass || !activated) return;
+    if (!pass || !gateSession) return;
     const timer = window.setInterval(() => {
       setSecondsLeft((s) => {
         if (s <= 1) {
-          setNonce(randomHex(16));
+          setPayload(buildRotatingQrPayload(gateSession, pass.tierId));
           return ROTATION_SECONDS;
         }
         return s - 1;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [pass, activated]);
+  }, [pass, gateSession]);
 
   if (!pass || !event) return null;
 
-  const activate = () => {
+  const activate = async () => {
     setActivating(true);
-    window.setTimeout(() => {
-      setNonce(randomHex(16));
+    setErrorMsg(null);
+    try {
+      const assetId = (pass.assetId ?? randomHex(56)).toLowerCase();
+      const sessionObj = await activateGateSession({
+        assetId,
+        eventId: event.id,
+        wallet,
+      });
+      setGateSession(sessionObj);
+      setPayload(buildRotatingQrPayload(sessionObj, pass.tierId));
       setSecondsLeft(ROTATION_SECONDS);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not sign gate session.");
+    } finally {
       setActivating(false);
-      setActivated(true);
-    }, 450);
+    }
   };
-
-  const payload = JSON.stringify({
-    passId: pass.id,
-    eventId: event.id,
-    tier: pass.tierId,
-    nonce,
-  });
 
   return (
     <div
@@ -101,7 +132,7 @@ export function GateQrModal({
 
       {/* Main centered area */}
       <div className="flex flex-1 flex-col items-center justify-center px-4 py-4 sm:py-8">
-        {!activated ? (
+        {!gateSession ? (
           <div className="flex w-full max-w-[360px] flex-col items-center rounded-control border border-subtle bg-surface p-6 text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-control border border-strong bg-elevated text-accent-orange">
               <ShieldCheck size={22} />
@@ -112,7 +143,13 @@ export function GateQrModal({
             <p className="type-body mt-4 text-ink-secondary">
               Sign once in your wallet to start a 15-minute live gate session.
             </p>
-            <Button block className="mt-6" onClick={activate} disabled={activating}>
+            {errorMsg && (
+              <div role="alert" className="mt-4 flex items-start gap-2 rounded-control border border-status-red bg-canvas p-3 text-left text-status-red">
+                <TriangleAlert size={15} className="mt-0.5 shrink-0" />
+                <span className="type-body text-[12px]">{errorMsg}</span>
+              </div>
+            )}
+            <Button block className="mt-6" onClick={() => void activate()} disabled={activating}>
               {activating && <LoaderCircle size={16} className="animate-spin" />}
               Activate QR
             </Button>
@@ -154,7 +191,9 @@ export function GateQrModal({
                   Live
                 </span>
               </div>
-              <p className="type-body mt-3 text-center text-ink-secondary">Screenshots won&apos;t work</p>
+              <p className="type-body mt-3 text-center text-ink-secondary">
+                {gateSession.isLiveCip8 ? "Signed CIP-8 session · Screenshots won't work" : "Screenshots won't work"}
+              </p>
             </div>
           </div>
         )}

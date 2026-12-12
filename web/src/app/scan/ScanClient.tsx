@@ -2,21 +2,39 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { Camera, Check, ShieldAlert, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Camera, Check, ExternalLink, ShieldAlert, ShieldCheck, TriangleAlert, VideoOff, X } from "lucide-react";
+import jsQR from "jsqr";
 import { Badge, Button, EmptyState, SelectMenu, cx } from "@/components/ui";
+import { getGateScansApi, postGateScanApi } from "@/lib/api";
 import { useStore, type ScanEntry, type ScanStatus } from "@/lib/store";
 
 export function ScanClient() {
   const searchParams = useSearchParams();
   const requestedId = searchParams.get("event");
 
-  const { hydrated, session, events, scans, getScanAuthorization, recordScan, acceptStaffInvitation } = useStore();
+  const {
+    hydrated,
+    session,
+    apiOnline,
+    events,
+    scans,
+    getScanAuthorization,
+    recordScan,
+    recordGateScanResult,
+    acceptStaffInvitation,
+  } = useStore();
   const [selectedId, setSelectedId] = useState<string>("");
   const [verdict, setVerdict] = useState<ScanEntry | null>(null);
   const [inviteToken, setInviteToken] = useState("");
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
   const [inviteStatus, setInviteStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [apiScans, setApiScans] = useState<ScanEntry[] | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastDecodedRef = useRef<{ text: string; at: number } | null>(null);
 
   const authorizedEvents = useMemo(
     () => events.filter((e) => getScanAuthorization(e).allowed),
@@ -48,6 +66,122 @@ export function ScanClient() {
     const t = window.setTimeout(() => setVerdict(null), 2500);
     return () => window.clearTimeout(t);
   }, [verdict]);
+
+  const refreshServerScans = useCallback(async () => {
+    if (!apiOnline || !activeEvent?.fromApi) return;
+    const rows = await getGateScansApi(activeEvent.id);
+    const gateLabel = activeAuth.gate && activeAuth.gate !== "All gates" ? activeAuth.gate : "Gate A";
+    setApiScans(
+      rows.slice(0, 5).map((r) => ({
+        id: `${r.assetId}-${r.checkedInAt}`,
+        passId: `PK-${r.assetId.slice(0, 6).toUpperCase()}`,
+        time: new Date(r.checkedInAt).toLocaleTimeString("en-GB", { hour12: false }),
+        gate: r.gate ?? gateLabel,
+        status: "valid",
+        synced: r.redeemState === "confirmed",
+        txHash: r.redeemTxHash,
+        explorerUrl: r.explorerUrl,
+      })),
+    );
+  }, [apiOnline, activeEvent, activeAuth.gate]);
+
+  useEffect(() => {
+    if (!apiOnline || !activeEvent?.fromApi) return;
+    const kick = window.setTimeout(() => void refreshServerScans(), 0);
+    const timer = window.setInterval(() => void refreshServerScans(), 5000);
+    return () => {
+      window.clearTimeout(kick);
+      window.clearInterval(timer);
+    };
+  }, [apiOnline, activeEvent, refreshServerScans]);
+
+  const submitDecodedQr = useCallback(
+    async (rawText: string) => {
+      if (!activeEvent) return;
+      const now = Date.now();
+      if (lastDecodedRef.current && lastDecodedRef.current.text === rawText && now - lastDecodedRef.current.at < 3000) {
+        return;
+      }
+      lastDecodedRef.current = { text: rawText, at: now };
+      const gateLabel = activeAuth.gate && activeAuth.gate !== "All gates" ? activeAuth.gate : "Gate A";
+
+      try {
+        const parsed = JSON.parse(rawText) as Record<string, unknown>;
+        if (parsed.v === 1 && parsed.delegation && typeof parsed.assetId === "string" && apiOnline) {
+          const res = await postGateScanApi({ ...parsed, gate: gateLabel });
+          const mappedStatus: ScanStatus =
+            res.verdict === "valid" ? "valid" : res.verdict === "expired" ? "expired" : "used";
+          const entry = recordGateScanResult(activeEvent.id, mappedStatus, gateLabel, res.scan, res.message);
+          setVerdict(entry);
+          void refreshServerScans();
+          return;
+        }
+        setVerdict(recordScan(activeEvent.id, "valid", gateLabel));
+      } catch {
+        setVerdict(recordGateScanResult(activeEvent.id, "expired", gateLabel, undefined, "Invalid QR payload"));
+      }
+    },
+    [activeEvent, activeAuth.gate, apiOnline, recordGateScanResult, recordScan, refreshServerScans],
+  );
+
+  useEffect(() => {
+    if (!cameraOn) return;
+    let cancelled = false;
+    let stream: MediaStream | null = null;
+    let rafId = 0;
+
+    async function startCamera() {
+      setCameraError(null);
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError("Camera access is not supported in this browser context.");
+        setCameraOn(false);
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
+        const scanLoop = () => {
+          if (cancelled) return;
+          const video = videoRef.current;
+          const canvas = canvasRef.current;
+          if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+              const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+              const code = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: "dontInvert" });
+              if (code?.data) {
+                void submitDecodedQr(code.data);
+              }
+            }
+          }
+          rafId = window.requestAnimationFrame(scanLoop);
+        };
+        rafId = window.requestAnimationFrame(scanLoop);
+      } catch {
+        if (!cancelled) {
+          setCameraError("Camera permission denied or no camera available.");
+          setCameraOn(false);
+        }
+      }
+    }
+
+    void startCamera();
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      stream?.getTracks().forEach((t) => t.stop());
+    };
+  }, [cameraOn, submitDecodedQr]);
 
   if (!hydrated) {
     return (
@@ -222,21 +356,39 @@ export function ScanClient() {
       <div className="mt-4 w-full max-w-[560px]">{invitationPanel}</div>
 
       {/* Viewfinder container */}
-      <div className="relative mt-5 flex aspect-square w-full max-w-[340px] flex-col items-center justify-center rounded-control border border-subtle bg-surface p-6 sm:max-w-[380px] sm:p-8">
-        <span aria-hidden className="absolute left-5 top-5 h-7 w-7 border-l-2 border-t-2 border-ink-primary sm:left-6 sm:top-6" />
-        <span aria-hidden className="absolute right-5 top-5 h-7 w-7 border-r-2 border-t-2 border-ink-primary sm:right-6 sm:top-6" />
-        <span aria-hidden className="absolute bottom-5 left-5 h-7 w-7 border-b-2 border-l-2 border-ink-primary sm:bottom-6 sm:left-6" />
-        <span aria-hidden className="absolute bottom-5 right-5 h-7 w-7 border-b-2 border-r-2 border-ink-primary sm:bottom-6 sm:right-6" />
+      <div className="relative mt-5 flex aspect-square w-full max-w-[340px] flex-col items-center justify-center overflow-hidden rounded-control border border-subtle bg-surface p-6 sm:max-w-[380px] sm:p-8">
+        <span aria-hidden className="pointer-events-none absolute left-5 top-5 z-10 h-7 w-7 border-l-2 border-t-2 border-ink-primary sm:left-6 sm:top-6" />
+        <span aria-hidden className="pointer-events-none absolute right-5 top-5 z-10 h-7 w-7 border-r-2 border-t-2 border-ink-primary sm:right-6 sm:top-6" />
+        <span aria-hidden className="pointer-events-none absolute bottom-5 left-5 z-10 h-7 w-7 border-b-2 border-l-2 border-ink-primary sm:bottom-6 sm:left-6" />
+        <span aria-hidden className="pointer-events-none absolute bottom-5 right-5 z-10 h-7 w-7 border-b-2 border-r-2 border-ink-primary sm:bottom-6 sm:right-6" />
 
-        <div className="flex flex-col items-center gap-2 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-control border border-strong bg-elevated text-ink-secondary">
-            <Camera size={22} />
-          </span>
-          <p className="type-section mt-1 text-[14px] text-ink-primary">
-            {activeAuth.gate === "All gates" ? "Gate A" : activeAuth.gate} · Ready
-          </p>
-          <p className="type-body text-[13px] text-ink-muted">Hold attendee&apos;s live QR inside the frame</p>
-        </div>
+        {cameraOn ? (
+          <>
+            <video ref={videoRef} playsInline muted className="absolute inset-0 h-full w-full object-cover" />
+            <canvas ref={canvasRef} className="hidden" />
+            <Button
+              variant="outline"
+              className="absolute bottom-3 z-20 h-8 bg-surface/95 px-3 text-[12px]"
+              onClick={() => setCameraOn(false)}
+            >
+              <VideoOff size={14} /> Stop camera
+            </Button>
+          </>
+        ) : (
+          <div className="flex flex-col items-center gap-2 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-control border border-strong bg-elevated text-ink-secondary">
+              <Camera size={22} />
+            </span>
+            <p className="type-section mt-1 text-[14px] text-ink-primary">
+              {activeAuth.gate === "All gates" ? "Gate A" : activeAuth.gate} · Ready
+            </p>
+            <p className="type-body text-[13px] text-ink-muted">Hold attendee&apos;s live QR inside the frame</p>
+            <Button variant="outline" className="mt-2 h-9 px-3 text-[13px]" onClick={() => setCameraOn(true)}>
+              <Camera size={15} /> Enable camera
+            </Button>
+            {cameraError && <p className="type-body mt-1 text-[12px] text-status-red">{cameraError}</p>}
+          </div>
+        )}
       </div>
 
       {/* 3 demo trigger buttons */}
@@ -261,7 +413,7 @@ export function ScanClient() {
           </span>
         </div>
         <ul className="divide-y divide-subtle">
-          {scans.map((s) => (
+          {(apiOnline && activeEvent?.fromApi && apiScans && apiScans.length > 0 ? apiScans : scans).map((s) => (
             <li key={s.id} className="type-data flex items-center justify-between gap-3 px-4 py-3">
               <div className="flex items-center gap-3">
                 <span
@@ -276,22 +428,35 @@ export function ScanClient() {
                 <span className="text-ink-primary">#{s.passId}</span>
                 <span className="text-ink-muted">{s.time}</span>
               </div>
-              <span
-                className={cx(
-                  "text-[12px]",
-                  s.status === "valid" && (s.synced ? "text-status-green" : "text-accent-amber"),
-                  s.status === "used" && "text-status-red",
-                  s.status === "expired" && "text-accent-amber",
+              <div className="flex items-center gap-2">
+                {s.explorerUrl && (
+                  <a
+                    href={s.explorerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="View redeem tx on Cexplorer"
+                    className="text-accent-blue hover:underline"
+                  >
+                    <ExternalLink size={13} />
+                  </a>
                 )}
-              >
-                {s.status === "valid"
-                  ? s.synced
-                    ? "Redeemed · Synced"
-                    : "Syncing"
-                  : s.status === "used"
-                    ? "Duplicate · Blocked"
-                    : "Expired · Retry"}
-              </span>
+                <span
+                  className={cx(
+                    "text-[12px]",
+                    s.status === "valid" && (s.synced ? "text-status-green" : "text-accent-amber"),
+                    s.status === "used" && "text-status-red",
+                    s.status === "expired" && "text-accent-amber",
+                  )}
+                >
+                  {s.status === "valid"
+                    ? s.synced
+                      ? "Redeemed · Synced"
+                      : "Syncing"
+                    : s.status === "used"
+                      ? "Duplicate · Blocked"
+                      : "Expired · Retry"}
+                </span>
+              </div>
             </li>
           ))}
         </ul>

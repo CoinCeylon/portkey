@@ -1,10 +1,13 @@
 "use client";
 
+import { ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
-import { LKR_PER_ADA, maxResaleLkr, type EventItem, type Pass } from "@/lib/data";
-import { formatPrice, toAda } from "@/lib/format";
+import { getCardanoTxStatusApi, submitCardanoTxApi } from "@/lib/api";
+import { listPreprodTicketTx } from "@/lib/cardano/tx-builders";
+import { computeResalePayouts } from "@sdk/cardano/datum.ts";
+import { LOVELACE_PER_ADA, maxResaleLkr, type EventItem, type Pass } from "@/lib/data";
 import { useStore } from "@/lib/store";
-import { Button, Modal, Price, cx } from "./ui";
+import { Badge, Button, Modal, Price, RulesStrip } from "./ui";
 
 export function ResellModal({
   pass,
@@ -17,161 +20,164 @@ export function ResellModal({
   onClose: () => void;
   onListed: () => void;
 }) {
-  const { currency, listPass } = useStore();
+  const { listPass, cardanoConfig, wallet, apiOnline, syncChainState } = useStore();
+  const faceLkr = event?.tiers.find((t) => t.id === pass?.tierId)?.priceLkr ?? 1200;
+  const minLkr = Math.max(400, Math.round(faceLkr * 0.5));
+  const capLkr = maxResaleLkr(faceLkr, event?.rules.capPct ?? 105);
+  const [priceLkr, setPriceLkr] = useState(capLkr);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lastTxUrl, setLastTxUrl] = useState<string | null>(null);
 
-  const faceLkr = event?.tiers.find((t) => t.id === pass?.tierId)?.priceLkr ?? 1500;
-  const capPct = event?.rules.capPct ?? 105;
-  const royaltyPct = event?.rules.royaltyPct ?? 5;
-  const minLkr = Math.round(faceLkr * 0.5);
-  const maxLkr = maxResaleLkr(faceLkr, capPct);
-
-  const [priceLkr, setPriceLkr] = useState(faceLkr);
-  const [inputText, setInputText] = useState(String(faceLkr));
-  const [clampedWarn, setClampedWarn] = useState(false);
-
-  // Sync slider & input whenever modal opens for a pass or currency changes.
   useEffect(() => {
-    if (!pass || !event) return;
-    const initial = Math.min(faceLkr, maxLkr);
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPriceLkr(initial);
-    setInputText(currency === "LKR" ? String(initial) : String(Math.round(toAda(initial) * 100) / 100));
-    setClampedWarn(false);
-  }, [pass, event, faceLkr, maxLkr, currency]);
+    setPriceLkr(capLkr);
+    setErrorMsg(null);
+    setLastTxUrl(null);
+  }, [pass, capLkr]);
 
   if (!pass || !event) return null;
 
-  const royaltyLkr = Math.round((priceLkr * royaltyPct) / 100);
-  const netLkr = priceLkr - royaltyLkr;
+  const rate = cardanoConfig?.referenceRateLkrPerAda || 200;
+  const royaltyBps = pass.chainTicket?.extra.royaltyBps ?? event.rules.royaltyPct * 100;
+  const askLovelace = Math.max(2_000_000, Math.round((priceLkr / rate) * LOVELACE_PER_ADA));
+  const { royaltyLovelace, sellerProceedsLovelace } = computeResalePayouts(askLovelace, royaltyBps);
+  const royaltyLkr = Math.round((royaltyLovelace / LOVELACE_PER_ADA) * rate);
+  const netLkr = Math.round((sellerProceedsLovelace / LOVELACE_PER_ADA) * rate);
+  const minFloorApplied = royaltyBps > 0 && royaltyLovelace === 1_000_000 && Math.floor((askLovelace * royaltyBps) / 10_000) < 1_000_000;
 
-  const updateFromSlider = (val: number) => {
-    const clamped = Math.max(minLkr, Math.min(maxLkr, val));
-    setPriceLkr(clamped);
-    setInputText(currency === "LKR" ? String(clamped) : String(Math.round(toAda(clamped) * 100) / 100));
-    setClampedWarn(false);
-  };
-
-  const handleNumericChange = (raw: string) => {
-    setInputText(raw);
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || raw.trim() === "") return;
-    const rawLkr = currency === "LKR" ? Math.round(parsed) : Math.round(parsed * LKR_PER_ADA);
-    if (rawLkr > maxLkr) {
-      setPriceLkr(maxLkr);
-      setClampedWarn(true);
-    } else if (rawLkr < minLkr) {
-      setPriceLkr(minLkr);
-      setClampedWarn(false);
-    } else {
-      setPriceLkr(rawLkr);
-      setClampedWarn(false);
+  const submit = async () => {
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      if (
+        apiOnline &&
+        cardanoConfig?.enabled &&
+        cardanoConfig.relayerPkh &&
+        wallet?.isLive &&
+        !wallet.wrongNetwork &&
+        pass.assetId &&
+        pass.refUtxoTxHash &&
+        pass.refUtxoIndex !== undefined &&
+        pass.chainTicket
+      ) {
+        const res = await listPreprodTicketTx({
+          walletId: wallet.id,
+          relayerPkh: cardanoConfig.relayerPkh,
+          destinationGenesisHash: cardanoConfig.destinationGenesisHash,
+          assetId: pass.assetId,
+          refUtxoTxHash: pass.refUtxoTxHash,
+          refUtxoIndex: pass.refUtxoIndex,
+          ticket: pass.chainTicket,
+          askPriceLovelace: askLovelace,
+          holderPkh: wallet.pkh,
+          submitViaBackend: submitCardanoTxApi,
+        });
+        setLastTxUrl(`${cardanoConfig.explorerBaseUrl}/tx/${res.txHash}`);
+        for (let i = 0; i < 20; i++) {
+          const st = await getCardanoTxStatusApi(res.txHash).catch(() => null);
+          if (st?.confirmed) break;
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+        listPass(pass.id, priceLkr, res.txHash);
+        void syncChainState(event.id);
+      } else {
+        listPass(pass.id, priceLkr);
+      }
+      onListed();
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not list ticket for resale.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const handleBlur = () => {
-    const clamped = Math.max(minLkr, Math.min(maxLkr, priceLkr));
-    setPriceLkr(clamped);
-    setInputText(currency === "LKR" ? String(clamped) : String(Math.round(toAda(clamped) * 100) / 100));
-  };
-
-  const submit = () => {
-    listPass(pass.id, priceLkr);
-    onListed();
-    onClose();
-  };
-
   return (
-    <Modal open={!!pass} onClose={onClose} title="Set selling price">
+    <Modal open={!!pass} onClose={onClose} title="List ticket for resale">
       <div className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1">
-          <p className="type-section">{event.title}</p>
-          <p className="type-micro text-ink-secondary">
-            {pass.tierName} · #{pass.id}
-          </p>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="type-section">{event.title}</p>
+            <p className="type-micro mt-1 text-ink-secondary">
+              {pass.tierName} · #{pass.id}
+            </p>
+          </div>
+          <Badge tone="amber">Cap {event.rules.capPct}%</Badge>
         </div>
 
-        {/* Price input + slider */}
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="resell-price" className="type-body font-medium text-ink-primary">
-              Selling price ({currency === "LKR" ? "LKR" : "tADA"})
-            </label>
-            <span className="type-data text-[12px] text-accent-amber">
-              Max {formatPrice(maxLkr, currency)} ({capPct}% cap)
-            </span>
-          </div>
+        <RulesStrip
+          limit={event.rules.limit}
+          limitUnit={event.rules.limitUnit}
+          capPct={event.rules.capPct}
+          royaltyPct={event.rules.royaltyPct}
+        />
 
-          <div className="flex items-center gap-3">
-            <div className="relative flex-1">
-              <span className="type-data pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted">
-                {currency === "LKR" ? "Rs." : "tADA"}
-              </span>
-              <input
-                id="resell-price"
-                type="number"
-                inputMode="decimal"
-                step={currency === "LKR" ? 25 : 0.25}
-                value={inputText}
-                onChange={(e) => handleNumericChange(e.target.value)}
-                onBlur={handleBlur}
-                className={cx(
-                  "type-data h-11 w-full rounded-control border bg-canvas pr-3 text-right text-[16px] font-bold text-ink-primary focus:border-strong focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
-                  currency === "LKR" ? "pl-11" : "pl-14",
-                  clampedWarn ? "border-accent-amber" : "border-subtle",
-                )}
-              />
-            </div>
+        <div className="flex flex-col gap-3 rounded-control border border-subtle bg-canvas p-4">
+          <div className="flex items-baseline justify-between">
+            <span className="type-body font-medium">Listing price</span>
+            <Price lkr={priceLkr} stacked className="items-end" primaryClassName="text-[18px] font-bold" />
           </div>
-
           <input
-            aria-label="Selling price slider"
             type="range"
+            aria-label="Resale price"
             min={minLkr}
-            max={maxLkr}
+            max={capLkr}
             step={25}
             value={priceLkr}
-            onChange={(e) => updateFromSlider(Number(e.target.value))}
-            className="pk-range w-full"
+            onChange={(e) => setPriceLkr(Number(e.target.value))}
+            className="w-full accent-accent-orange"
           />
-
-          <div className="type-micro flex justify-between normal-case tracking-normal text-ink-muted">
-            <span>Min {formatPrice(minLkr, currency)} (50%)</span>
-            <span>Face {formatPrice(faceLkr, currency)}</span>
-            <span>Cap {formatPrice(maxLkr, currency)}</span>
+          <div className="type-mono-micro flex justify-between text-ink-muted">
+            <span>Min Rs. {minLkr}</span>
+            <span>Max Rs. {capLkr}</span>
           </div>
-
-          {clampedWarn && (
-            <p className="type-data text-[12px] text-accent-amber">
-              Price clamped to {formatPrice(maxLkr, currency)} ({capPct}% cap).
-            </p>
-          )}
         </div>
 
-        {/* Live payout breakdown */}
-        <dl className="flex flex-col gap-3 rounded-control border border-subtle bg-surface p-4">
-          <div className="flex items-baseline justify-between gap-4">
-            <dt className="type-body text-ink-secondary">Listing price</dt>
+        <dl className="flex flex-col gap-2 border-y border-subtle py-3 text-[13px]">
+          <div className="flex items-baseline justify-between">
+            <dt className="type-body text-ink-secondary">
+              Organizer royalty ({event.rules.royaltyPct}%{minFloorApplied ? " · 1 tADA min floor" : ""})
+            </dt>
             <dd>
-              <Price lkr={priceLkr} />
+              <Price lkr={royaltyLkr} />
             </dd>
           </div>
-          <div className="flex items-baseline justify-between gap-4">
-            <dt className="type-body text-ink-secondary">Organizer royalty ({royaltyPct}%)</dt>
-            <dd className="type-data text-accent-amber">- {formatPrice(royaltyLkr, currency)}</dd>
-          </div>
-          <div className="flex items-baseline justify-between gap-4 border-t border-subtle pt-3">
-            <dt className="type-section text-[14px]">You receive</dt>
+          <div className="flex items-baseline justify-between">
+            <dt className="type-body font-medium text-ink-primary">You receive on sale</dt>
             <dd>
-              <Price lkr={netLkr} primaryClassName="text-[16px] font-bold text-ink-primary" />
+              <Price lkr={netLkr} primaryClassName="font-bold" />
             </dd>
           </div>
         </dl>
 
-        <p className="type-body text-[13px] text-ink-secondary">Your old QR stops working once sold.</p>
+        {lastTxUrl && (
+          <a
+            href={lastTxUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="type-data flex items-center gap-2 text-accent-blue hover:underline"
+          >
+            View escrow listing tx <ExternalLink size={14} />
+          </a>
+        )}
 
-        <Button block onClick={submit}>
-          List for resale
-        </Button>
+        {errorMsg && (
+          <div role="alert" className="flex items-start gap-2 rounded-control border border-status-red bg-canvas p-3 text-status-red">
+            <TriangleAlert size={16} className="mt-0.5 shrink-0" />
+            <span className="type-body text-[13px]">{errorMsg}</span>
+          </div>
+        )}
+
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={onClose} className="flex-1" disabled={submitting}>
+            Cancel
+          </Button>
+          <Button onClick={() => void submit()} className="flex-1" disabled={submitting}>
+            {submitting && <LoaderCircle size={15} className="animate-spin" />}
+            List on resale
+          </Button>
+        </div>
       </div>
     </Modal>
   );

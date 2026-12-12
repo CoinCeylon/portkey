@@ -1,0 +1,448 @@
+// Copyright 2026 CoinCeylon / Portkey Contributors
+// SPDX-License-Identifier: Apache-2.0
+"use client";
+
+import { blake2b } from "@noble/hashes/blake2.js";
+import {
+  CIP68_REF_PREFIX,
+  CIP68_USER_PREFIX,
+  MIN_SCRIPT_LOVELACE,
+  PORTKEY_TICKET_COMPILED_CODE,
+} from "@sdk/cardano/blueprint.ts";
+import {
+  SPEND_DELIST_REDEEMER,
+  SPEND_RECORD_MINT_REDEEMER,
+  compareTxInputs,
+  computeResalePayouts,
+  deriveTicketAssetNames,
+  encodeBuyResaleRedeemer,
+  encodeEventRegistryDatum,
+  encodeListRedeemer,
+  encodeMintTicketRedeemer,
+  encodeTicketRefDatum,
+} from "@sdk/cardano/datum.ts";
+import type { EventRegistryData, TicketRefData } from "@shared/cardano.ts";
+import type { WalletId } from "../data";
+import { extractPkhFromAddressHex } from "./wallet";
+
+const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
+
+async function deriveClientScript(relayerPkh: string, destinationGenesisHash: string) {
+  const { applyParamsToScript, resolveScriptHash, serializePlutusScript } = await import("@meshsdk/core");
+  const scriptCbor = applyParamsToScript(
+    PORTKEY_TICKET_COMPILED_CODE,
+    [{ bytes: relayerPkh.toLowerCase() }, { bytes: destinationGenesisHash.toLowerCase() }],
+    "JSON",
+  );
+  const policyId = resolveScriptHash(scriptCbor, "V3").toLowerCase();
+  const { address: scriptAddress } = serializePlutusScript({ code: scriptCbor, version: "V3" }, undefined, 0);
+  return { scriptCbor, policyId, scriptAddress };
+}
+
+async function prepareWalletTxContext(walletId: WalletId) {
+  const { BrowserWallet } = await import("@meshsdk/core");
+  const wallet = await BrowserWallet.enable(walletId);
+  const networkId = await wallet.getNetworkId();
+  if (networkId !== 0) {
+    throw new Error("Switch wallet to Cardano Preprod before signing transactions");
+  }
+  const utxos = await wallet.getUtxos();
+  const collateralUtxos = await wallet.getCollateral();
+  const collateral =
+    collateralUtxos[0] ??
+    utxos.find((u) => u.output.amount.length === 1 && u.output.amount[0]?.unit === "lovelace" && BigInt(u.output.amount[0].quantity) >= 2_000_000n);
+  if (!collateral) {
+    throw new Error("No Preprod collateral UTxO found. Set up 5 tADA collateral in Wallet first.");
+  }
+  const changeAddress = await wallet.getChangeAddress();
+  const addresses = await wallet.getUsedAddresses();
+  const changeHex = addresses[0] ?? changeAddress;
+  const pkh = extractPkhFromAddressHex(changeHex);
+  return { wallet, utxos, collateral, changeAddress, pkh };
+}
+
+export async function mintPreprodTicketTx(params: {
+  walletId: WalletId;
+  relayerPkh: string;
+  destinationGenesisHash: string;
+  registryUtxo: { txHash: string; outputIndex: number; lovelace?: string; beaconUnit: string; datum: EventRegistryData };
+  tierId: string;
+  ticketName: string;
+  organizerAddress?: string;
+  buyerPkh: string;
+  permit?: { permitId: string; expiresAtUnixMs: string | number; signature: string };
+  submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
+}): Promise<{ txHash: string; assetId: string }> {
+  const { MeshTxBuilder, SLOT_CONFIG_NETWORK, pubKeyAddress, serializeAddressObj, unixTimeToEnclosingSlot } = await import(
+    "@meshsdk/core"
+  );
+  const { wallet, utxos, collateral, changeAddress } = await prepareWalletTxContext(params.walletId);
+  const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
+    params.relayerPkh,
+    params.destinationGenesisHash,
+  );
+
+  const tierCfg = params.registryUtxo.datum.tiers.find((t) => t.tierId === params.tierId);
+  if (!tierCfg) throw new Error("Tier not found inside on-chain EventRegistry");
+
+  const feeUtxo = utxos.find(
+    (u) =>
+      !(u.input.txHash === collateral.input.txHash && u.input.outputIndex === collateral.input.outputIndex) &&
+      u.output.amount.some((a) => a.unit === "lovelace" && BigInt(a.quantity) >= BigInt(tierCfg.priceLovelace) + 5_000_000n),
+  );
+  if (!feeUtxo) {
+    throw new Error("Insufficient Preprod tADA in a single UTxO for ticket price + fees");
+  }
+
+  // Deterministic input ordering so asset suffix matches Aiken `first_input`
+  const orderedInputs = [
+    { txHash: params.registryUtxo.txHash, outputIndex: params.registryUtxo.outputIndex },
+    { txHash: feeUtxo.input.txHash, outputIndex: feeUtxo.input.outputIndex },
+  ].sort(compareTxInputs);
+  const firstInput = orderedInputs[0]!;
+  const names = deriveTicketAssetNames(blake2b256, firstInput.txHash, firstInput.outputIndex);
+
+  const regInAmount = [
+    { unit: "lovelace", quantity: params.registryUtxo.lovelace ?? String(MIN_SCRIPT_LOVELACE) },
+    { unit: params.registryUtxo.beaconUnit, quantity: "1" },
+  ];
+
+  const nextRegistry: EventRegistryData = {
+    ...params.registryUtxo.datum,
+    tiers: params.registryUtxo.datum.tiers.map((t) =>
+      t.tierId === params.tierId ? { ...t, sold: t.sold + 1 } : t,
+    ),
+    consumedPermits:
+      tierCfg.studentOnly && params.permit
+        ? [params.permit.permitId.toLowerCase(), ...params.registryUtxo.datum.consumedPermits]
+        : params.registryUtxo.datum.consumedPermits,
+  };
+
+  const refDatum: TicketRefData = {
+    name: params.ticketName,
+    version: 1,
+    extra: {
+      eventId: params.registryUtxo.datum.eventId,
+      tierId: params.tierId,
+      faceValueLovelace: tierCfg.priceLovelace,
+      maxResaleBps: params.registryUtxo.datum.maxResaleBps,
+      royaltyBps: params.registryUtxo.datum.royaltyBps,
+      organizerPkh: params.registryUtxo.datum.organizerPkh,
+      authorizedHolderPkh: params.buyerPkh.toLowerCase(),
+      studentOnly: tierCfg.studentOnly,
+      status: "active",
+    },
+  };
+
+  const organizerBech32 =
+    params.organizerAddress ??
+    serializeAddressObj(pubKeyAddress(params.registryUtxo.datum.organizerPkh), 0);
+
+  const txBuilder = new MeshTxBuilder({ network: "preprod" })
+    .spendingPlutusScriptV3()
+    .txIn(params.registryUtxo.txHash, params.registryUtxo.outputIndex, regInAmount, scriptAddress)
+    .txInScript(scriptCbor)
+    .txInInlineDatumPresent()
+    .txInRedeemerValue(SPEND_RECORD_MINT_REDEEMER, "JSON")
+    .txIn(feeUtxo.input.txHash, feeUtxo.input.outputIndex, feeUtxo.output.amount, feeUtxo.output.address)
+    .mintPlutusScriptV3()
+    .mint("1", policyId, names.refName)
+    .mint("1", policyId, names.userName)
+    .mintingScript(scriptCbor)
+    .mintRedeemerValue(
+      encodeMintTicketRedeemer({
+        tierId: params.tierId,
+        buyerPkh: params.buyerPkh,
+        permit: params.permit,
+      }),
+      "JSON",
+    )
+    .txOut(scriptAddress, [
+      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+      { unit: params.registryUtxo.beaconUnit, quantity: "1" },
+    ])
+    .txOutInlineDatumValue(encodeEventRegistryDatum(nextRegistry), "JSON")
+    .txOut(scriptAddress, [
+      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+      { unit: `${policyId}${names.refName}`, quantity: "1" },
+    ])
+    .txOutInlineDatumValue(encodeTicketRefDatum(refDatum), "JSON")
+    .txOut(changeAddress, [
+      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+      { unit: `${policyId}${names.userName}`, quantity: "1" },
+    ])
+    .txInCollateral(
+      collateral.input.txHash,
+      collateral.input.outputIndex,
+      collateral.output.amount,
+      collateral.output.address,
+    )
+    .requiredSignerHash(params.buyerPkh.toLowerCase())
+    .changeAddress(changeAddress);
+
+  if (params.buyerPkh.toLowerCase() !== params.registryUtxo.datum.organizerPkh.toLowerCase()) {
+    txBuilder.txOut(organizerBech32, [{ unit: "lovelace", quantity: String(tierCfg.priceLovelace) }]);
+  }
+
+  if (tierCfg.studentOnly && params.permit) {
+    const safeExpiry = Number(params.permit.expiresAtUnixMs) - 10_000;
+    txBuilder.invalidHereafter(unixTimeToEnclosingSlot(safeExpiry, SLOT_CONFIG_NETWORK.preprod));
+  }
+
+  const unsignedTx = await txBuilder.complete();
+  const signedTx = await wallet.signTx(unsignedTx, false);
+  let txHash = "";
+  try {
+    txHash = await wallet.submitTx(signedTx);
+  } catch {
+    const fallback = await params.submitViaBackend(signedTx);
+    txHash = fallback.txHash;
+  }
+  return { txHash, assetId: names.suffix };
+}
+
+export async function listPreprodTicketTx(params: {
+  walletId: WalletId;
+  relayerPkh: string;
+  destinationGenesisHash: string;
+  assetId: string;
+  refUtxoTxHash: string;
+  refUtxoIndex: number;
+  ticket: TicketRefData;
+  askPriceLovelace: number;
+  holderPkh: string;
+  submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
+}): Promise<{ txHash: string }> {
+  const { MeshTxBuilder } = await import("@meshsdk/core");
+  const { wallet, utxos, collateral, changeAddress } = await prepareWalletTxContext(params.walletId);
+  const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
+    params.relayerPkh,
+    params.destinationGenesisHash,
+  );
+  const unit100 = `${policyId}${CIP68_REF_PREFIX}${params.assetId.toLowerCase()}`;
+  const unit222 = `${policyId}${CIP68_USER_PREFIX}${params.assetId.toLowerCase()}`;
+  const nextDatum: TicketRefData = {
+    ...params.ticket,
+    extra: {
+      ...params.ticket.extra,
+      status: "listed",
+      askPriceLovelace: params.askPriceLovelace,
+    },
+  };
+
+  const unsignedTx = await new MeshTxBuilder({ network: "preprod" })
+    .spendingPlutusScriptV3()
+    .txIn(
+      params.refUtxoTxHash,
+      params.refUtxoIndex,
+      [
+        { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+        { unit: unit100, quantity: "1" },
+      ],
+      scriptAddress,
+    )
+    .txInScript(scriptCbor)
+    .txInInlineDatumPresent()
+    .txInRedeemerValue(encodeListRedeemer(params.askPriceLovelace), "JSON")
+    .txOut(scriptAddress, [
+      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+      { unit: unit100, quantity: "1" },
+      { unit: unit222, quantity: "1" },
+    ])
+    .txOutInlineDatumValue(encodeTicketRefDatum(nextDatum), "JSON")
+    .txInCollateral(
+      collateral.input.txHash,
+      collateral.input.outputIndex,
+      collateral.output.amount,
+      collateral.output.address,
+    )
+    .requiredSignerHash(params.holderPkh.toLowerCase())
+    .changeAddress(changeAddress)
+    .selectUtxosFrom(utxos)
+    .complete();
+
+  const signedTx = await wallet.signTx(unsignedTx, false);
+  try {
+    return { txHash: await wallet.submitTx(signedTx) };
+  } catch {
+    return params.submitViaBackend(signedTx);
+  }
+}
+
+export async function delistPreprodTicketTx(params: {
+  walletId: WalletId;
+  relayerPkh: string;
+  destinationGenesisHash: string;
+  assetId: string;
+  refUtxoTxHash: string;
+  refUtxoIndex: number;
+  ticket: TicketRefData;
+  holderPkh: string;
+  submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
+}): Promise<{ txHash: string }> {
+  const { MeshTxBuilder } = await import("@meshsdk/core");
+  const { wallet, utxos, collateral, changeAddress } = await prepareWalletTxContext(params.walletId);
+  const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
+    params.relayerPkh,
+    params.destinationGenesisHash,
+  );
+  const unit100 = `${policyId}${CIP68_REF_PREFIX}${params.assetId.toLowerCase()}`;
+  const unit222 = `${policyId}${CIP68_USER_PREFIX}${params.assetId.toLowerCase()}`;
+  const nextDatum: TicketRefData = {
+    ...params.ticket,
+    extra: {
+      ...params.ticket.extra,
+      status: "active",
+      askPriceLovelace: undefined,
+    },
+  };
+
+  const unsignedTx = await new MeshTxBuilder({ network: "preprod" })
+    .spendingPlutusScriptV3()
+    .txIn(
+      params.refUtxoTxHash,
+      params.refUtxoIndex,
+      [
+        { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+        { unit: unit100, quantity: "1" },
+        { unit: unit222, quantity: "1" },
+      ],
+      scriptAddress,
+    )
+    .txInScript(scriptCbor)
+    .txInInlineDatumPresent()
+    .txInRedeemerValue(SPEND_DELIST_REDEEMER, "JSON")
+    .txOut(scriptAddress, [
+      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+      { unit: unit100, quantity: "1" },
+    ])
+    .txOutInlineDatumValue(encodeTicketRefDatum(nextDatum), "JSON")
+    .txOut(changeAddress, [
+      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+      { unit: unit222, quantity: "1" },
+    ])
+    .txInCollateral(
+      collateral.input.txHash,
+      collateral.input.outputIndex,
+      collateral.output.amount,
+      collateral.output.address,
+    )
+    .requiredSignerHash(params.holderPkh.toLowerCase())
+    .changeAddress(changeAddress)
+    .selectUtxosFrom(utxos)
+    .complete();
+
+  const signedTx = await wallet.signTx(unsignedTx, false);
+  try {
+    return { txHash: await wallet.submitTx(signedTx) };
+  } catch {
+    return params.submitViaBackend(signedTx);
+  }
+}
+
+export async function buyPreprodResaleTx(params: {
+  walletId: WalletId;
+  relayerPkh: string;
+  destinationGenesisHash: string;
+  assetId: string;
+  refUtxoTxHash: string;
+  refUtxoIndex: number;
+  askPriceLovelace: number;
+  sellerPkh: string;
+  ticket: TicketRefData;
+  buyerPkh: string;
+  cosignStudentResale: (input: { assetId: string; buyerPkh: string; txHex: string }) => Promise<{ txHash: string }>;
+  submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
+}): Promise<{ txHash: string }> {
+  const { MeshTxBuilder, pubKeyAddress, serializeAddressObj } = await import("@meshsdk/core");
+  const { wallet, utxos, collateral, changeAddress } = await prepareWalletTxContext(params.walletId);
+  const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
+    params.relayerPkh,
+    params.destinationGenesisHash,
+  );
+  const unit100 = `${policyId}${CIP68_REF_PREFIX}${params.assetId.toLowerCase()}`;
+  const unit222 = `${policyId}${CIP68_USER_PREFIX}${params.assetId.toLowerCase()}`;
+
+  const { royaltyLovelace, sellerProceedsLovelace } = computeResalePayouts(
+    params.askPriceLovelace,
+    params.ticket.extra.royaltyBps,
+  );
+
+  const nextDatum: TicketRefData = {
+    ...params.ticket,
+    extra: {
+      ...params.ticket.extra,
+      authorizedHolderPkh: params.buyerPkh.toLowerCase(),
+      status: "active",
+      askPriceLovelace: undefined,
+    },
+  };
+
+  const sellerBech32 = serializeAddressObj(pubKeyAddress(params.sellerPkh.toLowerCase()), 0);
+  const organizerBech32 = serializeAddressObj(pubKeyAddress(params.ticket.extra.organizerPkh.toLowerCase()), 0);
+
+  const builder = new MeshTxBuilder({ network: "preprod" })
+    .spendingPlutusScriptV3()
+    .txIn(
+      params.refUtxoTxHash,
+      params.refUtxoIndex,
+      [
+        { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+        { unit: unit100, quantity: "1" },
+        { unit: unit222, quantity: "1" },
+      ],
+      scriptAddress,
+    )
+    .txInScript(scriptCbor)
+    .txInInlineDatumPresent()
+    .txInRedeemerValue(encodeBuyResaleRedeemer(params.buyerPkh), "JSON")
+    .txOut(scriptAddress, [
+      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+      { unit: unit100, quantity: "1" },
+    ])
+    .txOutInlineDatumValue(encodeTicketRefDatum(nextDatum), "JSON")
+    .txOut(changeAddress, [
+      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+      { unit: unit222, quantity: "1" },
+    ])
+    .txInCollateral(
+      collateral.input.txHash,
+      collateral.input.outputIndex,
+      collateral.output.amount,
+      collateral.output.address,
+    )
+    .requiredSignerHash(params.buyerPkh.toLowerCase())
+    .changeAddress(changeAddress)
+    .selectUtxosFrom(utxos);
+
+  if (params.sellerPkh.toLowerCase() === params.ticket.extra.organizerPkh.toLowerCase()) {
+    builder.txOut(organizerBech32, [{ unit: "lovelace", quantity: String(params.askPriceLovelace) }]);
+  } else {
+    builder.txOut(sellerBech32, [{ unit: "lovelace", quantity: String(sellerProceedsLovelace) }]);
+    if (royaltyLovelace > 0) {
+      builder.txOut(organizerBech32, [{ unit: "lovelace", quantity: String(royaltyLovelace) }]);
+    }
+  }
+
+  if (params.ticket.extra.studentOnly) {
+    builder.requiredSignerHash(params.relayerPkh.toLowerCase());
+  }
+
+  const unsignedTx = await builder.complete();
+  if (params.ticket.extra.studentOnly) {
+    const partialSigned = await wallet.signTx(unsignedTx, true);
+    const res = await params.cosignStudentResale({
+      assetId: params.assetId,
+      buyerPkh: params.buyerPkh,
+      txHex: partialSigned,
+    });
+    return { txHash: res.txHash };
+  }
+
+  const signedTx = await wallet.signTx(unsignedTx, false);
+  try {
+    return { txHash: await wallet.submitTx(signedTx) };
+  } catch {
+    return params.submitViaBackend(signedTx);
+  }
+}

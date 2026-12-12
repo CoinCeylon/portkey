@@ -259,22 +259,33 @@ function ThemeToggle() {
 }
 
 export function TopNav() {
+  const { wallet } = useStore();
   return (
-    <header className="fixed inset-x-0 top-0 z-40 h-14 border-b border-strong bg-canvas">
-      <div className="mx-auto flex h-full max-w-[1168px] items-center justify-between gap-3 px-4 md:px-6">
-        <Wordmark />
-        <Suspense fallback={<DesktopLinks pathname={null} />}>
-          <ActiveDesktopLinks />
-        </Suspense>
-        <div className="flex items-center gap-2">
-          <Suspense fallback={null}>
-            <TopCurrencyGuard />
+    <>
+      <header className="fixed inset-x-0 top-0 z-40 h-14 border-b border-strong bg-canvas">
+        <div className="mx-auto flex h-full max-w-[1168px] items-center justify-between gap-3 px-4 md:px-6">
+          <Wordmark />
+          <Suspense fallback={<DesktopLinks pathname={null} />}>
+            <ActiveDesktopLinks />
           </Suspense>
-          <ThemeToggle />
-          <AccountControl />
+          <div className="flex items-center gap-2">
+            <Suspense fallback={null}>
+              <TopCurrencyGuard />
+            </Suspense>
+            <ThemeToggle />
+            <AccountControl />
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+      {wallet?.wrongNetwork && (
+        <div
+          role="alert"
+          className="fixed inset-x-0 top-14 z-30 border-b border-status-red bg-status-red px-4 py-2 text-center text-[13px] font-semibold text-ink-on-bright"
+        >
+          Switch wallet to Cardano Preprod
+        </div>
+      )}
+    </>
   );
 }
 

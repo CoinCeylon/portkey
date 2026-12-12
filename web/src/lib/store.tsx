@@ -16,7 +16,11 @@ import {
   createApiEvent,
   createApiInvitation,
   fetchMe,
+  getCardanoConfigApi,
+  getCardanoResalesApi,
+  getCardanoTicketsApi,
   getOrganiserProfile,
+  getStudentCredentialApi,
   listApiEvents,
   listApiInvitations,
   listApiScannerEvents,
@@ -32,6 +36,12 @@ import {
   type BackendPortal,
   type BackendScannerEvent,
 } from "./api";
+import {
+  connectCip30Wallet,
+  setupPreprodCollateral,
+  type ConnectedCardanoWallet,
+} from "./cardano/wallet";
+import type { CardanoPublicConfig, GateScanRecord } from "@shared/cardano.ts";
 import {
   LKR_PER_ADA,
   LOVELACE_PER_ADA,
@@ -63,7 +73,7 @@ export type UserSession = {
   staffCode?: string;
 };
 
-export type Wallet = { id: WalletId; short: string; tag: string };
+export type Wallet = ConnectedCardanoWallet;
 
 export type ScanStatus = "valid" | "used" | "expired";
 export type ScanEntry = {
@@ -73,6 +83,9 @@ export type ScanEntry = {
   gate: string;
   status: ScanStatus;
   synced: boolean;
+  txHash?: string | null;
+  explorerUrl?: string | null;
+  detail?: string;
 };
 
 export type ScanAuth = {
@@ -98,12 +111,15 @@ type BuyInput = {
   tierId: string;
   qty: number;
   listingId?: string;
+  txHash?: string;
+  assetId?: string;
 };
 
 type Store = Persisted & {
   role: Role;
   hydrated: boolean;
   apiOnline: boolean;
+  cardanoConfig: CardanoPublicConfig | null;
   scans: ScanEntry[];
   scannerEvents: BackendScannerEvent[];
   walletModalOpen: boolean;
@@ -117,12 +133,15 @@ type Store = Persisted & {
   verifyEmailOtp: (input: { email: string; code: string; role: Role; displayName?: string; walletId?: WalletId }) => Promise<void>;
   continueAsGuest: () => void;
   logout: () => Promise<void>;
-  connect: (id: WalletId) => void;
+  connect: (id: WalletId) => Promise<Wallet>;
+  refreshWallet: () => Promise<Wallet | null>;
+  setupCollateral: () => Promise<string>;
   disconnect: () => void;
   openWalletModal: (then?: () => void) => void;
   closeWalletModal: () => void;
   openVerify: () => void;
   closeVerify: () => void;
+  syncChainState: (eventId?: string) => Promise<void>;
   getEvent: (id: string) => EventItem | undefined;
   canManageEvent: (event: EventItem) => boolean;
   getScanAuthorization: (event: EventItem) => ScanAuth;
@@ -136,10 +155,11 @@ type Store = Persisted & {
   acceptStaffInvitation: (token: string) => Promise<{ eventId: string; gate: string | null }>;
   updateEventVisibility: (eventId: string, visibility: EventVisibility) => Promise<void>;
   buy: (input: BuyInput) => Pass[];
-  listPass: (passId: string, priceLkr: number) => void;
-  keepPass: (passId: string) => void;
+  listPass: (passId: string, priceLkr: number, txHash?: string) => void;
+  keepPass: (passId: string, txHash?: string) => void;
   addEvent: (e: EventItem) => Promise<EventItem>;
   recordScan: (eventId: string, status: ScanStatus, gateLabel?: string) => ScanEntry;
+  recordGateScanResult: (eventId: string, status: ScanStatus, gateLabel: string, scan?: GateScanRecord, detail?: string) => ScanEntry;
   resetDemo: () => void;
 };
 
@@ -172,8 +192,20 @@ function nowTime() {
 
 function walletFromId(id: WalletId): Wallet {
   const w = WALLETS.find((x) => x.id === id)!;
-  const tags: Record<WalletId, string> = { lace: "3b9c", "1am": "8f4a", eternl: "e21d" };
-  return { id, short: w.short, tag: tags[id] };
+  const tags: Record<WalletId, string> = { lace: "Preprod Preview", "1am": "Preprod Preview", eternl: "Preprod Preview" };
+  return {
+    id,
+    short: w.short,
+    tag: tags[id],
+    isLive: false,
+    networkId: 0,
+    wrongNetwork: false,
+    hasCollateral: true,
+    addressHex: `60${"11".repeat(28)}`,
+    bech32Address: "addr_test1vqg3x2p5e8k4n7m9r2d6s4t8y2u6v0w2x4z6a8c0e2g4j6q8s0u2w",
+    pkh: "11".repeat(28),
+    lovelace: "25000000",
+  };
 }
 
 function roleToPortal(role: Role): BackendPortal {
@@ -238,6 +270,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Persisted>(DEFAULTS);
   const [hydrated, setHydrated] = useState(false);
   const [apiOnline, setApiOnline] = useState(false);
+  const [cardanoConfig, setCardanoConfig] = useState<CardanoPublicConfig | null>(null);
   const [scans, setScans] = useState<ScanEntry[]>(SEED_SCANS);
   const [scannerEvents, setScannerEvents] = useState<BackendScannerEvent[]>([]);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
@@ -269,8 +302,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!active || !healthy) return;
       setApiOnline(true);
       try {
-        const [me, publicEvs] = await Promise.all([fetchMe(), listApiEvents("public")]);
+        const [me, publicEvs, cfg, cred] = await Promise.all([
+          fetchMe(),
+          listApiEvents("public"),
+          getCardanoConfigApi(),
+          getStudentCredentialApi(),
+        ]);
         if (!active) return;
+        if (cfg) setCardanoConfig(cfg);
+        if (cred?.state === "confirmed") {
+          setState((s) => ({ ...s, verified: true }));
+        }
 
         let ownedEvs: BackendEvent[] = [];
         let orgName = me?.account.email ?? "Organizer";
@@ -314,20 +356,126 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }, [state, hydrated]);
 
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
   const patch = useCallback((p: Partial<Persisted> | ((s: Persisted) => Partial<Persisted>)) => {
     setState((s) => ({ ...s, ...(typeof p === "function" ? p(s) : p) }));
   }, []);
 
   const connect = useCallback(
-    (id: WalletId) => {
-      patch({ wallet: walletFromId(id) });
+    async (id: WalletId) => {
+      const resolved = await connectCip30Wallet(id);
+      patch({ wallet: resolved });
       setWalletModalOpen(false);
       const cb = afterConnect.current;
       afterConnect.current = null;
-      if (cb) setTimeout(cb, 0);
+      if (cb && !resolved.wrongNetwork) setTimeout(cb, 0);
+      return resolved;
     },
     [patch],
   );
+
+  const refreshWallet = useCallback(async () => {
+    const cur = stateRef.current.wallet;
+    if (!cur) return null;
+    const resolved = await connectCip30Wallet(cur.id);
+    patch({ wallet: resolved });
+    return resolved;
+  }, [patch]);
+
+  const setupCollateral = useCallback(async () => {
+    const cur = stateRef.current.wallet;
+    if (!cur || !cur.isLive) {
+      throw new Error("Connect a live CIP-30 Preprod wallet first");
+    }
+    const txHash = await setupPreprodCollateral(cur.id);
+    await refreshWallet();
+    return txHash;
+  }, [refreshWallet]);
+
+  const syncChainState = useCallback(async (eventId?: string) => {
+    if (!apiOnline || !cardanoConfig?.enabled) return;
+    const rate = cardanoConfig.referenceRateLkrPerAda || LKR_PER_ADA;
+    const currentWallet = stateRef.current.wallet;
+    const [chainTickets, chainListings] = await Promise.all([
+      currentWallet?.isLive && !currentWallet.wrongNetwork
+        ? getCardanoTicketsApi(currentWallet.bech32Address)
+        : Promise.resolve([]),
+      getCardanoResalesApi(eventId),
+    ]);
+
+    setState((s) => {
+      let nextPasses = s.passes;
+      if (chainTickets.length > 0) {
+        const mappedPasses: Pass[] = chainTickets.map((ct) => {
+          const ev = s.events.find((e) => e.id === ct.ticket.extra.eventId);
+          const tierName = ev?.tiers.find((t) => t.id === ct.ticket.extra.tierId)?.name ?? "Ticket";
+          return {
+            id: `PK-${ct.assetId.slice(0, 6).toUpperCase()}`,
+            eventId: ct.ticket.extra.eventId,
+            tierId: ct.ticket.extra.tierId,
+            tierName,
+            status:
+              ct.ticket.extra.status === "listed"
+                ? "listed"
+                : ct.ticket.extra.status === "redeemed"
+                  ? "past"
+                  : "active",
+            ...(ct.ticket.extra.askPriceLovelace !== undefined
+              ? { listedPriceLkr: Math.round((ct.ticket.extra.askPriceLovelace / LOVELACE_PER_ADA) * rate) }
+              : {}),
+            txHash: ct.refUtxoTxHash,
+            assetId: ct.assetId,
+            refUtxoTxHash: ct.refUtxoTxHash,
+            refUtxoIndex: ct.refUtxoIndex,
+            chainTicket: ct.ticket,
+          };
+        });
+        const onChainAssetIds = new Set(mappedPasses.map((p) => p.assetId));
+        nextPasses = [
+          ...mappedPasses,
+          ...s.passes.filter((p) => !p.assetId || !onChainAssetIds.has(p.assetId)),
+        ];
+      }
+
+      let nextEvents = s.events;
+      if (chainListings.length > 0 || eventId) {
+        nextEvents = s.events.map((ev) => {
+          if (eventId && ev.id !== eventId) return ev;
+          const evChain = chainListings.filter((l) => l.ticket.extra.eventId === ev.id);
+          if (evChain.length === 0) return ev;
+          const mappedListings = evChain.map((l) => ({
+            id: `chain-${l.assetId}`,
+            tierId: l.ticket.extra.tierId,
+            tierName: ev.tiers.find((t) => t.id === l.ticket.extra.tierId)?.name ?? l.ticket.name,
+            priceLkr: Math.round((l.askPriceLovelace / LOVELACE_PER_ADA) * rate),
+            seller: `${l.sellerPkh.slice(0, 8)}…${l.sellerPkh.slice(-4)}`,
+            mine: Boolean(currentWallet?.pkh && l.sellerPkh.toLowerCase() === currentWallet.pkh.toLowerCase()),
+            assetId: l.assetId,
+            refUtxoTxHash: l.refUtxoTxHash,
+            refUtxoIndex: l.refUtxoIndex,
+            sellerPkh: l.sellerPkh,
+            studentOnly: l.ticket.extra.studentOnly,
+            organizerPkh: l.ticket.extra.organizerPkh,
+            royaltyBps: l.ticket.extra.royaltyBps,
+            maxResaleBps: l.ticket.extra.maxResaleBps,
+            faceValueLovelace: l.ticket.extra.faceValueLovelace,
+            ticketName: l.ticket.name,
+          }));
+          const chainIds = new Set(mappedListings.map((m) => m.id));
+          return {
+            ...ev,
+            resale: [...mappedListings, ...ev.resale.filter((r) => !r.assetId && !chainIds.has(r.id))],
+          };
+        });
+      }
+
+      return { ...s, passes: nextPasses, events: nextEvents };
+    });
+  }, [apiOnline, cardanoConfig]);
 
   const loginAs = useCallback(
     (session: UserSession, opts?: { walletId?: WalletId; verified?: boolean }) => {
@@ -393,11 +541,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setScannerEvents([]);
     patch({ session: null, guestBrowsing: false, wallet: null });
   }, [apiOnline, patch]);
-
-  const stateRef = useRef(state);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
 
   const canManageEvent = useCallback(
     (event: EventItem) => {
@@ -668,12 +811,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const tier = current?.tiers.find((t) => t.id === input.tierId);
     if (!current || !tier) return [];
     const created: Pass[] = Array.from({ length: input.qty }, () => ({
-      id: `PK-${String(500 + Math.floor(Math.random() * 499)).padStart(4, "0")}`,
+      id: input.assetId ? `PK-${input.assetId.slice(0, 6).toUpperCase()}` : `PK-${String(500 + Math.floor(Math.random() * 499)).padStart(4, "0")}`,
       eventId: current.id,
       tierId: tier.id,
       tierName: tier.name,
       status: "active" as const,
-      txHash: randomHex(64),
+      txHash: input.txHash ?? randomHex(64),
+      ...(input.assetId ? { assetId: input.assetId } : {}),
     }));
     setState((s) => {
       const events = s.events.map((e) => {
@@ -704,13 +848,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return created;
   }, []);
 
-  const listPass = useCallback((passId: string, priceLkr: number) => {
+  const listPass = useCallback((passId: string, priceLkr: number, txHash?: string) => {
     setState((s) => {
       const pass = s.passes.find((p) => p.id === passId);
       if (!pass) return s;
       return {
         ...s,
-        passes: s.passes.map((p) => (p.id === passId ? { ...p, status: "listed", listedPriceLkr: priceLkr } : p)),
+        passes: s.passes.map((p) =>
+          p.id === passId ? { ...p, status: "listed", listedPriceLkr: priceLkr, ...(txHash ? { txHash } : {}) } : p,
+        ),
         events: s.events.map((e) =>
           e.id === pass.eventId
             ? {
@@ -718,12 +864,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 resale: [
                   ...e.resale,
                   {
-                    id: `mine-${passId}`,
+                    id: pass.assetId ? `chain-${pass.assetId}` : `mine-${passId}`,
                     tierId: pass.tierId,
                     tierName: pass.tierName,
                     priceLkr,
-                    seller: "addr_test1q9…8f4a",
+                    seller: s.wallet?.short ?? "addr_test1q9…8f4a",
                     mine: true,
+                    ...(pass.assetId ? { assetId: pass.assetId } : {}),
                   },
                 ],
               }
@@ -733,12 +880,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const keepPass = useCallback((passId: string) => {
-    setState((s) => ({
-      ...s,
-      passes: s.passes.map((p) => (p.id === passId ? { ...p, status: "active", listedPriceLkr: undefined } : p)),
-      events: s.events.map((e) => ({ ...e, resale: e.resale.filter((l) => l.id !== `mine-${passId}`) })),
-    }));
+  const keepPass = useCallback((passId: string, txHash?: string) => {
+    setState((s) => {
+      const target = s.passes.find((p) => p.id === passId);
+      const listingId = target?.assetId ? `chain-${target.assetId}` : `mine-${passId}`;
+      return {
+        ...s,
+        passes: s.passes.map((p) =>
+          p.id === passId ? { ...p, status: "active", listedPriceLkr: undefined, ...(txHash ? { txHash } : {}) } : p,
+        ),
+        events: s.events.map((e) => ({ ...e, resale: e.resale.filter((l) => l.id !== listingId && l.id !== `mine-${passId}`) })),
+      };
+    });
   }, []);
 
   const validScanSeq = useRef(482);
@@ -771,12 +924,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return entry;
   }, []);
 
+  const recordGateScanResult = useCallback(
+    (eventId: string, status: ScanStatus, gateLabel: string, scan?: GateScanRecord, detail?: string): ScanEntry => {
+      const entry: ScanEntry = {
+        id: scan?.assetId ? `${scan.assetId.slice(0, 8)}-${Date.now()}` : randomHex(8),
+        passId: scan ? `PK-${scan.assetId.slice(0, 6).toUpperCase()}` : "QR-CHECK",
+        time: scan ? new Date(scan.checkedInAt).toLocaleTimeString("en-GB", { hour12: false }) : nowTime(),
+        gate: gateLabel && gateLabel !== "All gates" ? gateLabel : "Gate A",
+        status,
+        synced: scan ? scan.redeemState === "confirmed" : status !== "valid",
+        txHash: scan?.redeemTxHash ?? null,
+        explorerUrl: scan?.explorerUrl ?? null,
+        detail,
+      };
+      setScans((list) => [entry, ...list].slice(0, 5));
+      if (status === "valid") {
+        setState((s) => ({
+          ...s,
+          events: s.events.map((e) => (e.id === eventId ? { ...e, checkedIn: e.checkedIn + 1 } : e)),
+        }));
+      }
+      return entry;
+    },
+    [],
+  );
+
   const value = useMemo<Store>(
     () => ({
       ...state,
       role: state.session?.role ?? "attendee",
       hydrated,
       apiOnline,
+      cardanoConfig,
       scans,
       scannerEvents,
       walletModalOpen,
@@ -791,6 +970,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       continueAsGuest: () => patch({ session: null, guestBrowsing: true }),
       logout,
       connect,
+      refreshWallet,
+      setupCollateral,
       disconnect: () => patch({ wallet: null }),
       openWalletModal: (then) => {
         afterConnect.current = then ?? null;
@@ -802,6 +983,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       openVerify: () => setVerifyOpen(true),
       closeVerify: () => setVerifyOpen(false),
+      syncChainState,
       getEvent: (id) => state.events.find((e) => e.id === id),
       canManageEvent,
       getScanAuthorization,
@@ -816,6 +998,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       keepPass,
       addEvent,
       recordScan,
+      recordGateScanResult,
       resetDemo: () => {
         window.localStorage.removeItem(STORAGE_KEY);
         setState(DEFAULTS);
@@ -826,6 +1009,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       state,
       hydrated,
       apiOnline,
+      cardanoConfig,
       scans,
       scannerEvents,
       walletModalOpen,
@@ -836,6 +1020,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       verifyEmailOtp,
       logout,
       connect,
+      refreshWallet,
+      setupCollateral,
+      syncChainState,
       canManageEvent,
       getScanAuthorization,
       refreshEventManagement,
@@ -849,6 +1036,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       keepPass,
       addEvent,
       recordScan,
+      recordGateScanResult,
     ],
   );
 

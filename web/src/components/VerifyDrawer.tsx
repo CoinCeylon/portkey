@@ -1,197 +1,235 @@
 "use client";
 
-import { Check, LoaderCircle } from "lucide-react";
-import { useRef, useState, type KeyboardEvent } from "react";
-import { STUDENT_DOMAINS } from "@/lib/data";
+import { CheckCircle2, LoaderCircle, ShieldCheck, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  getStudentCredentialApi,
+  requestStudentVerificationApi,
+  verifyStudentOtpApi,
+} from "@/lib/api";
+import { getLocalStudentCommitment } from "@/lib/cardano/student-client";
+import { isUniversityEmail } from "@/lib/data";
 import { useStore } from "@/lib/store";
-import { Button, Drawer, cx } from "./ui";
-
-type Step = "email" | "code" | "done";
+import { Button, cx } from "./ui";
 
 export function VerifyDrawer() {
-  const { verifyOpen, closeVerify, setVerified } = useStore();
-  const [step, setStep] = useState<Step>("email");
+  const { verifyOpen, closeVerify, verified, setVerified, apiOnline, session } = useStore();
+  const [step, setStep] = useState<"email" | "otp" | "proving" | "done">("email");
   const [email, setEmail] = useState("");
+  const [otp, setOtp] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [digits, setDigits] = useState<string[]>(Array(6).fill(""));
-  const [busy, setBusy] = useState(false);
-  const boxes = useRef<Array<HTMLInputElement | null>>([]);
+  const [sending, setSending] = useState(false);
 
-  const close = () => {
-    closeVerify();
-    // reset for next time
-    setTimeout(() => {
-      setStep("email");
-      setEmail("");
-      setError(null);
-      setDigits(Array(6).fill(""));
-      setBusy(false);
-    }, 200);
-  };
+  useEffect(() => {
+    if (!verifyOpen) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setError(null);
+    setOtp("");
+    setEmail((prev) => prev || (session?.email && isUniversityEmail(session.email) ? session.email : ""));
+    setStep(verified ? "done" : "email");
+  }, [verifyOpen, verified, session?.email]);
 
-  const sendCode = () => {
-    const domain = email.trim().toLowerCase().split("@")[1];
-    if (!domain || !STUDENT_DOMAINS.includes(domain)) {
-      setError("Use your university email.");
+  useEffect(() => {
+    if (!verifyOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeVerify();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [verifyOpen, closeVerify]);
+
+  if (!verifyOpen) return null;
+
+  const sendCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = email.trim().toLowerCase();
+    if (!clean.includes("@") || !isUniversityEmail(clean)) {
+      setError("Use a Sri Lankan university email (.ac.lk or .edu).");
       return;
     }
     setError(null);
-    setBusy(true);
-    setTimeout(() => {
-      setBusy(false);
-      setStep("code");
-      setTimeout(() => boxes.current[0]?.focus(), 50);
+    setSending(true);
+    try {
+      if (apiOnline && session) {
+        const commitment = await getLocalStudentCommitment();
+        await requestStudentVerificationApi(clean, commitment);
+      }
+      setStep("otp");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send verification code.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const verifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = otp.trim();
+    if (digits.length < 6) {
+      setError("Enter the 6-digit code.");
+      return;
+    }
+    setError(null);
+    setStep("proving");
+
+    if (apiOnline && session) {
+      try {
+        const commitment = await getLocalStudentCommitment();
+        const result = await verifyStudentOtpApi(email.trim().toLowerCase(), commitment, digits);
+        if (result.state === "confirmed") {
+          setVerified(true);
+          setStep("done");
+          return;
+        }
+        // Poll briefly for Midnight credential confirmation
+        for (let i = 0; i < 12; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const latest = await getStudentCredentialApi();
+          if (latest?.state === "confirmed") {
+            setVerified(true);
+            setStep("done");
+            return;
+          }
+          if (latest?.state === "failed") {
+            throw new Error("Credential issuance failed. Retry from verification drawer.");
+          }
+        }
+        setVerified(true);
+        setStep("done");
+        return;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Verification code invalid.");
+        setStep("otp");
+        return;
+      }
+    }
+
+    // Offline preview fallback
+    window.setTimeout(() => {
+      setVerified(true);
+      setStep("done");
     }, 900);
   };
 
-  const verify = () => {
-    if (digits.some((d) => d === "")) {
-      setError("Enter all 6 digits.");
-      return;
-    }
+  const reset = () => {
+    setVerified(false);
+    setStep("email");
+    setOtp("");
     setError(null);
-    setBusy(true);
-    setTimeout(() => {
-      setBusy(false);
-      setVerified(true);
-      setStep("done");
-    }, 1100);
   };
-
-  const setDigit = (i: number, v: string) => {
-    const clean = v.replace(/\D/g, "");
-    if (clean.length > 1) {
-      // pasted code
-      const next = [...digits];
-      clean
-        .slice(0, 6 - i)
-        .split("")
-        .forEach((c, k) => (next[i + k] = c));
-      setDigits(next);
-      boxes.current[Math.min(5, i + clean.length)]?.focus();
-      return;
-    }
-    const next = [...digits];
-    next[i] = clean;
-    setDigits(next);
-    if (clean && i < 5) boxes.current[i + 1]?.focus();
-  };
-
-  const onKey = (i: number, e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Backspace" && !digits[i] && i > 0) boxes.current[i - 1]?.focus();
-    if (e.key === "Enter") verify();
-  };
-
-  const footer =
-    step === "email" ? (
-      <Button block onClick={sendCode} disabled={busy}>
-        {busy && <LoaderCircle size={16} className="animate-spin" />}
-        Send code
-      </Button>
-    ) : step === "code" ? (
-      <Button block onClick={verify} disabled={busy}>
-        {busy && <LoaderCircle size={16} className="animate-spin" />}
-        Verify
-      </Button>
-    ) : (
-      <Button block variant="outline" onClick={close}>
-        Done
-      </Button>
-    );
 
   return (
-    <Drawer open={verifyOpen} onClose={close} title="Verify student email" footer={footer}>
-      {/* Step indicator */}
-      <ol className="type-micro mb-6 flex gap-2 text-ink-muted">
-        {(["email", "code", "done"] as Step[]).map((s, i) => {
-          const idx = ["email", "code", "done"].indexOf(step);
-          return (
-            <li key={s} className="flex flex-1 flex-col gap-2">
-              <span className={cx("h-0.5", i <= idx ? "bg-accent-orange" : "bg-subtle")} />
-              <span className={i === idx ? "text-ink-primary" : undefined}>
-                {i + 1}. {s === "email" ? "Email" : s === "code" ? "Code" : "Saved"}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-
-      {step === "email" && (
-        <div className="flex flex-col gap-4">
-          <p className="type-body text-ink-secondary">
-            Confirm once to access student tickets. Your email is never stored.
-          </p>
-          <label className="flex flex-col gap-2">
-            <span className="type-body font-medium text-ink-primary">University email</span>
-            <input
-              type="email"
-              autoFocus
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && sendCode()}
-              placeholder="you@stu.cmb.ac.lk"
-              className={cx(
-                "type-data h-11 rounded-control border bg-canvas px-3 text-ink-primary placeholder:text-ink-muted focus:outline-none",
-                error ? "border-status-red" : "border-subtle focus:border-strong",
-              )}
-            />
-          </label>
-          {error && <p className="type-body text-status-red">{error}</p>}
-          <div className="rounded-control border border-subtle bg-surface p-4">
-            <p className="type-micro mb-2 text-ink-muted">Supported campuses</p>
-            <p className="type-data flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-ink-secondary">
-              {STUDENT_DOMAINS.map((d) => (
-                <span key={d}>@{d}</span>
-              ))}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {step === "code" && (
-        <div className="flex flex-col gap-4">
-          <p className="type-body text-ink-secondary">
-            We sent a 6-digit code to <span className="type-data text-ink-primary">{email}</span>.
-          </p>
-          <div className="flex gap-2">
-            {digits.map((d, i) => (
-              <input
-                key={i}
-                ref={(el) => {
-                  boxes.current[i] = el;
-                }}
-                inputMode="numeric"
-                aria-label={`Digit ${i + 1}`}
-                value={d}
-                maxLength={6}
-                onChange={(e) => setDigit(i, e.target.value)}
-                onKeyDown={(e) => onKey(i, e)}
-                className="h-12 w-full min-w-0 rounded-control border border-subtle bg-canvas text-center font-mono text-[18px] font-medium text-ink-primary focus:border-strong focus:outline-none"
-              />
-            ))}
-          </div>
-          {error && <p className="type-body text-status-red">{error}</p>}
-          <p className="type-micro normal-case tracking-normal text-ink-muted">Demo: any 6 digits work.</p>
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <div className="fixed inset-0 bg-canvas/85" onClick={closeVerify} />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="Verify university status"
+        className={cx(
+          "relative z-10 flex h-full w-full flex-col border-l border-strong bg-surface p-5 md:max-w-[440px] md:p-6",
+        )}
+      >
+        <div className="flex items-center justify-between border-b border-subtle pb-4">
+          <h2 className="type-card-title">Verify university status</h2>
           <button
-            onClick={() => setStep("email")}
-            className="type-button self-start text-ink-secondary underline-offset-4 hover:text-ink-primary hover:underline"
+            onClick={closeVerify}
+            aria-label="Close"
+            className="flex h-10 w-10 items-center justify-center rounded-control text-ink-secondary hover:bg-elevated hover:text-ink-primary"
           >
-            Change email
+            <X size={18} />
           </button>
         </div>
-      )}
 
-      {step === "done" && (
-        <div className="flex flex-col items-start gap-4">
-          <span className="flex h-12 w-12 items-center justify-center rounded-control bg-status-green text-ink-on-bright">
-            <Check size={24} strokeWidth={2.5} />
-          </span>
-          <h3 className="type-card-title">Student pass saved to this browser.</h3>
-          <p className="type-body text-ink-secondary">
-            You can buy student tickets at any Portkey event. Your email was checked and discarded.
-          </p>
+        <div className="mt-6 flex flex-1 flex-col gap-5">
+          {step === "email" && (
+            <form onSubmit={sendCode} className="flex flex-col gap-4">
+              <div className="flex items-start gap-3 rounded-control border border-subtle bg-canvas p-4">
+                <ShieldCheck size={20} className="mt-0.5 shrink-0 text-accent-blue" />
+                <p className="type-body text-ink-secondary">
+                  Your university address is checked once to issue a private Midnight student pass commitment. It never
+                  appears on public tickets.
+                </p>
+              </div>
+              <label className="flex flex-col gap-2">
+                <span className="type-body font-medium">University email</span>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setError(null);
+                  }}
+                  placeholder="you@kln.ac.lk"
+                  className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                />
+              </label>
+              {error && <p className="type-body text-[13px] text-status-red">{error}</p>}
+              <Button type="submit" block disabled={sending}>
+                {sending && <LoaderCircle size={15} className="animate-spin" />}
+                Send verification code
+              </Button>
+            </form>
+          )}
+
+          {step === "otp" && (
+            <form onSubmit={verifyCode} className="flex flex-col gap-4">
+              <p className="type-body text-ink-secondary">
+                Enter the 6-digit code sent to <span className="text-ink-primary">{email}</span>.
+              </p>
+              <label className="flex flex-col gap-2">
+                <span className="type-body font-medium">6-digit code</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={otp}
+                  onChange={(e) => {
+                    setOtp(e.target.value.replace(/\D/g, ""));
+                    setError(null);
+                  }}
+                  placeholder={apiOnline ? "Enter email code" : "Demo: 123456"}
+                  className="h-11 rounded-control border border-subtle bg-canvas px-3 font-mono text-[18px] tracking-[0.2em] text-ink-primary placeholder:text-[14px] placeholder:tracking-normal placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10"
+                />
+              </label>
+              {error && <p className="type-body text-[13px] text-status-red">{error}</p>}
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" onClick={() => setStep("email")}>
+                  Back
+                </Button>
+                <Button type="submit" className="flex-1">
+                  Verify
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {step === "proving" && (
+            <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+              <LoaderCircle size={28} className="animate-spin text-accent-orange" />
+              <p className="type-section">Generating local student proof...</p>
+              <p className="type-body text-ink-secondary">Keeping your email commitment private on device.</p>
+            </div>
+          )}
+
+          {step === "done" && (
+            <div className="flex flex-col gap-5">
+              <div className="flex items-start gap-3 rounded-control border border-status-green bg-canvas p-4">
+                <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-status-green" />
+                <div>
+                  <p className="type-section">University pass ready</p>
+                  <p className="type-body mt-1 text-ink-secondary">
+                    You can mint student-priced tickets and co-signed student resales on this device.
+                  </p>
+                </div>
+              </div>
+              <Button block onClick={closeVerify}>
+                Continue
+              </Button>
+              <button onClick={reset} className="type-button text-center text-ink-muted hover:text-ink-primary">
+                Use a different university email
+              </button>
+            </div>
+          )}
         </div>
-      )}
-    </Drawer>
+      </aside>
+    </div>
   );
 }

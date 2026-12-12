@@ -3,8 +3,16 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, Copy, ExternalLink, Plus, ScanLine, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, Copy, ExternalLink, LoaderCircle, Plus, ScanLine, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { Badge, Button, EmptyState, MicroLabel, Price, RulesStrip, SelectMenu } from "@/components/ui";
+import {
+  getCardanoRegistryApi,
+  getEventChainRegistrationApi,
+  registerCardanoEventApi,
+  requestEventChainRegistrationApi,
+  type CardanoRegistryView,
+  type ChainRegistrationStatus,
+} from "@/lib/api";
 import { GATE_OPTIONS, formatGateLabel, type StaffRole } from "@/lib/data";
 import { useStore } from "@/lib/store";
 
@@ -14,6 +22,8 @@ export function ManageEventClient() {
     hydrated,
     session,
     apiOnline,
+    cardanoConfig,
+    wallet,
     getEvent,
     canManageEvent,
     refreshEventManagement,
@@ -31,11 +41,18 @@ export function ManageEventClient() {
   const [formError, setFormError] = useState<string | null>(null);
   const [justAdded, setJustAdded] = useState<{ name: string; code: string; email: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [midnightReg, setMidnightReg] = useState<ChainRegistrationStatus | null>(null);
+  const [cardanoReg, setCardanoReg] = useState<CardanoRegistryView | null>(null);
+  const [chainBusy, setChainBusy] = useState(false);
+  const [chainError, setChainError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!hydrated || session?.role !== "host" || !id) return;
     void refreshEventManagement(id);
-  }, [hydrated, session?.role, id, refreshEventManagement]);
+    if (!apiOnline) return;
+    void getEventChainRegistrationApi(id).then(setMidnightReg);
+    void getCardanoRegistryApi(id).then(setCardanoReg);
+  }, [hydrated, session?.role, id, apiOnline, refreshEventManagement]);
 
   if (!hydrated) {
     return (
@@ -454,6 +471,68 @@ export function ManageEventClient() {
               </li>
             ))}
           </ul>
+
+          {apiOnline && event.fromApi && (
+            <div className="flex flex-col gap-3 border-t border-subtle pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <MicroLabel className="text-ink-muted">On-chain registration</MicroLabel>
+                <Badge tone={cardanoReg?.registered ? "green" : "neutral"}>
+                  {cardanoReg?.registered ? "Preprod Active" : "Unregistered"}
+                </Badge>
+              </div>
+              <p className="type-body text-[12px] text-ink-secondary">
+                {cardanoReg?.registered
+                  ? "EventRegistry UTxO is live on Cardano Preprod. Resale cap and royalty settings are locked."
+                  : "Register this event on Midnight and Cardano Preprod to enable verifiable CIP-68 ticket minting."}
+              </p>
+              {midnightReg && midnightReg.state !== "unregistered" && (
+                <p className="type-data text-[12px] text-ink-muted">Midnight: {midnightReg.state}</p>
+              )}
+              {cardanoReg?.local && (
+                <a
+                  href={cardanoReg.local.explorerUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="type-data inline-flex items-center gap-1.5 text-[12px] text-accent-blue hover:underline"
+                >
+                  View EventRegistry tx <ExternalLink size={13} />
+                </a>
+              )}
+              {chainError && <p className="type-body text-[12px] text-status-red">{chainError}</p>}
+              {!cardanoReg?.registered && cardanoConfig?.enabled && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={chainBusy}
+                  onClick={async () => {
+                    setChainBusy(true);
+                    setChainError(null);
+                    try {
+                      try {
+                        const mid = await requestEventChainRegistrationApi(event.id);
+                        setMidnightReg(mid);
+                      } catch {
+                        /* Midnight registration may be disabled when testing Cardano standalone */
+                      }
+                      await registerCardanoEventApi(
+                        event.id,
+                        wallet?.isLive && wallet.addressHex ? { organizerAddressHex: wallet.addressHex } : {},
+                      );
+                      const updated = await getCardanoRegistryApi(event.id);
+                      setCardanoReg(updated);
+                    } catch (err) {
+                      setChainError(err instanceof Error ? err.message : "On-chain registration failed.");
+                    } finally {
+                      setChainBusy(false);
+                    }
+                  }}
+                >
+                  {chainBusy && <LoaderCircle size={14} className="animate-spin" />}
+                  Register on-chain
+                </Button>
+              )}
+            </div>
+          )}
         </aside>
       </div>
     </div>

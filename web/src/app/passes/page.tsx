@@ -1,21 +1,67 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { GateQrModal } from "@/components/GateQrModal";
 import { ReceiptModal } from "@/components/ReceiptModal";
 import { ResellModal } from "@/components/ResellModal";
 import { TicketStub } from "@/components/TicketStub";
 import { EmptyState, Tabs } from "@/components/ui";
+import { submitCardanoTxApi } from "@/lib/api";
+import { delistPreprodTicketTx } from "@/lib/cardano/tx-builders";
 import type { Pass, PassStatus } from "@/lib/data";
 import { useStore } from "@/lib/store";
 
 export default function PassesPage() {
-  const { passes, session, hydrated, getEvent, keepPass } = useStore();
+  const { passes, session, hydrated, getEvent, keepPass, wallet, apiOnline, cardanoConfig, syncChainState } = useStore();
   const [tab, setTab] = useState<PassStatus>("active");
   const [qrPass, setQrPass] = useState<Pass | null>(null);
   const [resellPass, setResellPass] = useState<Pass | null>(null);
   const [receiptPass, setReceiptPass] = useState<Pass | null>(null);
+  const [delistErr, setDelistErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!hydrated || !wallet?.isLive || wallet.wrongNetwork) return;
+    void syncChainState();
+  }, [hydrated, wallet?.isLive, wallet?.wrongNetwork, wallet?.bech32Address, syncChainState]);
+
+  const handleKeep = async (p: Pass) => {
+    setDelistErr(null);
+    if (
+      apiOnline &&
+      cardanoConfig?.enabled &&
+      cardanoConfig.relayerPkh &&
+      wallet?.isLive &&
+      !wallet.wrongNetwork &&
+      p.assetId &&
+      p.refUtxoTxHash &&
+      p.refUtxoIndex !== undefined &&
+      p.chainTicket
+    ) {
+      try {
+        const res = await delistPreprodTicketTx({
+          walletId: wallet.id,
+          relayerPkh: cardanoConfig.relayerPkh,
+          destinationGenesisHash: cardanoConfig.destinationGenesisHash,
+          assetId: p.assetId,
+          refUtxoTxHash: p.refUtxoTxHash,
+          refUtxoIndex: p.refUtxoIndex,
+          ticket: p.chainTicket,
+          holderPkh: wallet.pkh,
+          submitViaBackend: submitCardanoTxApi,
+        });
+        keepPass(p.id, res.txHash);
+        void syncChainState();
+        setTab("active");
+        return;
+      } catch (err) {
+        setDelistErr(err instanceof Error ? err.message : "Could not delist ticket on Preprod.");
+        return;
+      }
+    }
+    keepPass(p.id);
+    setTab("active");
+  };
 
   const visible = useMemo(() => passes.filter((p) => p.status === tab), [passes, tab]);
 
@@ -65,6 +111,11 @@ export default function PassesPage() {
       />
 
       <div className="mt-6">
+        {delistErr && (
+          <p role="alert" className="type-body mb-4 rounded-control border border-status-red bg-surface px-4 py-3 text-[13px] text-status-red">
+            {delistErr}
+          </p>
+        )}
         {visible.length === 0 ? (
           <EmptyState
             title={emptyMessage[tab][0]}
@@ -88,8 +139,7 @@ export default function PassesPage() {
                   onShowQr={() => setQrPass(p)}
                   onResell={() => setResellPass(p)}
                   onKeep={() => {
-                    keepPass(p.id);
-                    setTab("active");
+                    void handleKeep(p);
                   }}
                   onViewReceipt={() => setReceiptPass(p)}
                 />

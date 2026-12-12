@@ -27,6 +27,16 @@ export type Listing = {
   priceLkr: number;
   seller: string;
   mine?: boolean;
+  assetId?: string;
+  refUtxoTxHash?: string;
+  refUtxoIndex?: number;
+  sellerPkh?: string;
+  studentOnly?: boolean;
+  organizerPkh?: string;
+  royaltyBps?: number;
+  maxResaleBps?: number;
+  faceValueLovelace?: number;
+  ticketName?: string;
 };
 
 export type Rules = {
@@ -94,6 +104,10 @@ export type Pass = {
   listedPriceLkr?: number;
   redeemedAt?: string;
   txHash: string;
+  assetId?: string;
+  refUtxoTxHash?: string;
+  refUtxoIndex?: number;
+  chainTicket?: import("@shared/cardano.ts").TicketRefData;
 };
 
 export const POSTER_PRESETS = [
