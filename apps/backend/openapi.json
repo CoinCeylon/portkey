@@ -2541,7 +2541,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GateCheckIn"
+                  "$ref": "#/components/schemas/GateCheckIn",
+                  "properties": {
+                    "state": { "const": "pending_redemption" }
+                  }
                 },
                 "example": {
                   "state": "pending_redemption",
@@ -2655,8 +2658,8 @@
         }
       ],
       "get": {
-        "summary": "Read local check-in status",
-        "description": "Requires current scanner or event-owner access to the recorded event and gate. Status is independent of the attendee gate session. Limits are 60 requests per account and 300 per connected IP per minute.",
+        "summary": "Read the persisted check-in and redemption state",
+        "description": "Requires current scanner or event-owner access to the recorded event and gate. Status is independent of the attendee gate session. Confirmed records include canonical Cardano evidence at the required depth. Status lookups report historical state and confer no admission permission. Limits are 60 requests per account and 300 per connected IP per minute.",
         "security": [
           {
             "DevelopmentSession": []
@@ -2667,7 +2670,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Current local reservation state.",
+            "description": "Persisted reservation, submission, uncertainty, confirmation, failure or conflict.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4224,9 +4227,25 @@
           "gate",
           "createdAtUnixMs"
         ],
+        "if": {
+          "properties": {
+            "state": { "const": "redemption_confirmed" }
+          }
+        },
+        "then": { "required": ["transactionId", "confirmation"] },
+        "else": { "not": { "required": ["confirmation"] } },
         "properties": {
           "state": {
-            "const": "pending_redemption"
+            "enum": [
+              "pending_redemption",
+              "redemption_prepared",
+              "redemption_submitting",
+              "redemption_submitted",
+              "redemption_uncertain",
+              "redemption_confirmed",
+              "redemption_failed",
+              "redemption_conflict"
+            ]
           },
           "checkInId": {
             "type": "string",
@@ -4249,6 +4268,44 @@
           "createdAtUnixMs": {
             "type": "integer",
             "minimum": 0
+          },
+          "transactionId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The stored prepared transaction ID. It may appear before broadcast."
+          },
+          "submissionStartedAtUnixMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "When the backend first recorded that broadcast could begin. The marker survives lost acknowledgements."
+          },
+          "confirmation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["transactionId", "blockHeight", "blockHash", "confirmations"],
+            "description": "Canonical inclusion evidence at the time of confirmation.",
+            "properties": {
+              "transactionId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "blockHeight": { "type": "integer", "minimum": 0 },
+              "blockHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "confirmations": { "type": "integer", "minimum": 1 }
+            }
+          },
+          "failure": {
+            "description": "Sanitized reason for a retry, conflict or terminal failure.",
+            "enum": [
+              "provider_unavailable",
+              "invalid_evidence",
+              "stale_observation",
+              "insufficient_confirmations",
+              "admission_closed",
+              "owner_changed",
+              "ticket_ineligible",
+              "external_redemption",
+              "submission_unknown",
+              "transaction_expired",
+              "transaction_rejected"
+            ]
           }
         }
       },

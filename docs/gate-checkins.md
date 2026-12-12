@@ -1,6 +1,6 @@
 # Atomic gate check-in reservations
 
-A scanner can reserve one Cardano ticket for redemption. A reservation is durable local state with lifecycle value `pending_redemption`. Final admission requires authoritative Cardano redemption confirmation in B7.2c.
+A scanner can reserve one Cardano ticket for redemption. A new reservation is durable local state with lifecycle value `pending_redemption`. A trusted redemption provider can process the reservation and confirm the ticket transition on Cardano. [Redemption and reconciliation](gate-redemption.md)
 
 ## Scanner API
 
@@ -10,7 +10,7 @@ Paths are relative to `/api/v1`. Use an authenticated scanner or event-owner ses
 | --- | --- |
 | `POST /events/{eventId}/gate-qr/validate` | Validates the scanned code and ownership. Returns `200 {"state":"verified_not_admitted"}`. |
 | `POST /events/{eventId}/check-ins` | Revalidates the exact signed QR and attempts to reserve the ticket. Returns `202` for a new reservation or `409` for an existing one. |
-| `GET /events/{eventId}/check-ins/{checkInId}` | Returns the current local reservation state with `200` to authorized event and gate staff. |
+| `GET /events/{eventId}/check-ins/{checkInId}` | Returns the persisted redemption state with `200` to authorized event and gate staff. |
 
 The check-in POST accepts the same body as QR validation.
 
@@ -31,7 +31,7 @@ Restricted scanners supply their assigned gate explicitly. Event owners and even
 }
 ```
 
-Both a new reservation and GET status have this shape. An authorized retry for the same ticket returns `409` with the existing reservation, including its original ID, gate, and timestamp.
+The POST response always starts in the state shown above. GET can also return the prepared transaction ID, the timestamp when submission could first begin, a sanitized failure code, or the block and transaction evidence for a confirmed redemption. An authorized retry that passes current QR and ticket checks returns `409` with the existing reservation and its current redemption state.
 
 ```json
 {
@@ -47,11 +47,11 @@ Both a new reservation and GET status have this shape. An authorized retry for t
 }
 ```
 
-If the original reservation belongs to another event or is outside the caller's gate scope, the duplicate returns only `{"state":"reservation_exists"}`. GET checks current scanner assignment and scopes the lookup by event and ID. A gate-restricted scanner may read only reservations recorded at that gate. Event owners and event-wide scanners can read reservations for all gates at their event, including records without a gate. These responses expose no owner hash, wallet proof, scanner account ID, or ownership evidence.
+If the original reservation belongs to another event or is outside the caller's gate scope, the duplicate returns only `{"state":"reservation_exists"}`. GET checks current scanner assignment and scopes the lookup by event and ID. A gate-restricted scanner may read only reservations recorded at that gate. Event owners and event-wide scanners can read reservations for all gates at their event, including records without a gate. The public fields are limited to reservation metadata, redemption state, sanitized failure and applicable transaction evidence.
 
 ### Recovery and limits
 
-If a POST response is lost, use GET when the check-in ID is known. Otherwise retry the POST with a still-valid QR or scan a fresh one for the same ticket. This rechecks ownership and permissions and returns the original reservation when the scanner is authorized to see it. GET uses the durable record independently of the attendee's login, QR, gate session, admission window, and provider availability. It reports the local lifecycle.
+If a POST response is lost, use GET when the check-in ID is known. Otherwise retry the POST with a still-valid QR or scan a fresh one for the same ticket. The POST rechecks ownership and eligibility, so a redeemed ticket may fail validation before duplicate details can be returned. GET uses the durable record independently of the attendee's login, QR, gate session, admission window, and provider availability.
 
 | Operation | Per account per minute | Per connected IP per minute |
 | --- | ---: | ---: |
@@ -79,7 +79,7 @@ The unique key is the Cardano Shelley destination genesis hash, minting policy I
 
 The server completes QR verification and the asynchronous ownership read before taking a SQLite write lock. Inside `BEGIN IMMEDIATE`, it calls the validator's synchronous `recheckLocal()` to check the scanner login and assignment, gate session and attendee login, admission window, QR expiry, and ownership-observation freshness. The same server timestamp is used for the reservation. The insert targets the ticket's unique constraint with `ON CONFLICT ... DO NOTHING`. Racing scans therefore produce one row and an existing-reservation response, including across separate database connections. Other insert errors roll back the transaction. [SQLite transactions](https://sqlite.org/lang_transaction.html) · [SQLite UPSERT](https://sqlite.org/lang_upsert.html)
 
-The durable row keeps the ticket identity, event, tier, gate, scanner account, gate-session reference, owner payment key hash, observed block height and hash, observation time, creation time and lifecycle state. References are historical identifiers with no cascading deletes. Logout, session or QR expiry, and server restart leave the reservation in place. Read access still requires a current event assignment. Retain the records for audit and reconciliation. There are no release, reset, override or final-admission transitions in this milestone.
+The durable row keeps the ticket identity, event, tier, gate, scanner account, gate-session reference, owner payment key hash, observed block height and hash, observation time and creation time. Migration 009 adds a separate lifecycle row linked to the original reservation. Logout, QR or session expiry, restart, and failed or uncertain redemption all preserve the reservation. Read access still requires current scanner or event-owner authority.
 
 ## Frontend scanner handoff
 
@@ -100,10 +100,4 @@ if (response.status === 202 && result.state === 'pending_redemption') {
 }
 ```
 
-Display pending redemption separately from the final admission-success verdict. If a duplicate omits its details, keep the existing-reservation message without showing a ticket holder or an admission success. A copied QR can still be presented within its validity window. Multiple scans contend for the same local reservation.
-
-## B7.2c Cardano handoff
-
-Start redemption from the persisted check-in ID and the same stable Cardano ticket identity. Re-read authoritative ownership and redemption state, honor the admission window and enforce the agreed resale restrictions. Agree with the Cardano teammate on the admission user token mapping, the validator's authorization and required transaction witnesses, and how to prevent ownership changes during admission. Wallet authorization of a QR signature supplies no Cardano transaction witness. Burning or spending the attendee's ticket requires the agreed contract authorization. [CIP-68](https://cips.cardano.org/cip/CIP-0068)
-
-Persist the intended submission, transaction identifier, and uncertain outcomes. Reconcile lost acknowledgements with canonical Cardano state before retrying. Mark admission confirmed only at the required chain confirmation depth. Any release or retry decision must follow authoritative redemption reconciliation. A local database constraint serializes local reservations. It cannot make a SQLite write and a Cardano transaction one atomic operation. Cardano ownership can still change after the provider read and before redemption.
+Show reservation, submission, uncertainty, conflict and failure as separate outcomes. Use `redemption_confirmed` to display Cardano redemption evidence. A status or duplicate response reports recorded history and conveys no permission to admit someone again. Staff still handle physical admission. Multiple presentations of a copied QR contend for the same local reservation. [Lifecycle states and Cardano integration checklist](gate-redemption.md)

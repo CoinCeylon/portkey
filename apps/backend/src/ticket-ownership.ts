@@ -7,8 +7,8 @@ export const genesisHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
 export const policyIdSchema = z.string().regex(/^[0-9a-f]{56}$/);
 export const assetNameSchema = z.string().regex(/^(?:[0-9a-f]{2}){0,32}$/);
 export const ticketRouteSchema = z.strictObject({ destinationGenesisHash: genesisHashSchema, policyId: policyIdSchema });
-const ticketSchema = ticketRouteSchema.extend({ assetNameHex: assetNameSchema });
-const pointSchema = z.strictObject({
+export const ticketSchema = ticketRouteSchema.extend({ assetNameHex: assetNameSchema });
+export const pointSchema = z.strictObject({
   blockHeight: z.int().nonnegative(),
   blockHash: genesisHashSchema,
   observedAtUnixMs: z.int().nonnegative(),
@@ -52,22 +52,29 @@ export function requireOwnershipAtLeast(point: CardanoOwnershipPoint, floor: Pic
   }
 }
 
-export async function readAdmissionTicket(provider: TicketOwnershipProvider, ticket: CardanoTicketIdentity, now: () => number) {
+/** Covers the caller's wait even when an adapter fails to honor its abort signal. */
+export async function withCardanoDeadline<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let response: unknown;
   try {
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        controller.abort();
         reject(ownershipUnavailable());
+        controller.abort();
       }, 3_000);
     });
-    response = await Promise.race([deadline, provider.readTicket({ ...ticket }, controller.signal)]);
-  } catch {
-    throw ownershipUnavailable();
+    return await Promise.race([deadline, run(controller.signal)]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+export async function readAdmissionTicket(provider: TicketOwnershipProvider, ticket: CardanoTicketIdentity, now: () => number) {
+  let response: unknown;
+  try {
+    response = await withCardanoDeadline((signal) => provider.readTicket({ ...ticket }, signal));
+  } catch {
+    throw ownershipUnavailable();
   }
   const result = ownershipSchema.safeParse(response);
   if (!result.success) {

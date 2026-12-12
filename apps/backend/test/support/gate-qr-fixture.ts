@@ -9,6 +9,7 @@ import type { CardanoTicketIdentity, GateQrMessageV1, GateQrValidationResult, Ga
 import type { CardanoWalletChallenge } from '../../../../packages/shared-types/wallet-signature.ts';
 import vector from '../../../../tests/gate-qr-v1.fixture.json' with { type: 'json' };
 import { hashToken } from '../../src/auth.ts';
+import type { GateRedemptionOptions } from '../../src/gate-redemption.ts';
 import type { TicketOwnershipObservation, TicketOwnershipProvider } from '../../src/ticket-ownership.ts';
 import { purchaseFixture, type Session } from './purchase-fixture.ts';
 import { syntheticWallet } from './wallet-proof-fixture.ts';
@@ -61,9 +62,9 @@ export async function gateQrFixture(t: TestContext, { student = false, enabled =
   };
   const gateSessions = { route, ownershipProvider: provider };
   const connections = new Set<Awaited<ReturnType<typeof purchaseFixture>>>();
-  async function openConnection(config: typeof gateSessions | null) {
+  async function openConnection(config: typeof gateSessions | null, gateRedemption?: GateRedemptionOptions) {
     const connection = await purchaseFixture({
-      path: directory && join(directory, 'backend.sqlite'), authKey, now, purchases: () => ({}), gateSessions: config ?? undefined,
+      path: directory && join(directory, 'backend.sqlite'), authKey, now, purchases: () => ({}), gateSessions: config ?? undefined, gateRedemption,
     });
     connections.add(connection);
     return connection;
@@ -115,9 +116,9 @@ export async function gateQrFixture(t: TestContext, { student = false, enabled =
   const session = enabled ? await activate() : undefined;
   return {
     app, state, now, read, gateSessions, owner, scanner, attendee, event, tier, base, scanPath, tokenHash, userId, grant,
-    async openPeer(config: typeof gateSessions | null = gateSessions) {
+    async openPeer(config: typeof gateSessions | null = gateSessions, gateRedemption?: GateRedemptionOptions) {
       assert.ok(directory, 'Peer connections require a persistent fixture database');
-      return openConnection(config);
+      return openConnection(config, gateRedemption);
     },
     async close(connection = app) {
       await connection.close();

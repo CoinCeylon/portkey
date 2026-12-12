@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import type { DatabaseSync } from 'node:sqlite';
 import { createApp, type AppOptions } from '../../src/app.ts';
 import { openDatabase } from '../../src/db.ts';
+import type { createGateRedemption } from '../../src/gate-redemption.ts';
 import type { LogEntry } from '../../src/http.ts';
 import type { PurchaseApiOptions } from '../../src/purchases.ts';
 import type { StudentEligibilityOptions } from '../../src/student-eligibility.ts';
@@ -17,14 +18,16 @@ export async function purchaseFixture(options: {
   now?: () => number;
   purchases: (db: DatabaseSync) => PurchaseApiOptions | Promise<PurchaseApiOptions>;
   gateSessions?: AppOptions['gateSessions'];
+  gateRedemption?: AppOptions['gateRedemption'];
   studentEligibility?: StudentEligibilityOptions;
 }) {
   const db = openDatabase(options.path ?? ':memory:');
   const sent = new Map<string, string>();
   const logs: LogEntry[] = [];
   const purchases = await options.purchases(db);
-  const server = createApp({
-    db, purchases, gateSessions: options.gateSessions, studentEligibility: options.studentEligibility, frontendOrigin: origin,
+  const app = createApp({
+    db, purchases, gateSessions: options.gateSessions, gateRedemption: options.gateRedemption,
+    studentEligibility: options.studentEligibility, frontendOrigin: origin,
     secureCookies: false,
     authKey: options.authKey ?? randomBytes(32), now: options.now,
     mailer: {
@@ -32,7 +35,8 @@ export async function purchaseFixture(options: {
       async sendInvitation() { throw new Error('Unexpected invitation'); },
     },
     log: (entry) => logs.push(entry),
-  }).listen(0, '127.0.0.1');
+  });
+  const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
@@ -76,7 +80,7 @@ export async function purchaseFixture(options: {
     return result.data;
   }
 
-  return { db, request, signIn, createEvent, logs, async close() {
+  return { db, request, signIn, createEvent, logs, gateRedemption: app.locals.gateRedemption as ReturnType<typeof createGateRedemption>, async close() {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     db.close();
   } };

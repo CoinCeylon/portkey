@@ -402,19 +402,20 @@ test('validation remains read-only before and after check-in and all successful 
   assert.equal(count(f.app), 1);
 });
 
-test('migration 008 upgrades a version 7 database and preserves event, login and gate-session rows', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'portkey-checkin-v7-'));
+for (const previousVersion of [7, 8]) test(`upgrading from migration 00${previousVersion} preserves existing gate and account data`, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), `portkey-checkin-v${previousVersion}-`));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const filename = join(dir, 'previous.sqlite');
   const prior = new DatabaseSync(filename);
-  const tables = ['users', 'organiser_profiles', 'sessions', 'events', 'ticket_tiers', 'gate_sessions'] as const;
+  const tables = ['users', 'organiser_profiles', 'sessions', 'events', 'ticket_tiers', 'gate_sessions'];
+  if (previousVersion === 8) tables.push('gate_checkins');
   const existingRows = (db: DatabaseSync) => tables.map((table) => db.prepare(`SELECT * FROM ${table}`).all());
   let previousRows;
   try {
     prior.exec('PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT');
     const migrations = ['001_initial.sql', '002_indexes.sql', '003_student_credentials.sql', '004_purchase_relay.sql',
-      '005_event_registration.sql', '006_wallet_challenges.sql', '007_gate_sessions.sql'];
-    for (const [index, name] of migrations.entries()) {
+      '005_event_registration.sql', '006_wallet_challenges.sql', '007_gate_sessions.sql', '008_gate_checkins.sql'];
+    for (const [index, name] of migrations.slice(0, previousVersion).entries()) {
       prior.exec(await readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
       prior.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(index + 1, name);
     }
@@ -422,7 +423,7 @@ test('migration 008 upgrades a version 7 database and preserves event, login and
     const login = '12'.repeat(32);
     const eventId = 'd2208031-4d36-4f04-9126-2675c9b9f94d';
     const tierId = '66b7692f-212a-4cc3-a4c0-01f79cb42523';
-    prior.prepare('INSERT INTO users VALUES (?, ?, ?)').run(ownerId, 'migration-v7@example.test', eventTime);
+    prior.prepare('INSERT INTO users VALUES (?, ?, ?)').run(ownerId, 'migration@example.test', eventTime);
     prior.prepare('INSERT INTO organiser_profiles VALUES (?, ?, ?)').run(ownerId, 'Migration test', eventTime);
     prior.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(login, ownerId, eventTime + 900_000);
     prior.prepare(`
@@ -437,14 +438,31 @@ test('migration 008 upgrades a version 7 database and preserves event, login and
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `).run('34'.repeat(32), ticket.destinationGenesisHash, ticket.policyId, ticket.assetNameHex, eventId, tierId,
       otherHolder.paymentKeyHash, vector.temporaryPublicKeyHex, login, eventTime, eventTime + 900_000, 50, 'ab'.repeat(32), eventTime);
+    if (previousVersion === 8) {
+      prior.prepare(`
+        INSERT INTO gate_checkins (id, destination_genesis_hash, policy_id, asset_name_hex, event_id, tier_id, gate, scanner_user_id,
+          gate_session_id, owner_payment_key_hash, ownership_block_height, ownership_block_hash, ownership_observed_at, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      `).run('56'.repeat(32), ticket.destinationGenesisHash, ticket.policyId, ticket.assetNameHex, eventId, tierId, 'north', ownerId,
+        '34'.repeat(32), otherHolder.paymentKeyHash, 50, 'ab'.repeat(32), eventTime, eventTime);
+    }
     previousRows = existingRows(prior);
   } finally { prior.close(); }
 
   const upgraded = openDatabase(filename);
   try {
     assert.equal(upgraded.prepare('SELECT name FROM schema_migrations WHERE version = 8').get()?.name, '008_gate_checkins.sql');
+    assert.equal(upgraded.prepare('SELECT name FROM schema_migrations WHERE version = 9').get()?.name, '009_gate_redemption.sql');
     assert.deepEqual(existingRows(upgraded), previousRows);
-    assert.equal(upgraded.prepare('SELECT COUNT(*) AS n FROM gate_checkins').get()?.n, 0);
+    assert.equal(upgraded.prepare('SELECT COUNT(*) AS n FROM gate_checkins').get()?.n, previousVersion === 8 ? 1 : 0);
+    assert.equal(upgraded.prepare('SELECT COUNT(*) AS n FROM gate_redemptions').get()?.n, 0);
+    if (previousVersion === 8) {
+      assert.throws(() => upgraded.prepare(`
+        INSERT INTO gate_checkins SELECT ?, destination_genesis_hash, policy_id, asset_name_hex, event_id, tier_id,
+          gate, scanner_user_id, gate_session_id, owner_payment_key_hash, ownership_block_height, ownership_block_hash,
+          ownership_observed_at, created_at, state FROM gate_checkins
+      `).run('78'.repeat(32)), /UNIQUE/);
+    }
     assert.deepEqual(upgraded.prepare('PRAGMA foreign_key_check').all(), []);
   } finally { upgraded.close(); }
 });
