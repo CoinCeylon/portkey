@@ -72,11 +72,10 @@ export function boolToPlutus(value: boolean): PlutusDataJson {
 }
 
 export function plutusToBool(data: PlutusDataJson): boolean {
-  const c = ctor(data);
-  if (c !== 0 && c !== 1) {
+  if (!isConstr(data) || data.fields.length !== 0 || ![0, 1].includes(ctor(data))) {
     throw new Error('Expected Plutus Bool constructor 0 or 1');
   }
-  return c === 1;
+  return ctor(data) === 1;
 }
 
 export function encodeTicketStatus(status: TicketStatusTag, askPriceLovelace?: number): PlutusDataJson {
@@ -93,13 +92,15 @@ export function encodeTicketStatus(status: TicketStatusTag, askPriceLovelace?: n
 export function decodeTicketStatus(data: PlutusDataJson): { status: TicketStatusTag; askPriceLovelace?: number } {
   if (!isConstr(data)) throw new Error('Expected TicketStatus constructor');
   const c = ctor(data);
-  if (c === 0) return { status: 'active' };
-  if (c === 1) {
+  if (c === 0 && data.fields.length === 0) return { status: 'active' };
+  if (c === 1 && data.fields.length === 1) {
     const rawPrice = data.fields[0];
     if (!rawPrice || !('int' in rawPrice)) throw new Error('Listed status missing ask_price');
-    return { status: 'listed', askPriceLovelace: Number(rawPrice.int) };
+    const askPriceLovelace = Number(rawPrice.int);
+    if (!Number.isSafeInteger(askPriceLovelace) || askPriceLovelace <= 0) throw new Error('Invalid listed ask_price');
+    return { status: 'listed', askPriceLovelace };
   }
-  if (c === 2) return { status: 'redeemed' };
+  if (c === 2 && data.fields.length === 0) return { status: 'redeemed' };
   throw new Error(`Unknown TicketStatus constructor ${String(data.constructor)}`);
 }
 

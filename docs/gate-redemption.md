@@ -1,6 +1,6 @@
 # Durable Cardano redemption
 
-The backend processes a persisted gate check-in through a trusted Cardano provider. The checked-in ticket is keyed by the destination Shelley genesis hash, minting policy and exact admission asset name. Migration 009 adds a one-to-one redemption row and preserves the original check-in and its unique key. The real Cardano adapter and its contract authorization are pending. The production entry point currently supplies no provider and starts no redemption worker. Synthetic providers run only in isolated backend tests.
+The backend processes a persisted gate check-in through a trusted Cardano provider. The checked-in ticket is keyed by the destination Shelley genesis hash, minting policy and exact admission asset name. Migration 009 adds a one-to-one redemption row and preserves the original check-in and its unique key. The real Preprod ownership provider is available with verified Cardano configuration. The production redemption provider and worker remain pending for B8.1c. Synthetic providers run only in isolated backend tests. [Ownership provider](gate-sessions.md#ownership-provider)
 
 ## Lifecycle
 
@@ -32,7 +32,7 @@ Every call takes the full reservation binding and an abort signal. The binding c
 
 The adapter must verify the configured network, successful execution and the exact on-chain effect for the ticket, event, tier and expected owner. It must attest that the inclusion block belongs to the canonical chain at the reported tip. The backend validates the echoed bindings, rejects observations older than 30 seconds or dated in the future, and rejects readings behind the reservation or last accepted point or contradicting their known block hashes. It rejects inclusion beyond the tip, enforces that expected redemption inclusion follows preparation's observation, and checks depth as tip height minus inclusion height plus one. The inclusion block counts as one confirmation. Select confirmation depth and the rollback policy together for the deployed testnet. Confirmed results remain stable in this milestone. A rollback deeper than the chosen confirmation depth needs an operational response and is outside the automatic worker lifecycle. [Cardano consensus](https://docs.cardano.org/about-cardano/learn/consensus-explained)
 
-The attendee's gate QR uses an Ed25519 signature over the Portkey QR message. Cardano redemption needs the transaction witnesses required by the deployed contract. Confirm with the contract owner whether that means an owner-signed transaction, a validator-authorized update or an operator-authorized transition. A SQLite reservation cannot stop an on-chain transfer or authorize an NFT burn. The provider and contracts must enforce ownership, resale, authorization and single-use rules at execution. [CIP-30 wallet API](https://cips.cardano.org/cip/CIP-0030)
+The attendee's gate QR uses an Ed25519 message signature. The current Aiken `Redeem` branch accepts the organizer's or platform relayer's transaction witness and updates the active reference datum to `Redeemed`. The CIP-68 user NFT remains in circulation. A direct wallet-to-wallet transfer can race the backend's ownership check because redemption does not atomically require the current user NFT. Agree with the Cardano teammate on this limitation before enabling admission. Any stronger ownership rule requires a coordinated validator and policy migration. [CIP-30 wallet API](https://cips.cardano.org/cip/CIP-0030) · [Portkey validator](../contracts/cardano/validators/portkey_ticket.ak)
 
 ## Persistence and recovery
 
@@ -45,9 +45,9 @@ On restart or lease expiry, any persisted preparation reconciles before another 
 1. Confirm the testnet Shelley genesis hash and network magic.
 2. Supply the deployed minting policy ID and validator identifiers and addresses.
 3. Specify the CIP-68 admission user-token mapping, including which asset bytes identify a ticket and how event and tier bindings are verified. [CIP-68](https://cips.cardano.org/cip/CIP-0068)
-4. Supply the authoritative ownership query, including the canonical point and how it reports eligibility and prior redemption.
+4. Verify the hosted Blockfrost ownership adapter against funded Preprod tickets for the exact user and reference asset names, canonical point and prior redemption.
 5. Specify the deployed redemption authorization mechanism, required witnesses, and who or what supplies them.
 6. Show how the validator or policy enforces single use even when multiple parties submit independently.
 7. Specify ownership-transfer, resale-lock and cancellation constraints while admission is active.
-8. Define exact transaction construction, recoverable storage, submission, validity and reconciliation methods.
+8. Connect exact transaction construction, recoverable storage, submission, validity and reconciliation to the B7.2c lifecycle. Share the Cardano relayer queue with registry creation and keep the production worker off until the funded end-to-end gate flow passes.
 9. Agree on canonical block evidence, depth, safe rebroadcast and how to respond to a rollback after confirmation.

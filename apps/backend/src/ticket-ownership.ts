@@ -6,6 +6,7 @@ import { ApiError } from './http.ts';
 export const genesisHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
 export const policyIdSchema = z.string().regex(/^[0-9a-f]{56}$/);
 export const assetNameSchema = z.string().regex(/^(?:[0-9a-f]{2}){0,32}$/);
+export const CARDANO_READ_DEADLINE_MS = 3_000;
 export const ticketRouteSchema = z.strictObject({ destinationGenesisHash: genesisHashSchema, policyId: policyIdSchema });
 export const ticketSchema = ticketRouteSchema.extend({ assetNameHex: assetNameSchema });
 export const pointSchema = z.strictObject({
@@ -61,7 +62,7 @@ export async function withCardanoDeadline<T>(run: (signal: AbortSignal) => Promi
       timer = setTimeout(() => {
         reject(ownershipUnavailable());
         controller.abort();
-      }, 3_000);
+      }, CARDANO_READ_DEADLINE_MS);
     });
     return await Promise.race([deadline, run(controller.signal)]);
   } finally {

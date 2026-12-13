@@ -85,7 +85,7 @@ cd web && npm run dev
 4. **Capped Resale (`/passes` -> `Resell` -> `/events/[id]` Resale tab)**:
    - Slider enforces `max_resale_bps` cap (e.g., 105%). List on Preprod -> `(100)+(222)` lock into escrow.
    - General-ticket resale uses the on-chain listing price and royalty rules. Student resale is temporarily unavailable.
-5. **Gate admission** is paused in the scanner UI pending the Cardano handoff. The retired `POST /api/v1/gate/scan` returns `410 GATE_LEGACY_DISABLED`. Legacy records remain available to authorized staff as historical audit data. The supported backend lifecycle uses wallet-authorized gate sessions, canonical signed QRs, atomic check-in and durable redemption. [Gate check-in API](gate-checkins.md) · [Cardano redemption handoff](gate-redemption.md)
+5. **Gate admission** is paused in the scanner UI pending the redemption adapter. The retired `POST /api/v1/gate/scan` returns `410 GATE_LEGACY_DISABLED`. With verified Cardano configuration, the secure gate APIs read current CIP-68 ownership for wallet-authorized sessions, signed QR validation and pending reservations. Unresolved legacy rows still block the affected assets. [Gate check-in API](gate-checkins.md) · [Cardano redemption handoff](gate-redemption.md)
 
 ## Purchase confirmation and recovery
 
