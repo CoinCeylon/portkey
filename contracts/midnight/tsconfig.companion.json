@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["src/student-companion-http.ts"]
+  "include": ["src/student-companion-http.ts", "test/student-companion-http.test.ts"]
 }
