@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -63,9 +64,10 @@ import {
   type WalletId,
 } from "./data";
 import type { Currency } from "./format";
+import { applyTheme, type ThemeMode } from "./theme";
 
 export type Role = "attendee" | "host" | "scan";
-export type ThemeMode = "light" | "dark";
+export type { ThemeMode } from "./theme";
 
 export type UserSession = {
   id: string;
@@ -264,9 +266,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let cachedAccountId: string | undefined;
     try { clearLegacyGateKeys(window.sessionStorage); } catch { /* Storage can be unavailable. */ }
     const initialScope = studentScope.current;
+    let parsed: Partial<Persisted> & { verified?: boolean; claimedCounts?: unknown } = {};
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      const parsed = raw ? (JSON.parse(raw) as Partial<Persisted> & { verified?: boolean; claimedCounts?: unknown }) : {};
+      if (raw) parsed = JSON.parse(raw);
       delete parsed.verified;
       delete parsed.claimedCounts;
       // Rebuild live inventory from the provider after hydration.
@@ -274,19 +277,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // Server events (including deleted drafts and old registration flags) must be reloaded.
       if (parsed.events) parsed.events = parsed.events.filter((event) => !event.fromApi);
       cachedAccountId = parsed.session?.id;
-      const paramTheme = new URLSearchParams(window.location.search).get("theme");
-      const resolvedTheme: ThemeMode =
-        paramTheme === "dark" || paramTheme === "light"
-          ? paramTheme
-          : parsed.theme === "dark"
-            ? "dark"
-            : "light";
-      document.documentElement.dataset.theme = resolvedTheme;
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setState((s) => ({ ...s, ...parsed, theme: resolvedTheme }));
     } catch {
-      /* ignore corrupt storage */
+      parsed = {};
     }
+    const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setState((s) => ({ ...s, ...parsed, theme }));
     setHydrated(true);
 
     // Probe apps/backend non-blockingly so the app enhances seamlessly when the API server is running.
@@ -346,10 +342,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [bindStudentAccount, refreshStudentCredential]);
 
+  useLayoutEffect(() => {
+    if (hydrated) applyTheme(state.theme);
+  }, [hydrated, state.theme]);
+
   useEffect(() => {
     if (!hydrated) return;
-    document.documentElement.dataset.theme = state.theme;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, events: state.events.filter((event) => !event.fromApi) }));
+    try {
+      const events = state.events.filter((event) => !event.fromApi);
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, events }));
+    } catch {
+      // A full or unavailable cache should not break navigation.
+    }
   }, [state, hydrated]);
 
   const stateRef = useRef(state);
@@ -812,8 +816,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       resetDemo: () => {
         bindStudentAccount(null);
         setVerifyOpen(false);
-        window.localStorage.removeItem(STORAGE_KEY);
-        setState(DEFAULTS);
+        try { window.localStorage.removeItem(STORAGE_KEY); } catch { /* Storage unavailable. */ }
+        setState((previous) => ({ ...DEFAULTS, theme: previous.theme }));
       },
     }),
     [

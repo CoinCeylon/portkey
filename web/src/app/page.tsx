@@ -201,7 +201,7 @@ export default function EventsPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search events or venues…"
-            className="h-11 w-full rounded-control border border-subtle bg-surface pl-9 pr-9 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+            className="h-11 w-full min-w-0 rounded-control border border-field bg-surface pl-9 pr-9 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
           />
           {query && (
             <button

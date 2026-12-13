@@ -12,7 +12,7 @@ import { publicStudentValue, waitForStudentCredential } from "@/lib/cardano/stud
 import { useStore } from "@/lib/store";
 import { Button, cx } from "./ui";
 
-const fieldClass = "h-11 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none md:h-10";
+const fieldClass = "h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-ink-primary focus:border-strong md:h-10";
 
 const issuanceMessages: Record<Exclude<StudentCredentialStatus["state"], "unverified" | "confirmed">, string> = {
   pending_registration: "Your verification was accepted. The credential is waiting for Midnight registration.",
@@ -114,13 +114,13 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
   const formError = error && <p role="alert" className="type-body text-[13px] text-status-red">{error}</p>;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={closeVerify}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-scrim" onClick={closeVerify}>
       <aside
         role="dialog"
         aria-modal="true"
         aria-label="Verify university status"
         onClick={(event) => event.stopPropagation()}
-        className={cx("flex h-full w-full max-w-[420px] flex-col overflow-y-auto border-l border-subtle bg-surface p-5 shadow-xl md:p-6")}
+        className={cx("flex h-full w-full max-w-[420px] flex-col overflow-y-auto border-l border-strong bg-surface p-5 text-ink-primary [overflow-wrap:anywhere] md:p-6")}
       >
         <div className="flex items-center justify-between border-b border-subtle pb-4">
           <h2 className="type-card-title">Verify university status</h2>

@@ -304,7 +304,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                     setError(null);
                   }}
                   placeholder="Peradeniya Open Air '27"
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                 />
               </label>
 
@@ -314,7 +314,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                   <label key={label} className="flex min-w-0 flex-col gap-1.5">
                     <span className="type-body font-medium text-ink-primary">{label}</span>
                     <input type="datetime-local" value={value} onChange={(e) => change(e.target.value)}
-                      className="type-data h-11 w-full min-w-0 rounded-control border border-subtle bg-canvas px-2 text-ink-primary focus:border-strong md:h-10" />
+                      className="type-data h-11 w-full min-w-0 rounded-control border border-field bg-canvas px-2 text-ink-primary focus:border-strong md:h-10" />
                   </label>
                 ))}
               </fieldset>
@@ -322,7 +322,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
               <div>
                 <div className="flex flex-col gap-1.5">
                   <span className="type-body font-medium text-ink-primary">Category</span>
-                  <div className="grid h-11 grid-cols-2 rounded-control border border-subtle bg-canvas p-1 md:h-10">
+                  <div className="grid h-11 grid-cols-2 rounded-control border border-field bg-canvas p-1 md:h-10">
                     {(["Campus", "Concerts"] as const).map((c) => (
                       <button
                         key={c}
@@ -354,7 +354,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                       setError(null);
                     }}
                     placeholder="Sarachchandra Open Air Theatre, Peradeniya"
-                    className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                    className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                   />
                 </label>
                 <label className="flex flex-col gap-1.5">
@@ -364,7 +364,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                     maxLength={100} value={city}
                     onChange={(e) => setCity(e.target.value)}
                     placeholder="Colombo"
-                    className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                    className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                   />
                 </label>
               </div>
@@ -403,7 +403,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                   type="text"
                   maxLength={300} value={doorsNote}
                   onChange={(e) => setDoorsNote(e.target.value)}
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                 />
               </label>
 
@@ -414,7 +414,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                   maxLength={5000} value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Four campus bands, one headliner, and acoustic sessions on the main lawn."
-                  className="type-body rounded-control border border-subtle bg-canvas p-3 text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none"
+                  className="type-body min-w-0 rounded-control border border-field bg-canvas p-3 text-ink-primary focus:border-strong"
                 />
               </label>
 
@@ -446,7 +446,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                   type="button"
                   disabled={tiers.length >= 20}
                   onClick={addTier}
-                  className="type-button inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control border border-strong px-3 py-1.5 text-ink-primary hover:bg-elevated"
+                  className="type-button disabled:cursor-not-allowed disabled:border-subtle disabled:text-ink-muted inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control border border-strong px-3 py-1.5 text-ink-primary hover:bg-elevated"
                 >
                   <Plus size={14} /> Add tier
                 </button>
@@ -465,7 +465,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                           maxLength={80} value={t.name}
                           onChange={(e) => updateTier(idx, { name: e.target.value })}
                           placeholder="Student GA"
-                          className="h-10 min-w-0 flex-1 rounded-control border border-subtle bg-surface px-3 text-[14px] text-ink-primary focus:border-strong focus:outline-none"
+                          className="h-10 min-w-0 flex-1 rounded-control border border-field bg-surface px-3 text-[14px] text-ink-primary focus:border-strong"
                         />
                         {tiers.length > 1 && (
                           <button
@@ -488,7 +488,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                             min="2"
                             value={t.priceAda}
                             onChange={(e) => updateTier(idx, { priceAda: e.target.value })}
-                            className="type-data h-10 w-full min-w-0 rounded-control border border-subtle bg-surface px-3 text-ink-primary focus:border-strong focus:outline-none"
+                            className="type-data h-10 w-full min-w-0 rounded-control border border-field bg-surface px-3 text-ink-primary focus:border-strong"
                           />
                           <span className="type-micro normal-case tracking-normal text-ink-secondary">
                             ≈ {formatLkr(previewLkr)}
@@ -501,7 +501,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                             min="1"
                             max="1000000" value={t.supply}
                             onChange={(e) => updateTier(idx, { supply: e.target.value })}
-                            className="type-data h-10 w-full min-w-0 rounded-control border border-subtle bg-surface px-3 text-ink-primary focus:border-strong focus:outline-none"
+                            className="type-data h-10 w-full min-w-0 rounded-control border border-field bg-surface px-3 text-ink-primary focus:border-strong"
                           />
                         </label>
                       </div>
@@ -529,7 +529,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                       type="number"
                       readOnly
                       value={limitNum}
-                      className="type-data h-10 w-full min-w-0 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none"
+                      className="type-data h-10 w-full min-w-0 rounded-control border border-subtle bg-elevated px-3 text-ink-secondary"
                     />
                   </label>
                   <label className="flex flex-col gap-1">
@@ -540,7 +540,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                       max="150"
                       step="0.01" value={capPct}
                       onChange={(e) => setCapPct(e.target.value)}
-                      className="type-data h-10 w-full min-w-0 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none"
+                      className="type-data h-10 w-full min-w-0 rounded-control border border-field bg-canvas px-3 text-ink-primary focus:border-strong"
                     />
                     {leadTier && (
                       <span className="type-micro normal-case tracking-normal text-ink-secondary">
@@ -556,7 +556,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
                       max="20"
                       step="0.01" value={royaltyPct}
                       onChange={(e) => setRoyaltyPct(e.target.value)}
-                      className="type-data h-10 w-full min-w-0 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none"
+                      className="type-data h-10 w-full min-w-0 rounded-control border border-field bg-canvas px-3 text-ink-primary focus:border-strong"
                     />
                   </label>
                 </div>

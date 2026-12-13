@@ -503,7 +503,7 @@ export function ManageEventClient() {
                     setFormError(null);
                   }}
                   placeholder="Sahan Silva"
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                 />
               </label>
               <label className="flex flex-col gap-1.5">
@@ -516,7 +516,7 @@ export function ManageEventClient() {
                     setFormError(null);
                   }}
                   placeholder="sahan@kln.ac.lk"
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 font-mono text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 font-mono text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                 />
               </label>
             </div>
@@ -600,7 +600,7 @@ export function ManageEventClient() {
 
           {apiOnline && event.fromApi && (
             <div className="flex flex-col gap-3 border-t border-subtle pt-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <MicroLabel className="text-ink-muted">On-chain registration</MicroLabel>
                 <Badge tone={registryStatus === "confirmed" ? "green" : "neutral"}>
                   {registryLabel}

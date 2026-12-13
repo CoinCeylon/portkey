@@ -104,7 +104,7 @@ export function CurrencyToggle() {
           aria-pressed={currency === c}
           onClick={() => setCurrency(c)}
           className={cx(
-            "type-mono-micro h-7 rounded-badge px-2 transition-colors sm:px-2.5",
+            "type-mono-micro h-7 rounded-badge px-1 transition-colors min-[375px]:px-2 sm:px-2.5",
             currency === c ? "border border-subtle bg-surface text-ink-primary" : "text-ink-secondary hover:text-ink-primary",
           )}
         >
@@ -164,11 +164,12 @@ function AccountControl() {
   return (
     <div className="relative">
       <button
+        aria-expanded={menu}
         onClick={() => setMenu((m) => !m)}
         className="type-button flex h-9 items-center gap-2 rounded-control border border-strong bg-surface px-2.5 text-ink-primary hover:bg-elevated sm:px-3"
       >
         <span className={cx("h-2 w-2 shrink-0 rounded-full", dotColor)} aria-hidden />
-        <span className="max-w-[92px] truncate">{shortName}</span>
+        <span className="max-w-10 truncate min-[375px]:max-w-14 min-[420px]:max-w-[92px]">{shortName}</span>
         <span className="type-micro hidden border-l border-subtle pl-2 text-ink-secondary sm:inline">{roleTag}</span>
       </button>
 
@@ -177,7 +178,7 @@ function AccountControl() {
           <div className="fixed inset-0 z-40" onClick={() => setMenu(false)} />
           <div className="absolute right-0 top-11 z-50 w-60 rounded-control border border-strong bg-surface p-2">
             <div className="border-b border-subtle px-2 pb-2.5 pt-1">
-              <p className="type-section text-[14px] text-ink-primary">{session.name}</p>
+              <p className="type-section text-[14px] text-ink-primary [overflow-wrap:anywhere]">{session.name}</p>
               <p className="type-data truncate text-[12px] text-ink-muted">{session.email}</p>
               <p className="type-micro mt-1 text-ink-secondary">Role: {roleTag}</p>
             </div>
@@ -251,7 +252,7 @@ function ThemeToggle() {
       onClick={toggleTheme}
       aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
       title={isDark ? "Switch to light mode" : "Switch to dark mode"}
-      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-subtle bg-surface text-ink-primary hover:border-strong hover:bg-elevated"
+      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-field bg-surface text-ink-primary hover:border-strong hover:bg-elevated"
     >
       {isDark ? <Sun size={16} /> : <Moon size={16} />}
     </button>
@@ -263,12 +264,12 @@ export function TopNav() {
   return (
     <>
       <header className="fixed inset-x-0 top-0 z-40 h-14 border-b border-strong bg-canvas">
-        <div className="mx-auto flex h-full max-w-[1168px] items-center justify-between gap-3 px-4 md:px-6">
+        <div className="mx-auto flex h-full max-w-[1168px] items-center justify-between gap-1 px-2 min-[375px]:gap-3 min-[375px]:px-4 md:px-6">
           <Wordmark />
           <Suspense fallback={<DesktopLinks pathname={null} />}>
             <ActiveDesktopLinks />
           </Suspense>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1 min-[375px]:gap-2">
             <Suspense fallback={null}>
               <TopCurrencyGuard />
             </Suspense>

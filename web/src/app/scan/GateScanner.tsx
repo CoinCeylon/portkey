@@ -203,7 +203,7 @@ export function GateScanner({ scope, redemptionEnabled }: { scope: ScannerScope;
       <form className="w-full rounded-control border border-subtle bg-surface p-4" onSubmit={(e) => { e.preventDefault(); submit(manual); }}>
         <label className="type-button block" htmlFor="gate-qr-text">Paste QR text</label>
         <textarea id="gate-qr-text" rows={2} maxLength={GATE_QR_MAX_BYTES + 1} value={manual} onChange={(e) => setManual(e.target.value)}
-          autoComplete="off" spellCheck={false} className="mt-2 w-full rounded-control border border-subtle bg-canvas p-2 font-mono text-[13px]" />
+          autoComplete="off" spellCheck={false} className="mt-2 w-full rounded-control border border-field bg-canvas p-2 font-mono text-[13px] text-ink-primary focus:border-strong" />
         <Button type="submit" disabled={submitting || !manual} className="mt-2">{submitting ? "Reserving…" : "Reserve check-in"}</Button>
       </form>
 

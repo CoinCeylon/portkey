@@ -85,14 +85,14 @@ export function WalletModal() {
                 key={w.id}
                 onClick={() => void handleConnect(w.id)}
                 disabled={Boolean(busyId)}
-                className="flex min-h-[56px] items-center justify-between rounded-control border border-subtle bg-canvas px-4 py-3 text-left transition-colors hover:border-strong hover:bg-elevated disabled:opacity-60"
+                className="flex min-h-[56px] items-center justify-between rounded-control border border-field bg-canvas px-4 py-3 text-left text-ink-primary transition-colors enabled:hover:border-strong enabled:hover:bg-elevated disabled:cursor-wait disabled:border-subtle disabled:bg-elevated disabled:text-ink-secondary"
               >
                 <span className="flex items-center gap-3">
                   <span className="flex h-9 w-9 items-center justify-center rounded-badge border border-subtle bg-surface text-ink-primary">
                     {isBusy ? <LoaderCircle size={17} className="animate-spin" /> : <Wallet size={18} />}
                   </span>
                   <span className="flex flex-col">
-                    <span className="type-section flex items-center gap-2 text-[15px]">
+                    <span className="type-section flex flex-wrap items-center gap-2 text-[15px]">
                       {w.name}
                       {isDetected && <Badge tone="green">Detected</Badge>}
                     </span>
