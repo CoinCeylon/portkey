@@ -13,6 +13,7 @@
     "compile": "compact compile +0.37.0 counter.compact managed/counter",
     "compile:credentials": "compact compile +0.37.0 portkey.compact managed/portkey",
     "typecheck": "tsc --noEmit",
+    "typecheck:companion": "tsc --noEmit -p tsconfig.companion.json",
     "typecheck:credentials": "tsc --noEmit -p tsconfig.credentials.json",
     "test": "node --test test/counter.test.ts",
     "test:integration": "node --test test/counter.integration.test.ts",
