@@ -1,11 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
+import { MIN_SCRIPT_LOVELACE } from '../../../packages/sdk/cardano/blueprint.ts';
 import { transaction } from './db.ts';
 import { ApiError, parse } from './http.ts';
 
 export const uuid = z.uuid().regex(/^[0-9a-f-]+$/).refine((id) => id !== '00000000-0000-0000-0000-000000000000');
 export const gateSchema = z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+
+// Drafts can contain cheaper tiers. Reject them before either chain freezes the sale terms.
+export function requireRegistrablePrices(db: DatabaseSync, eventId: string) {
+  if (db.prepare('SELECT 1 FROM ticket_tiers WHERE event_id = ? AND price_lovelace < ? LIMIT 1')
+    .get(eventId, MIN_SCRIPT_LOVELACE)) {
+    throw new ApiError(409, 'TIER_PRICE_TOO_LOW', 'Cardano registration requires at least 2 tADA per ticket tier');
+  }
+}
 const text = (max: number) => z.string().trim().min(1).max(max);
 const timestamp = z.iso.datetime({ offset: true })
   .refine((value) => Number.isFinite(Date.parse(value)))

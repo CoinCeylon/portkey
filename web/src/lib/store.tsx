@@ -687,35 +687,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const addEvent = useCallback(
     async (e: EventItem): Promise<EventItem> => {
       if (apiOnline && stateRef.current.session) {
-        try {
-          const created = await createApiEvent({
-            title: e.title,
-            description: e.description,
-            venue: e.venue,
-            city: e.city,
-            category: e.category,
-            startsAt: e.startsAt ?? "2027-01-16T19:30:00+05:30",
-            endsAt: e.endsAt ?? "2027-01-16T23:00:00+05:30",
-            timeZone: "Asia/Colombo",
-            resaleCapBps: e.rules.capPct * 100,
-            royaltyBps: e.rules.royaltyPct * 100,
-            tiers: e.tiers.map((t) => ({
-              name: t.name,
-              priceLovelace: Math.round((t.priceLkr / LKR_PER_ADA) * LOVELACE_PER_ADA),
-              supply: t.supply,
-              studentOnly: !!t.studentOnly,
-            })),
-          });
-          const mapped = mapBackendEvent(created, {
-            id: stateRef.current.session.id,
-            name: stateRef.current.session.name,
-            email: stateRef.current.session.email,
-          });
-          patch((s) => ({ events: [mapped, ...s.events] }));
-          return mapped;
-        } catch {
-          /* fall back to local state if user used offline preview organizer */
-        }
+        const created = await createApiEvent({
+          title: e.title,
+          description: e.description,
+          venue: e.venue,
+          city: e.city,
+          category: e.category,
+          startsAt: e.startsAt ?? "2027-01-16T19:30:00+05:30",
+          endsAt: e.endsAt ?? "2027-01-16T23:00:00+05:30",
+          timeZone: "Asia/Colombo",
+          resaleCapBps: e.rules.capPct * 100,
+          royaltyBps: e.rules.royaltyPct * 100,
+          tiers: e.tiers.map((t) => ({
+            name: t.name,
+            priceLovelace: Math.round((t.priceLkr / LKR_PER_ADA) * LOVELACE_PER_ADA),
+            supply: t.supply,
+            studentOnly: !!t.studentOnly,
+          })),
+        });
+        const mapped = mapBackendEvent(created, {
+          id: stateRef.current.session.id,
+          name: stateRef.current.session.name,
+          email: stateRef.current.session.email,
+        });
+        patch((s) => ({ events: [mapped, ...s.events] }));
+        return mapped;
       }
       patch((s) => ({ events: [...s.events, e] }));
       return e;

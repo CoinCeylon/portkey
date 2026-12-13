@@ -73,8 +73,8 @@ export async function purchaseFixture(options: {
       title, description: 'Local test', venue: 'Demo', city: 'Colombo', category: 'Campus', timeZone: 'UTC',
       startsAt: '2027-01-02T10:00:00Z', endsAt: '2027-01-02T12:00:00Z', resaleCapBps: 12_000, royaltyBps: 200,
       tiers: [
-        { name: 'Student', priceLovelace: 10, supply: 100, studentOnly: true },
-        { name: 'General', priceLovelace: 20, supply: 100, studentOnly: false },
+        { name: 'Student', priceLovelace: 5_000_000, supply: 100, studentOnly: true },
+        { name: 'General', priceLovelace: 10_000_000, supply: 100, studentOnly: false },
       ],
     });
     assert.equal(result.status, 201);

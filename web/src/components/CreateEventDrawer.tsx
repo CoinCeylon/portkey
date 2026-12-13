@@ -75,6 +75,11 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
       return;
     }
 
+    if (tiers.some((tier) => !Number.isFinite(Number(tier.priceAda)) || Number(tier.priceAda) < 2)) {
+      setError("Cardano registration requires at least 2 tADA per ticket tier.");
+      return;
+    }
+
     const parsedTiers = tiers.map((t, idx) => {
       const priceAda = Number(t.priceAda);
       const supply = Number(t.supply);
@@ -134,6 +139,8 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
       await addEvent(newEvent);
       reset();
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save event.");
     } finally {
       setSubmitting(false);
     }
@@ -289,7 +296,7 @@ export function CreateEventDrawer({ open, onClose }: { open: boolean; onClose: (
                     <input
                       type="number"
                       step="0.5"
-                      min="0.5"
+                      min="2"
                       value={t.priceAda}
                       onChange={(e) => updateTier(idx, { priceAda: e.target.value })}
                       className="type-data h-9 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none"
