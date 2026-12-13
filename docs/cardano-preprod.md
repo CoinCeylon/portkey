@@ -15,7 +15,7 @@ Portkey uses **Cardano Preprod (`networkId = 0`)** with a unified Plutus V3 CIP-
     - Exact 258-byte `SignedPurchaseAuthorizationV1` reconstruction and `verify_ed25519_signature` + `interval.is_entirely_before(validity_range, expires_at_unix_ms)` + `consumed_permits` replay list on `student_only` mints.
     - Non-interactive resale escrow (`List` requires holding both `(100)` + `(222)`, enforces `ask_price * 10000 <= face_value * max_resale_bps`).
     - Royalty enforcement on `BuyResale` with a `1_000_000` lovelace (1 tADA) protocol floor when `royalty_bps > 0`.
-    - `BuyResale` on `student_only` tickets requires `platform_relayer_pkh` co-signature (`/api/v1/cardano/resale/cosign`).
+    - `BuyResale` on `student_only` tickets requires the platform relayer's co-signature. The API currently returns `STUDENT_RESALE_DISABLED` while transaction inspection is hardened.
     - Single-script-input anti-double-satisfaction guard on every `spend`.
     - `Redeem` permanently flips `Active -> Redeemed` via `organizer_pkh` or `platform_relayer_pkh`.
 
@@ -75,7 +75,7 @@ cd web && npm run dev
 ## 4. End-to-End Demo Verification Flow
 
 1. **Host Registers Event (`/host` -> `/host/new` -> `/host/events/[id]`)**:
-   - Create an event, click **Register on-chain** in Manage Event to submit `EventRegistry` to Preprod (and queue Midnight registration when enabled).
+   - For a student-enabled event, queue Midnight registration in Manage Event and use the operator registration command to finalize the exact tiers and pin the relay route. Once finalized, click **Register on-chain** to submit the Cardano registry. General-only events can register directly on Cardano.
 2. **Verify University Email (`VerifyDrawer`)**:
    - Generate the private file with the student CLI. Paste the public commitment into Verify University Status, complete the actual email OTP, and wait for credential confirmation.
 3. **Mint Student Ticket (`/events/[id]`)**:
@@ -84,7 +84,7 @@ cd web && npm run dev
    - Attempting a second student ticket or non-student resale buy is blocked.
 4. **Capped Resale (`/passes` -> `Resell` -> `/events/[id]` Resale tab)**:
    - Slider enforces `max_resale_bps` cap (e.g., 105%). List on Preprod -> `(100)+(222)` lock into escrow.
-   - Purchase resale -> verifies organizer royalty payout (1 tADA floor minimum) + seller proceeds; `student_only` resales co-sign via `/api/v1/cardano/resale/cosign`.
+   - General-ticket resale uses the on-chain listing price and royalty rules. Student resale is temporarily unavailable.
 5. **Gate admission** is paused in the scanner UI pending the Cardano handoff. The retired `POST /api/v1/gate/scan` returns `410 GATE_LEGACY_DISABLED`. Legacy records remain available to authorized staff as historical audit data. The supported backend lifecycle uses wallet-authorized gate sessions, canonical signed QRs, atomic check-in and durable redemption. [Gate check-in API](gate-checkins.md) · [Cardano redemption handoff](gate-redemption.md)
 
 ## Purchase confirmation and recovery
@@ -94,3 +94,11 @@ Checkout requires a live Cardano Preprod wallet and builds one ticket per transa
 The MVP confirmation policy requires three canonical blocks including the transaction's block. The backend checks the requested transaction ID, script execution result, canonical block at inclusion height and depth at the reported tip. A script failure at that depth is a failed purchase. Missing or shallow observations remain pending, and provider failures leave confirmation unavailable. The host sees separate submitted and confirmed registry states. This small Preprod depth is a demonstration policy. Deeper rollback and operational handling remain outside this checkout milestone. [Blockfrost API](https://docs.blockfrost.io/)
 
 The browser records the signed transaction ID and its wallet, asset and purchase context before attempting broadcast. A lost acknowledgement or confirmation timeout preserves that record. Use **Check confirmation** in checkout or **Passes** on the same browser and wallet. Only the original transaction is queried. Recovery blocks a new transaction for the same purchase while its outcome is uncertain. The record contains public identifiers and relies on browser storage, so clearing storage or changing browsers loses this recovery trail. Passes refreshes ticket ownership from Cardano after confirmation. Preview events remain visible with purchasing disabled.
+
+### Registry operation and recovery
+
+Student registries require a confirmed Midnight event and exact tier flags, the same configured student issuer deployment and matching relay key and destination pin. A general-only registry encodes zero placeholders in the three unused student fields. Any student-enabled tier takes the strict path. The current Cardano beacon must exist exactly once, at the configured script address, and its immutable datum must match the organizer and frozen event settings. Sold counts and consumed permits can advance.
+
+The service reserves the event in SQLite, which freezes its settings. It signs the registry transaction locally, then stores its hash and exact signed bytes before creating the submission marker. Protect the database and its backups. The in-process relayer queue serializes relayer work, and the database lease protects the same event across connections and restarts. B8.1c should use the shared queue for relayer signing and submission.
+
+Check the registry status endpoint before trying again. A repeated authenticated registry POST with the same organizer can resume an attempt that was prepared but never started submission. The service checks the current beacon again before sending those bytes. If the submission outcome is uncertain, use the recorded transaction ID and authoritative chain evidence to reconcile. The API stays uncertain when evidence is unavailable and never creates an independent replacement. Escalate persistent uncertainty or a conflicting beacon to the operator while retaining the attempt and all previous records.

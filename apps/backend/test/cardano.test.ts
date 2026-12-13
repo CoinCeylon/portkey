@@ -127,6 +127,9 @@ test('a signed legacy QR for a fabricated ticket cannot grant admission without 
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM cardano_gate_redemptions').get()?.n, 0);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM gate_checkins').get()?.n, 0);
   assert.equal((await f.request('GET', `/cardano/tx/${'78'.repeat(32)}`)).status, 503);
+  const disabled = await f.request('POST', '/cardano/resale/cosign', owner, { txHex: '00'.repeat(64) });
+  assert.equal(disabled.status, 503);
+  assert.equal(disabled.data.error?.code, 'STUDENT_RESALE_DISABLED');
 });
 
 test('Preprod configuration requires Shelley genesis, network magic and the exact derived relayer route', () => {
@@ -313,6 +316,8 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
   let registryDatum: EventRegistryData | undefined;
   let registryVisible = false;
   let confirmed = false;
+  const blockTime = currentTime / 1000;
+  const included = { height: 200, hash: 'ab'.repeat(32), time: blockTime };
   const registryTxHash = '88'.repeat(32);
 
   const mockClient: CardanoChainClient = {
@@ -414,7 +419,7 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
       return { state: 'confirmed', blockHeight: 12345, blockHash: '9b'.repeat(32), confirmations: 3 };
     },
     async submitTx() {
-      return '78'.repeat(32);
+      return registryTxHash;
     },
   };
 
@@ -435,9 +440,25 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
     },
     client: mockClient,
     queue,
-    mintRegistry: async (datum) => {
+    evidence: {
+      async assertPreprod() {},
+      async tip() { return confirmed ? { ...included, height: 202, hash: 'ac'.repeat(32) } : included; },
+      async blockAt() { return included; },
+      async assetExists() { return registryVisible; },
+      async assetUtxos(unit) {
+        if (!registryVisible || !registryDatum) return [];
+        assert.equal(unit, derived.policyId + deriveRegistryBeaconName(blake2b256, activeEventId));
+        return [{
+          address: derived.scriptAddress, tx_hash: registryTxHash, output_index: 1, block: included.hash,
+          block_height: included.height, block_time: included.time,
+          amount: [{ unit: 'lovelace', quantity: '3400000' }, { unit, quantity: '1' }],
+          inline_datum: serializeData(encodeEventRegistryDatum(registryDatum), 'JSON'),
+        }];
+      },
+    },
+    prepareRegistry: async (datum) => {
       registryDatum = datum;
-      return { txHash: registryTxHash, beaconUnit: derived.policyId + deriveRegistryBeaconName(blake2b256, activeEventId) };
+      return { txHash: registryTxHash, signedTx: '80' };
     },
   };
 
@@ -487,7 +508,7 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
       timeZone: 'Asia/Colombo',
       resaleCapBps: 10_500,
       royaltyBps: 500,
-      tiers: [{ name: 'Student GA', priceLovelace: 7_500_000, supply: 100, studentOnly: true }],
+      tiers: [{ name: 'Student GA', priceLovelace: 7_500_000, supply: 100, studentOnly: false }],
     },
   });
   assert.equal(createEv.status, 201);

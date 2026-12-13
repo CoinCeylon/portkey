@@ -140,6 +140,8 @@ export function ManageEventClient() {
   const registryLabel = {
     confirmed: "Preprod active",
     submitted: "Awaiting Preprod confirmation",
+    uncertain: "Submission outcome uncertain",
+    conflict: "Registry conflict",
     unregistered: "Unregistered",
     unavailable: "Preprod status unavailable",
   }[registryStatus];
@@ -508,6 +510,7 @@ export function ManageEventClient() {
                 </a>
               )}
               {chainError && <p className="type-body text-[12px] text-status-red">{chainError}</p>}
+              {registryStatus === "conflict" && <p className="type-body text-[12px] text-status-red">Ask the operator to reconcile the registry before continuing.</p>}
               {registryStatus === "unregistered" && cardanoConfig?.enabled && (
                 <Button
                   type="button"
@@ -520,6 +523,10 @@ export function ManageEventClient() {
                       if (event.tiers.some((tier) => tier.studentOnly)) {
                         const mid = await requestEventChainRegistrationApi(event.id);
                         setMidnightReg(mid);
+                        if (mid.state !== "registered") {
+                          setChainError("Finalize Midnight event registration with the operator before submitting to Cardano.");
+                          return;
+                        }
                       }
                       await registerCardanoEventApi(
                         event.id,
@@ -538,7 +545,7 @@ export function ManageEventClient() {
                   Register on-chain
                 </Button>
               )}
-              {(registryStatus === "submitted" || registryStatus === "unavailable") && (
+              {registryStatus !== "confirmed" && registryStatus !== "unregistered" && (
                 <Button type="button" variant="outline" disabled={chainBusy} onClick={async () => {
                   setChainBusy(true);
                   setChainError(null);

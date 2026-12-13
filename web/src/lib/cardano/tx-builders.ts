@@ -358,9 +358,9 @@ export async function buyPreprodResaleTx(params: {
   requirePreprodCollateral: (txHash: string) => Promise<void>;
   onSignatureRequested: () => void;
   beforeSubmit: (transaction: { txHash: string; assetId: string }) => void;
-  cosignStudentResale: (input: { assetId: string; buyerPkh: string; txHex: string }) => Promise<{ txHash: string }>;
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string }> {
+  if (params.ticket.extra.studentOnly) throw new Error("Student ticket resale is temporarily unavailable.");
   const { MeshTxBuilder, pubKeyAddress, resolveTxHash, serializeAddressObj } = await import("@meshsdk/core");
   const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
   if (pkh !== params.buyerPkh) throw new Error("The Cardano wallet account changed. Reopen checkout with the correct wallet.");
@@ -434,24 +434,11 @@ export async function buyPreprodResaleTx(params: {
     }
   }
 
-  if (params.ticket.extra.studentOnly) {
-    builder.requiredSignerHash(params.relayerPkh.toLowerCase());
-  }
-
   const unsignedTx = await builder.complete();
   params.onSignatureRequested();
-  const signedTx = await wallet.signTx(unsignedTx, params.ticket.extra.studentOnly);
+  const signedTx = await wallet.signTx(unsignedTx, false);
   const txHash = resolveTxHash(unsignedTx);
   if (resolveTxHash(signedTx) !== txHash) throw new Error("The wallet changed the transaction body.");
   params.beforeSubmit({ txHash, assetId: params.assetId });
-  if (params.ticket.extra.studentOnly) {
-    const res = await params.cosignStudentResale({
-      assetId: params.assetId,
-      buyerPkh: params.buyerPkh,
-      txHex: signedTx,
-    });
-    return { txHash: res.txHash };
-  }
-
   return params.submitViaBackend(signedTx);
 }

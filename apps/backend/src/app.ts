@@ -30,7 +30,6 @@ export type AppOptions = {
   studentEligibility?: StudentEligibilityOptions;
   purchases?: PurchaseApiOptions;
   cardano?: CardanoServiceOptions;
-  env?: NodeJS.ProcessEnv;
   gateSessions?: GateSessionOptions;
   gateRedemption?: GateRedemptionOptions;
   now?: () => number;
@@ -38,7 +37,7 @@ export type AppOptions = {
 };
 
 export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, studentEligibility, purchases = {},
-  cardano, env = process.env, gateSessions, gateRedemption, now = Date.now,
+  cardano, gateSessions, gateRedemption, now = Date.now,
   log = (entry) => console.info(JSON.stringify(entry)) }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
@@ -160,7 +159,7 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
   });
 
   mountPurchases(api, db, auth, purchases, now);
-  mountCardanoRoutes(api, db, auth, staff, cardano, env, now);
+  mountCardanoRoutes(api, db, auth, staff, cardano, purchases, now);
   const sessions = createGateSessions(db, now, gateSessions);
   mountGateSessions(api, auth, sessions);
   const gateQr = createGateQrValidator(sessions, staff, now);

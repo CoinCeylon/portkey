@@ -1,7 +1,7 @@
 // Copyright 2026 CoinCeylon / Portkey Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { MeshTxBuilder, cst, type UTxO } from '@meshsdk/core';
+import { MeshTxBuilder, resolveTxHash } from '@meshsdk/core';
 import { blake2b } from '@noble/hashes/blake2.js';
 import { MIN_SCRIPT_LOVELACE } from '../../../../packages/sdk/cardano/blueprint.ts';
 import {
@@ -29,14 +29,14 @@ export function createTxBuilder(provider?: BlockfrostLikeProvider) {
   });
 }
 
-export async function mintEventRegistryOnPreprod(params: {
+export async function prepareEventRegistryOnPreprod(params: {
   provider: BlockfrostLikeProvider;
   relayer: RelayerWalletHandle;
   scriptCbor: string;
   policyId: string;
   scriptAddress: string;
   registry: EventRegistryData;
-}): Promise<{ txHash: string; beaconUnit: string }> {
+}): Promise<{ txHash: string; signedTx: string }> {
   const { provider, relayer, scriptCbor, policyId, scriptAddress, registry } = params;
   const relayerUtxos = await relayer.getUtxos();
   if (relayerUtxos.length === 0) {
@@ -60,12 +60,14 @@ export async function mintEventRegistryOnPreprod(params: {
     .txInCollateral(collateral.input.txHash, collateral.input.outputIndex, collateral.output.amount, collateral.output.address)
     .requiredSignerHash(relayer.pkh)
     .changeAddress(relayer.address)
-    .selectUtxosFrom(relayerUtxos)
+    .selectUtxosFrom(relayerUtxos.filter(({ input }) =>
+      input.txHash !== collateral.input.txHash || input.outputIndex !== collateral.input.outputIndex))
     .complete();
 
   const signedTx = await relayer.signTx(unsignedTx, true);
-  const txHash = await provider.submitTx(signedTx);
-  return { txHash, beaconUnit };
+  const txHash = resolveTxHash(unsignedTx);
+  if (resolveTxHash(signedTx) !== txHash) throw new Error('Relayer changed the prepared transaction identity');
+  return { txHash, signedTx };
 }
 
 export async function redeemTicketOnPreprod(params: {
@@ -124,46 +126,4 @@ export async function redeemTicketOnPreprod(params: {
   const signedTx = await relayer.signTx(unsignedTx, true);
   const txHash = await provider.submitTx(signedTx);
   return { txHash };
-}
-
-export function inspectStudentResaleTx(params: {
-  txHex: string;
-  targetUtxo: UTxO;
-  relayerUtxos: UTxO[];
-  requiredSignerPkh: string;
-}): { ok: boolean; reason?: string } {
-  try {
-    const parsed = cst.Transaction.fromCbor(cst.TxCBOR(params.txHex));
-    const body = parsed.body();
-    const inputs = body.inputs().values().map((inp) => ({
-      txHash: inp.transactionId().toString().toLowerCase(),
-      outputIndex: Number(inp.index()),
-    }));
-
-    const spendsTarget = inputs.some(
-      (i) =>
-        i.txHash === params.targetUtxo.input.txHash.toLowerCase() &&
-        i.outputIndex === params.targetUtxo.input.outputIndex,
-    );
-    if (!spendsTarget) {
-      return { ok: false, reason: 'Transaction does not spend the listed TicketRef UTxO' };
-    }
-
-    const relayerSet = new Set(params.relayerUtxos.map((u) => `${u.input.txHash.toLowerCase()}#${u.input.outputIndex}`));
-    if (inputs.some((i) => relayerSet.has(`${i.txHash}#${i.outputIndex}`))) {
-      return { ok: false, reason: 'Transaction cannot spend relayer UTxOs' };
-    }
-
-    const reqSigners = body.requiredSigners()?.values().map((s) => s.toString().toLowerCase()) ?? [];
-    if (!reqSigners.includes(params.requiredSignerPkh.toLowerCase())) {
-      return { ok: false, reason: 'Transaction does not include platform_relayer_pkh in required_signers' };
-    }
-
-    if (body.mint() && body.mint()!.size > 0) {
-      return { ok: false, reason: 'Resale transaction must not mint tokens' };
-    }
-    return { ok: true };
-  } catch {
-    return { ok: false, reason: 'Malformed Cardano transaction CBOR' };
-  }
 }

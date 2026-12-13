@@ -452,8 +452,9 @@ export async function getCardanoConfigApi(): Promise<CardanoPublicConfig | null>
 
 export type CardanoRegistryView = {
   eventId: string;
-  state: "unregistered" | "submitted" | "confirmed" | "unavailable";
+  state: "unregistered" | "submitted" | "confirmed" | "unavailable" | "uncertain" | "conflict";
   registered: boolean;
+  txHash: string | null;
   local: {
     policyId: string;
     scriptAddress: string;
@@ -485,16 +486,7 @@ export async function getCardanoRegistryApi(eventId: string): Promise<CardanoReg
 export async function registerCardanoEventApi(
   eventId: string,
   input: { organizerAddressHex?: string; organizerPkh?: string },
-): Promise<{
-  eventId: string;
-  registered: boolean;
-  state: "submitted";
-  txHash: string;
-  policyId: string;
-  scriptAddress: string;
-  organizerPkh: string;
-  explorerUrl: string;
-}> {
+): Promise<CardanoRegistryView> {
   return apiFetch(`/cardano/events/${eventId}/registry`, {
     method: "POST",
     body: JSON.stringify(input),
@@ -523,19 +515,6 @@ export async function getCardanoResalesApi(eventId?: string): Promise<ChainResal
   } catch {
     return [];
   }
-}
-
-export async function cosignStudentResaleApi(input: {
-  assetId: string;
-  buyerPkh: string;
-  txHex: string;
-  submit?: boolean;
-}): Promise<{ signedTxHex: string; txHash: string | null; explorerUrl?: string }> {
-  return apiFetch("/cardano/resale/cosign", {
-    method: "POST",
-    signal: AbortSignal.timeout(25_000),
-    body: JSON.stringify(input),
-  });
 }
 
 export async function submitCardanoTxApi(txHex: string): Promise<{ txHash: string; explorerUrl: string }> {
