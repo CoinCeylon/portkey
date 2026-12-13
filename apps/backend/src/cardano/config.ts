@@ -4,11 +4,11 @@
 import { applyParamsToScript, resolveScriptHash, serializePlutusScript } from '@meshsdk/core';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { z } from 'zod';
-import { PORTKEY_TICKET_COMPILED_CODE } from '../../../../packages/sdk/cardano/blueprint.ts';
+import { CARDANO_PREPROD_GENESIS_HASH, PORTKEY_TICKET_COMPILED_CODE } from '../../../../packages/sdk/cardano/blueprint.ts';
 import type { CardanoPublicConfig } from '../../../../packages/shared-types/cardano.ts';
 import { usesFixtureBuyer, usesFixtureRoute, type PurchaseRoutePin } from '../purchase-route.ts';
 
-export const CARDANO_PREPROD_GENESIS_HASH = '162d29c4e1cf6b8a84f2d692e67a3ac6bc7851bc3e6e4afe64d15778bed8bd86';
+export { CARDANO_PREPROD_GENESIS_HASH };
 export const CARDANO_PREPROD_NETWORK_MAGIC = 1;
 export const BLOCKFROST_PREPROD_URL = 'https://cardano-preprod.blockfrost.io/api/v0';
 export const DEFAULT_CARDANO_EXPLORER_BASE_URL = 'https://preprod.cexplorer.io';

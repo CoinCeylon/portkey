@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export const CARDANO_PREPROD_GENESIS_HASH =
-  'd4b8de7a11d929a323373cbab6c1a9bdc931beffff11db111cf9d57356ee1937' as const;
+  '162d29c4e1cf6b8a84f2d692e67a3ac6bc7851bc3e6e4afe64d15778bed8bd86' as const;
 
 export const PREPROD_EXPLORER_TX_BASE = 'https://preprod.cexplorer.io/tx/' as const;
 

@@ -8,6 +8,7 @@ import { blake2b } from '@noble/hashes/blake2.js';
 import { CIP68_REF_PREFIX, CIP68_USER_PREFIX } from '../../../../packages/sdk/cardano/blueprint.ts';
 import { deriveRegistryBeaconName, encodeEventRegistryDatum, encodeTicketRefDatum } from '../../../../packages/sdk/cardano/datum.ts';
 import type { TicketRefData } from '../../../../packages/shared-types/cardano.ts';
+import type { CardanoTicketIdentity } from '../../../../packages/shared-types/gate-session.ts';
 import { createBlockfrostEvidence, type CardanoAssetOutput } from '../../src/cardano/blockfrost-evidence.ts';
 import { BLOCKFROST_PREPROD_URL, CARDANO_PREPROD_GENESIS_HASH, derivePortkeyScript, loadCardanoConfig } from '../../src/cardano/config.ts';
 import { createCardanoTicketOwnershipProvider } from '../../src/cardano/ownership-provider.ts';
@@ -114,6 +115,6 @@ export async function cardanoOwnershipFixture(t: TestContext, { organizer = '9f'
   return {
     app, owner, attendee, ticket, event, tierId, userUnit, refUnit, registryUnit, state, userOutput, ticketRef, setReference,
     script, config, evidence, route, now, path, base: `/events/${event.id}`,
-    read: (selected = ticket, signal = new AbortController().signal) => provider.readTicket(selected, signal),
+    read: (selected: CardanoTicketIdentity = ticket, signal = new AbortController().signal) => provider.readTicket(selected, signal),
   };
 }
