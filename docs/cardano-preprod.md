@@ -21,6 +21,8 @@ Portkey uses **Cardano Preprod (`networkId = 0`)** with a unified Plutus V3 CIP-
 
 ## 1. Configure Cardano Preprod Environment
 
+For an existing funded relayer, use [the demonstration procedure](funded-demo.md#bind-the-funded-cardano-route) to verify the supplied wallet and derive its route. Skip wallet generation. The following bootstrap steps apply only to a new, independent Preprod setup.
+
 1. Generate a fresh Preprod relayer mnemonic & derived `policyId`:
    ```bash
    cd apps/backend
@@ -81,7 +83,7 @@ cd web && npm run dev
 3. **Mint Student Ticket (`/events/[id]`)**:
    - Connect `Lace`, `Eternl`, or `1AM` on **Preprod** (`networkId = 0`; ensure 5 tADA collateral is set).
    - Select the registered student tier, use the public checkout values with `claim-managed`, then paste the permit ID. Finish wallet consent after the permit finalizes and sign the Cardano mint. [CLI-assisted checkout](purchase-api.md#cli-assisted-checkout)
-   - Attempting a second student ticket or non-student resale buy is blocked.
+   - A second student permit for the same credential and event is blocked across tiers.
 4. **Capped Resale (`/passes` -> `Resell` -> `/events/[id]` Resale tab)**:
    - Slider enforces `max_resale_bps` cap (e.g., 105%). List on Preprod -> `(100)+(222)` lock into escrow.
    - General-ticket resale uses the on-chain listing price and royalty rules. Student resale is temporarily unavailable.

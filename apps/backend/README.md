@@ -40,7 +40,7 @@ See the [purchase API runbook](../../docs/purchase-api.md) for owner registratio
 
 ## Wallet-authorized gate sessions
 
-See the [gate session runbook](../../docs/gate-sessions.md) for ticket identity, wallet consent and expiry. The [signed QR runbook](../../docs/gate-qr.md) covers the browser signing SDK and scanner validation. Gate challenge creation, activation, and QR validation require an authoritative Cardano ticket ownership provider. QR validation reports `verified_not_admitted`. The [check-in runbook](../../docs/gate-checkins.md) covers atomic reservations and status. The [redemption runbook](../../docs/gate-redemption.md) covers durable transaction recovery and the pending Cardano adapter.
+See the [gate session runbook](../../docs/gate-sessions.md) for ticket identity, wallet consent and expiry. The [signed QR runbook](../../docs/gate-qr.md) covers the browser signing SDK and scanner validation. Gate challenge creation, activation, and QR validation require an authoritative Cardano ticket ownership provider. QR validation reports `verified_not_admitted`. The [check-in runbook](../../docs/gate-checkins.md) covers atomic reservations and status. The [redemption runbook](../../docs/gate-redemption.md) covers the opt-in Cardano worker and durable transaction recovery. Use the [funded demonstration guide](../../docs/funded-demo.md) for an isolated operator setup.
 
 ## Modules and database
 
