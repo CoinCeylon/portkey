@@ -447,6 +447,8 @@ for (const previousVersion of [7, 8]) test(`upgrading from migration 00${previou
         '34'.repeat(32), otherHolder.paymentKeyHash, 50, 'ab'.repeat(32), eventTime, eventTime);
     }
     previousRows = existingRows(prior);
+    // Migration 013 adds presentation defaults without changing any existing event values.
+    Object.assign(previousRows[tables.indexOf('events')][0], { poster: null, doors_note: '' });
   } finally { prior.close(); }
 
   const upgraded = openDatabase(filename);

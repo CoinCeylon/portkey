@@ -15,6 +15,9 @@ import {
   checkBackendHealth,
   createApiEvent,
   createApiInvitation,
+  deleteApiDraft,
+  getApiEvent,
+  type EventFields,
   fetchMe,
   getCardanoConfigApi,
   getCardanoResalesApi,
@@ -88,6 +91,8 @@ type Persisted = {
 type Store = Persisted & {
   role: Role;
   hydrated: boolean;
+  eventsLoading: boolean;
+  eventsError: string | null;
   apiOnline: boolean;
   backendAccountId: string | null;
   cardanoConfig: CardanoPublicConfig | null;
@@ -124,8 +129,10 @@ type Store = Persisted & {
   removeEventStaff: (eventId: string, staffId: string) => Promise<void>;
   revokeInvitation: (eventId: string, invitationId: string) => Promise<void>;
   acceptStaffInvitation: (token: string) => Promise<{ eventId: string; gate: string | null }>;
-  updateEventVisibility: (eventId: string, visibility: EventVisibility) => Promise<void>;
-  addEvent: (e: EventItem) => Promise<EventItem>;
+  updateEvent: (eventId: string, changes: EventFields | { visibility: EventVisibility }) => Promise<void>;
+  refreshEvent: (eventId: string) => Promise<void>;
+  deleteDraft: (eventId: string) => Promise<void>;
+  addEvent: (fields: EventFields, visibility: EventVisibility) => Promise<{ id: string; publishError?: string }>;
   resetDemo: () => void;
 };
 
@@ -191,7 +198,10 @@ function mapBackendEvent(ev: BackendEvent, owner: { id: string; name: string; em
     city: ev.city,
     category: ev.category,
     visibility: ev.visibility,
-    poster: POSTER_PRESETS[posterIdx].src,
+    timeZone: ev.timeZone,
+    settingsFrozen: ev.settingsFrozen,
+    poster: ev.poster ?? POSTER_PRESETS[posterIdx].src,
+    doorsNote: ev.doorsNote,
     description: ev.description,
     creatorId: owner.id,
     creatorName: owner.name,
@@ -210,8 +220,8 @@ function mapBackendEvent(ev: BackendEvent, owner: { id: string; name: string; em
     rules: {
       limit: ev.studentClaimLimit || 1,
       limitUnit: ev.tiers.some((t) => t.studentOnly) ? "student" : "person",
-      capPct: Math.round(ev.resaleCapBps / 100),
-      royaltyPct: Math.round(ev.royaltyBps / 100),
+      capPct: ev.resaleCapBps / 100,
+      royaltyPct: ev.royaltyBps / 100,
     },
     resale: [],
     royaltiesLkr: 0,
@@ -223,6 +233,8 @@ function mapBackendEvent(ev: BackendEvent, owner: { id: string; name: string; em
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Persisted>(DEFAULTS);
   const [hydrated, setHydrated] = useState(false);
+  const [eventsLoading, setEventsLoading] = useState(true);
+  const [eventsError, setEventsError] = useState<string | null>(null);
   const [apiOnline, setApiOnline] = useState(false);
   const [cardanoConfig, setCardanoConfig] = useState<CardanoPublicConfig | null>(null);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
@@ -259,6 +271,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       delete parsed.claimedCounts;
       // Rebuild live inventory from the provider after hydration.
       delete parsed.passes;
+      // Server events (including deleted drafts and old registration flags) must be reloaded.
+      if (parsed.events) parsed.events = parsed.events.filter((event) => !event.fromApi);
       cachedAccountId = parsed.session?.id;
       const paramTheme = new URLSearchParams(window.location.search).get("theme");
       const resolvedTheme: ThemeMode =
@@ -277,7 +291,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     // Probe apps/backend non-blockingly so the app enhances seamlessly when the API server is running.
     checkBackendHealth().then(async (healthy) => {
-      if (!active || !healthy) return;
+      if (!active) return;
+      if (!healthy) {
+        setEventsError("The event service is offline. Reload to try again.");
+        return;
+      }
       setApiOnline(true);
       try {
         const mePromise = fetchMe().then((me) => {
@@ -302,6 +320,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ownedEvs = owned;
           if (prof?.displayName) orgName = prof.displayName;
         }
+        if (!active) return;
         setState((s) => {
           const mappedPublic = publicEvs.map((ev) =>
             mapBackendEvent(ev, { id: "api-public", name: "Portkey Event", email: "events@portkey.lk" }),
@@ -315,9 +334,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           mappedOwned.forEach((e) => byId.set(e.id, { ...byId.get(e.id), ...e }));
           return { ...s, events: Array.from(byId.values()) };
         });
-      } catch {
-        /* ignore optional API hydration failure */
+      } catch (error) {
+        if (active) setEventsError(error instanceof Error ? error.message : "Could not load events.");
       }
+    }).finally(() => {
+      if (active) setEventsLoading(false);
     });
 
     return () => {
@@ -328,7 +349,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!hydrated) return;
     document.documentElement.dataset.theme = state.theme;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, events: state.events.filter((event) => !event.fromApi) }));
   }, [state, hydrated]);
 
   const stateRef = useRef(state);
@@ -522,7 +543,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (event: EventItem) => {
       const s = state.session;
       if (!s || s.role !== "host") return false;
-      return event.creatorId === s.id || event.creatorEmail.toLowerCase() === s.email.trim().toLowerCase();
+      return event.creatorId === s.id || (!event.fromApi && event.creatorEmail.toLowerCase() === s.email.trim().toLowerCase());
     },
     [state.session],
   );
@@ -530,8 +551,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refreshEventManagement = useCallback(
     async (eventId: string) => {
       if (!apiOnline) return;
-      const target = stateRef.current.events.find((e) => e.id === eventId);
-      if (!target || !target.fromApi) return;
       try {
         const [staffRows, invRows] = await Promise.all([listApiStaff(eventId), listApiInvitations(eventId)]);
         setState((s) => ({
@@ -669,56 +688,70 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return { eventId: accepted.eventId, gate: accepted.gate };
   }, []);
 
-  const updateEventVisibility = useCallback(
-    async (eventId: string, visibility: EventVisibility) => {
-      const target = stateRef.current.events.find((e) => e.id === eventId);
-      if (apiOnline && target?.fromApi) {
-        await patchApiEvent(eventId, { visibility });
-      }
-      setState((s) => ({
-        ...s,
-        events: s.events.map((e) => (e.id === eventId ? { ...e, visibility } : e)),
-      }));
-    },
-    [apiOnline],
-  );
-
-  const addEvent = useCallback(
-    async (e: EventItem): Promise<EventItem> => {
-      if (apiOnline && stateRef.current.session) {
-        const created = await createApiEvent({
-          title: e.title,
-          description: e.description,
-          venue: e.venue,
-          city: e.city,
-          category: e.category,
-          startsAt: e.startsAt ?? "2027-01-16T19:30:00+05:30",
-          endsAt: e.endsAt ?? "2027-01-16T23:00:00+05:30",
-          timeZone: "Asia/Colombo",
-          resaleCapBps: e.rules.capPct * 100,
-          royaltyBps: e.rules.royaltyPct * 100,
-          tiers: e.tiers.map((t) => ({
-            name: t.name,
-            priceLovelace: Math.round((t.priceLkr / LKR_PER_ADA) * LOVELACE_PER_ADA),
-            supply: t.supply,
-            studentOnly: !!t.studentOnly,
-          })),
-        });
-        const mapped = mapBackendEvent(created, {
-          id: stateRef.current.session.id,
-          name: stateRef.current.session.name,
-          email: stateRef.current.session.email,
-        });
-        patch((s) => ({ events: [mapped, ...s.events] }));
-        return mapped;
-      }
-      patch((s) => ({ events: [...s.events, e] }));
-      return e;
-    },
-    [apiOnline, patch],
-  );
-
   const backendAccountId = studentAccountId === state.session?.id ? studentAccountId : null;
+
+  const requireOrganizer = useCallback((eventId?: string) => {
+    const { session, events } = stateRef.current;
+    if (!apiOnline || session?.role !== "host" || session.id !== backendAccountId) {
+      throw new Error("Sign in as an organizer with the event service online to save changes.");
+    }
+    if (eventId && !events.some((e) => e.fromApi && e.id === eventId && e.creatorId === session.id)) {
+      throw new Error("Only the owner can manage this event.");
+    }
+    return session;
+  }, [apiOnline, backendAccountId]);
+
+  const applyEvent = useCallback((saved: BackendEvent) => {
+    patch((s) => ({
+      events: s.events.map((event) => {
+        if (event.id !== saved.id) return event;
+        const updated = mapBackendEvent(saved, {
+          id: event.creatorId, name: event.creatorName, email: event.creatorEmail,
+        });
+        return {
+          ...event, ...updated, staff: event.staff, invitations: event.invitations, resale: event.resale,
+          checkedIn: event.checkedIn, royaltiesLkr: event.royaltiesLkr,
+          tiers: updated.tiers.map((tier) => ({
+            ...tier, sold: event.tiers.find((previous) => previous.id === tier.id)?.sold ?? 0,
+          })),
+        };
+      }),
+    }));
+  }, [patch]);
+
+  const refreshEvent = useCallback(async (eventId: string) => {
+    requireOrganizer(eventId);
+    applyEvent(await getApiEvent(eventId));
+  }, [applyEvent, requireOrganizer]);
+
+  const updateEvent = useCallback(async (eventId: string, changes: EventFields | { visibility: EventVisibility }) => {
+    requireOrganizer(eventId);
+    applyEvent(await patchApiEvent(eventId, changes));
+  }, [applyEvent, requireOrganizer]);
+
+  const deleteDraft = useCallback(async (eventId: string) => {
+    requireOrganizer(eventId);
+    await deleteApiDraft(eventId);
+    patch((s) => ({ events: s.events.filter((event) => event.id !== eventId) }));
+  }, [patch, requireOrganizer]);
+
+  const addEvent = useCallback(async (fields: EventFields, visibility: EventVisibility) => {
+    const owner = requireOrganizer();
+    let created = await createApiEvent(fields);
+    let publishError: string | undefined;
+    // POST always creates a draft. Never retry POST if only the listing request fails.
+    if (visibility === "listed") {
+      try {
+        created = await patchApiEvent(created.id, { visibility });
+      } catch (error) {
+        publishError = error instanceof Error ? error.message : "Listing failed.";
+      }
+    }
+    const mapped = mapBackendEvent(created, owner);
+    patch((s) => ({ events: [mapped, ...s.events] }));
+    return { id: created.id, publishError };
+  }, [patch, requireOrganizer]);
+
   const studentAccountAvailable = apiOnline && !!backendAccountId;
   const value = useMemo<Store>(
     () => ({
@@ -727,6 +760,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ? state.passes.filter((pass) => pass.chainTicket?.extra.authorizedHolderPkh === state.wallet?.pkh) : [],
       role: state.session?.role ?? "attendee",
       hydrated,
+      eventsLoading,
+      eventsError,
       apiOnline,
       cardanoConfig,
       backendAccountId,
@@ -770,7 +805,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeEventStaff,
       revokeInvitation,
       acceptStaffInvitation,
-      updateEventVisibility,
+      updateEvent,
+      refreshEvent,
+      deleteDraft,
       addEvent,
       resetDemo: () => {
         bindStudentAccount(null);
@@ -782,6 +819,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [
       state,
       hydrated,
+      eventsLoading,
+      eventsError,
       apiOnline,
       cardanoConfig,
       walletModalOpen,
@@ -807,7 +846,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeEventStaff,
       revokeInvitation,
       acceptStaffInvitation,
-      updateEventVisibility,
+      updateEvent,
+      refreshEvent,
+      deleteDraft,
       addEvent,
     ],
   );

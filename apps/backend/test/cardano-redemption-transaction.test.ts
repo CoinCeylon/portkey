@@ -153,7 +153,12 @@ test('migration 012 preserves a version 11 registry database and creates an empt
   const f = await gateQrFixture(t, { persistent: true });
   const path = f.app.db.prepare("SELECT file FROM pragma_database_list WHERE name = 'main'").get()?.file;
   assert.ok(typeof path === 'string');
-  f.app.db.exec('DROP TABLE cardano_redemption_transactions; DELETE FROM schema_migrations WHERE version = 12');
+  f.app.db.exec(`
+    ALTER TABLE events DROP COLUMN poster;
+    ALTER TABLE events DROP COLUMN doors_note;
+    DROP TABLE cardano_redemption_transactions;
+    DELETE FROM schema_migrations WHERE version >= 12;
+  `);
   await f.close();
   const db = openDatabase(path);
   try {

@@ -189,6 +189,13 @@ test('concurrent requests on separate connections freeze settings and submit one
   try {
     await Promise.race([entered.ready, first.then(() => assert.fail('preparation was not reached'))]);
     assert.equal(f.row(peer)?.state, 'preparing');
+    const path = `/events/${f.event.id}`;
+    const status = await f.app.request<{ settingsFrozen: boolean; chainStatus: string }>('GET', path, f.owner);
+    assert.equal(status.data.chainStatus, 'unregistered');
+    assert.equal(status.data.settingsFrozen, true);
+    assert.equal((await f.app.request('PATCH', path, f.owner, { visibility: 'draft' })).status, 200);
+    assert.equal((await f.app.request('PATCH', path, f.owner, { poster: '/posters/mora.jpg' })).data.error?.code, 'EVENT_SETTINGS_FROZEN');
+    assert.equal((await f.app.request('DELETE', path, f.owner)).data.error?.code, 'EVENT_SETTINGS_FROZEN');
     assert.equal((await f.submit(f.worker(peer))).state, 'submitted');
     const patch = await f.app.request('PATCH', `/events/${f.event.id}`, f.owner, { royaltyBps: 100 });
     assert.equal(patch.data.error?.code, 'EVENT_SETTINGS_FROZEN');

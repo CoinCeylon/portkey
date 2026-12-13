@@ -1,0 +1,2 @@
+ALTER TABLE events ADD COLUMN poster TEXT;
+ALTER TABLE events ADD COLUMN doors_note TEXT NOT NULL DEFAULT '';

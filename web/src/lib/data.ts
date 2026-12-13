@@ -73,6 +73,8 @@ export type EventItem = {
   title: string;
   shortTitle: string;
   dateLabel: string;
+  timeZone?: string;
+  settingsFrozen?: boolean;
   startsAt?: string;
   endsAt?: string;
   venue: string;

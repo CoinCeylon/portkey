@@ -21,7 +21,7 @@ const hostEmail = 'host@example.test';
 
 type Account = { id: string; email: string; portals: { consumer: boolean; organiser: boolean; scanner: boolean } };
 type Session = { account: Account; csrfToken: string; cookie: string };
-type EventRecord = { id: string; visibility: string; chainStatus: string; studentClaimLimit: number; startsAt: string;
+type EventRecord = { settingsFrozen: boolean; poster: string; doorsNote: string; id: string; visibility: string; chainStatus: string; studentClaimLimit: number; startsAt: string;
   title: string; tiers: { id: string; name: string; priceLovelace: number }[] };
 
 const eventInput = {
@@ -226,6 +226,8 @@ test('organisers own drafts, can list them locally and can edit and delete draft
   assert.match(draft.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.equal(draft.visibility, 'draft');
   assert.equal(draft.chainStatus, 'unregistered');
+  assert.equal(draft.settingsFrozen, false);
+  assert.equal(draft.poster, '/posters/kelaniya.jpg');
   assert.equal(draft.studentClaimLimit, 1);
   assert.equal(draft.startsAt, '2026-12-19T13:30:00.000Z');
   assert.equal(draft.tiers[0].priceLovelace, 7_500_000);
@@ -233,11 +235,19 @@ test('organisers own drafts, can list them locally and can edit and delete draft
   assert.equal((await api.request<{ events: EventRecord[] }>('/events?scope=owned', { session })).data.events.length, 1);
   const edited = await api.request<EventRecord>(`/events/${draft.id}`, {
     method: 'PATCH', session, body: { visibility: 'listed', title: 'Updated',
-      tiers: [{ ...eventInput.tiers[0], id: draft.tiers[0].id, supply: 10 }] },
+      poster: '/posters/mora.jpg', doorsNote: 'Doors open at 6pm',
+      tiers: [{ ...eventInput.tiers[0], id: draft.tiers[0].id, supply: 10 },
+        { ...eventInput.tiers[0], name: 'Guest', studentOnly: false }] },
   });
   assert.equal(edited.status, 200);
   assert.equal(edited.data.tiers[0].id, draft.tiers[0].id);
   assert.equal(edited.data.chainStatus, 'unregistered');
+  assert.notEqual(edited.data.tiers[1].id, draft.tiers[0].id);
+  const saved = (await api.request<EventRecord>(`/events/${draft.id}`)).data;
+  assert.equal(saved.id, draft.id);
+  assert.equal(saved.poster, '/posters/mora.jpg');
+  assert.equal(saved.doorsNote, 'Doors open at 6pm');
+  assert.deepEqual(saved.tiers, edited.data.tiers);
   assert.equal((await api.request<{ events: EventRecord[] }>('/events')).data.events[0].title, 'Updated');
   assert.equal((await api.request(`/events/${draft.id}`, { method: 'DELETE', session })).status, 409);
   assert.equal((await api.request(`/events/${draft.id}`, { method: 'PATCH', session, body: { visibility: 'draft' } })).status, 200);
@@ -372,6 +382,9 @@ test('invalid dates, prices, supplies, policy flags and tier configurations are 
     { studentClaimLimit: 2 },
     { chainStatus: 'confirmed' },
     { ownerId: owner.account.id },
+    { poster: 'https://example.test/image' },
+    { doorsNote: 'x'.repeat(301) },
+    { settingsFrozen: false },
   ];
   for (const fields of invalid) {
     assert.equal((await api.request('/events', { method: 'POST', session: owner, body: { ...eventInput, ...fields } })).status, 400);
@@ -444,7 +457,7 @@ test('SQLite applies migrations once, persists accounts and events, and enforces
 
     const reopened = openDatabase(file);
     try {
-      assert.deepEqual(reopened.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      assert.deepEqual(reopened.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
       assert.equal(reopened.prepare('SELECT email FROM users WHERE id = ?').get(owner.account.id)?.email, hostEmail);
       assert.equal(reopened.prepare('SELECT owner_id FROM events WHERE id = ?').get(event.id)?.owner_id, owner.account.id);
       assert.ok(reopened.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'event_staff_user_role'").get());

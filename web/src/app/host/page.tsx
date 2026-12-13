@@ -7,7 +7,7 @@ import { Badge, EmptyState, MicroLabel, Price, SelectMenu, cx } from "@/componen
 import { useStore } from "@/lib/store";
 
 export default function HostPage() {
-  const { session, events, canManageEvent, hydrated } = useStore();
+  const { session, events, canManageEvent, hydrated, eventsLoading, eventsError } = useStore();
   const [scope, setScope] = useState<string>("all");
 
   const myEvents = useMemo(() => events.filter((e) => canManageEvent(e)), [events, canManageEvent]);
@@ -31,7 +31,7 @@ export default function HostPage() {
     return { sold, supply, revenueLkr, checkedIn, royaltiesLkr };
   }, [scopedEvents]);
 
-  if (!hydrated) {
+  if (!hydrated || eventsLoading) {
     return (
       <div className="mx-auto w-full max-w-[1168px] px-4 py-10 md:px-6">
         <div className="h-10 w-48 rounded-control bg-surface" />
@@ -62,6 +62,7 @@ export default function HostPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 pt-6 md:px-6 md:pt-10">
+      {eventsError && <p role="alert" className="type-body mb-4 text-status-red">{eventsError}</p>}
       {/* Header */}
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>

@@ -25,16 +25,16 @@ export function EventDetailSkeleton() {
 
 export function EventDetail() {
   const { id } = useParams<{ id: string }>();
-  const { getEvent, hydrated } = useStore();
+  const { getEvent, hydrated, eventsLoading, eventsError } = useStore();
   const event = getEvent(id);
 
   if (!event) {
-    if (!hydrated) return <EventDetailSkeleton />;
+    if (!hydrated || eventsLoading) return <EventDetailSkeleton />;
     return (
       <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
         <EmptyState
-          title="Event not found"
-          body="It may have been removed by the host."
+          title={eventsError ? "Event unavailable" : "Event not found"}
+          body={eventsError ?? "It may have been removed by the host."}
           action={
             <Link href="/" className="type-button text-accent-blue hover:underline">
               Back to events
