@@ -5,15 +5,21 @@ const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const unsigned = z.int().nonnegative();
 const quantity = z.string().regex(/^[1-9][0-9]{0,19}$/);
 const pointSchema = z.object({ height: unsigned, hash, time: unsigned });
-const outputSchema = z.object({
+const utxoSchema = z.object({
   address: z.string().min(1).max(200),
-  tx_hash: hash,
   output_index: unsigned,
   amount: z.array(z.object({ unit: z.string().regex(/^(?:lovelace|[0-9a-f]{56}(?:[0-9a-f]{2}){0,32})$/), quantity })).min(1),
-  block: hash,
-  block_height: unsigned,
-  block_time: unsigned,
   inline_datum: z.string().max(32_768).regex(/^(?:[0-9a-f]{2})+$/).nullable(),
+});
+const outputSchema = utxoSchema.extend({ tx_hash: hash, block: hash, block_height: unsigned, block_time: unsigned });
+const transactionSchema = z.object({
+  hash, block: hash, block_height: unsigned, block_time: unsigned,
+  valid_contract: z.boolean(), asset_mint_or_burn_count: unsigned,
+});
+const effectsSchema = z.object({
+  hash,
+  inputs: z.array(utxoSchema.extend({ tx_hash: hash, collateral: z.boolean(), reference: z.boolean().optional() })).min(1),
+  outputs: z.array(utxoSchema.extend({ collateral: z.boolean() })),
 });
 const missingSchema = z.object({ status_code: z.literal(404), error: z.literal('Not Found'), message: z.string() });
 export type CardanoChainPoint = z.infer<typeof pointSchema>;
@@ -27,7 +33,16 @@ export interface CardanoEvidenceReader {
   assetExists(unit: string, signal: AbortSignal): Promise<boolean>;
 }
 
-export function createBlockfrostEvidence(projectId: string, request = fetch): CardanoEvidenceReader {
+export type CardanoTransactionEffects = z.infer<typeof effectsSchema>;
+export type CardanoTransactionInfo = z.infer<typeof transactionSchema>;
+
+export interface CardanoRedemptionEvidenceReader extends CardanoEvidenceReader {
+  transaction(transactionId: string, signal: AbortSignal): Promise<CardanoTransactionInfo | null>;
+  transactionEffects(transactionId: string, signal: AbortSignal): Promise<CardanoTransactionEffects>;
+  broadcast(signedTx: string, signal: AbortSignal): Promise<string>;
+}
+
+export function createBlockfrostEvidence(projectId: string, request = fetch): CardanoRedemptionEvidenceReader {
   requireApprovedPreprodProvider(projectId, null);
 
   async function get(path: string, signal: AbortSignal, allowMissing = false): Promise<unknown> {
@@ -47,6 +62,25 @@ export function createBlockfrostEvidence(projectId: string, request = fetch): Ca
     async assetUtxos(unit, signal) {
       const response = await get(`assets/${unit}/utxos?count=2&page=1`, signal, true);
       return response === undefined ? [] : z.array(outputSchema).max(2).parse(response);
+    },
+    async transaction(transactionId, signal) {
+      const id = hash.parse(transactionId);
+      const response = await get(`txs/${id}`, signal, true);
+      return response === undefined ? null : transactionSchema.extend({ hash: z.literal(id) }).parse(response);
+    },
+    async transactionEffects(transactionId, signal) {
+      const id = hash.parse(transactionId);
+      return effectsSchema.extend({ hash: z.literal(id) }).parse(await get(`txs/${id}/utxos`, signal));
+    },
+    async broadcast(signedTx, signal) {
+      if (!/^(?:[0-9a-f]{2}){1,16384}$/.test(signedTx)) throw new Error('Invalid signed Cardano CBOR');
+      signal.throwIfAborted();
+      const response = await request(`${BLOCKFROST_PREPROD_URL}/tx/submit`, {
+        method: 'POST', headers: { project_id: projectId, 'Content-Type': 'application/cbor', Accept: 'application/json' },
+        redirect: 'error', body: Uint8Array.from(Buffer.from(signedTx, 'hex')), signal,
+      });
+      if (response.status !== 200) throw new Error('Cardano submission result is unavailable');
+      return hash.parse(await response.json());
     },
     async assetExists(unit, signal) {
       const response = await get(`assets/${unit}`, signal, true);
@@ -83,7 +117,7 @@ export async function readStableCardano<T>(reader: CardanoEvidenceReader, signal
   throw new Error('Cardano tip changed during read');
 }
 
-export async function requireCanonicalOutput(reader: CardanoEvidenceReader, output: CardanoAssetOutput,
+export async function requireCanonicalOutput(reader: CardanoEvidenceReader, output: Pick<CardanoAssetOutput, 'block_height' | 'block' | 'block_time'>,
   tip: CardanoChainPoint, signal: AbortSignal) {
   if (output.block_height > tip.height || output.block_time > tip.time) throw new Error('Cardano output is ahead of the indexed tip');
   const block = output.block_height === tip.height ? tip : await reader.blockAt(output.block_height, signal);

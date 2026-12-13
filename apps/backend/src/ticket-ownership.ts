@@ -54,7 +54,7 @@ export function requireOwnershipAtLeast(point: CardanoOwnershipPoint, floor: Pic
 }
 
 /** Covers the caller's wait even when an adapter fails to honor its abort signal. */
-export async function withCardanoDeadline<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function withCardanoDeadline<T>(run: (signal: AbortSignal) => Promise<T>, timeoutMs = CARDANO_READ_DEADLINE_MS): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -62,7 +62,7 @@ export async function withCardanoDeadline<T>(run: (signal: AbortSignal) => Promi
       timer = setTimeout(() => {
         reject(ownershipUnavailable());
         controller.abort();
-      }, CARDANO_READ_DEADLINE_MS);
+      }, timeoutMs);
     });
     return await Promise.race([deadline, run(controller.signal)]);
   } finally {

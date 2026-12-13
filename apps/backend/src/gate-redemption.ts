@@ -15,16 +15,17 @@ const pollMs = 5_000;
 const leaseTokens = new WeakMap<AbortSignal, string>();
 export const redemptionLeaseToken = (signal: AbortSignal) => leaseTokens.get(signal);
 
-function underLease<T>(job: Job, operation: (signal: AbortSignal) => Promise<T>) {
+function underLease<T>(job: Job, operation: (signal: AbortSignal) => Promise<T>, timeoutMs?: number) {
   return withCardanoDeadline((signal) => {
     leaseTokens.set(signal, job.lease);
     return operation(signal);
-  });
+  }, timeoutMs);
 }
 
 export interface GateRedemptionOptions {
   route: TicketRoute;
   minimumConfirmations: number;
+  preparationTimeoutMs?: number;
   provider: TicketRedemptionProvider;
 }
 
@@ -67,7 +68,11 @@ export function createGateRedemption(db: DatabaseSync, options?: GateRedemptionO
     return { async processOne() { return false; } };
   }
   const { destinationGenesisHash, policyId } = route.data;
-  const { provider, minimumConfirmations } = options;
+  const { provider, minimumConfirmations, preparationTimeoutMs } = options;
+  if (preparationTimeoutMs !== undefined && (!Number.isSafeInteger(preparationTimeoutMs) ||
+      preparationTimeoutMs < 1 || preparationTimeoutMs > 15_000)) {
+    return { async processOne() { return false; } };
+  }
   const due = db.prepare(`
     SELECT c.*, r.attempt_id, r.prepared_tx_id, r.submission_ref, r.valid_until, r.prepared_after_height,
       r.submission_started_at, r.observed_height, r.observed_hash, r.observed_at
@@ -230,7 +235,7 @@ export function createGateRedemption(db: DatabaseSync, options?: GateRedemptionO
       return finish(job, { state: 'redemption_failed', failure: reading.state === 'ineligible' ? 'ticket_ineligible' : 'owner_changed', observation });
     }
     if (!windowOpen(job, now())) return finish(job, { state: 'redemption_failed', failure: 'admission_closed', observation });
-    const preparation = await underLease(job, (signal) => provider.prepare(structuredClone(job.binding), { ...observation }, signal))
+    const preparation = await underLease(job, (signal) => provider.prepare(structuredClone(job.binding), { ...observation }, signal), preparationTimeoutMs)
       .catch(() => undefined);
     if (preparation === undefined) return defer(job, 'provider_unavailable');
     const parsed = redemptionPreparationSchema.safeParse(preparation);
