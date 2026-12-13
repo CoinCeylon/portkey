@@ -10,9 +10,7 @@ import { createPortkeyIssuer, readConfirmedPortkey } from './portkey.ts';
 const exclusive = { flag: 'wx', mode: 0o600, flush: true };
 const hex32 = /^[a-f0-9]{64}$/;
 
-async function main() {
-  const [action, ...extra] = process.argv.slice(2);
-  const env = process.env;
+export async function runDemo([action, ...extra]: string[], env: NodeJS.ProcessEnv) {
   const secret = env.PORTKEY_MIDNIGHT_ISSUER_SECRET_HEX;
   const address = env.PORTKEY_MIDNIGHT_CONTRACT_ADDRESS;
   const genesis = env.PORTKEY_RELAY_SOURCE_GENESIS_HASH;
@@ -69,7 +67,7 @@ async function main() {
   }
 }
 
-main().catch(() => {
+if (process.argv[1] === import.meta.filename) await runDemo(process.argv.slice(2), process.env).catch(() => {
   console.error('Demo deployment or verification failed. Check the source and private configuration. If maintenance.key exists, reconcile the deployment before any retry.');
   process.exitCode = 1;
 });
