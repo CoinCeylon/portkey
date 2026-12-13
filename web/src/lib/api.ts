@@ -307,6 +307,7 @@ import type {
   EventRegistryData,
 } from "@shared/cardano.ts";
 import type { SignedPurchaseAuthorizationV1 } from "@shared/purchase-permit.ts";
+import type { GateSessionInfo } from "@shared/gate-session.ts";
 import type { CardanoDataSignature, CardanoWalletChallenge } from "@shared/wallet-signature.ts";
 
 export type StudentCredentialStatus = {
@@ -440,6 +441,36 @@ export function authorizePurchaseApi(
 
 export function recoverPurchaseApi(eventId: string, tierId: string, permitId: string, signal?: AbortSignal) {
   return purchaseRequest<AuthorizedPurchase>(`/events/${eventId}/tiers/${tierId}/purchase-authorizations/${permitId}`, { signal });
+}
+
+function gateSessionPath(eventId: string) {
+  return `/events/${encodeURIComponent(eventId)}/gate-sessions`;
+}
+
+export function requestGateSessionChallengeApi(
+  eventId: string, input: { policyId: string; assetNameHex: string; addressHex: string; temporaryPublicKey: string }, signal?: AbortSignal,
+) {
+  return apiFetch<CardanoWalletChallenge>(`${gateSessionPath(eventId)}/challenge`, {
+    method: "POST", body: JSON.stringify(input), signal, cache: "no-store",
+  });
+}
+
+export async function activateGateSessionApi(
+  eventId: string, input: { challengeId: string } & CardanoDataSignature, signal?: AbortSignal,
+) {
+  const reply = await apiRequest<GateSessionInfo>(gateSessionPath(eventId), {
+    method: "POST", body: JSON.stringify(input), signal, cache: "no-store",
+  });
+  if (reply.status !== 201) throw new Error("The backend did not activate the gate session.");
+  return reply.data;
+}
+
+export function getGateSessionApi(eventId: string, gateSessionId: string, signal?: AbortSignal) {
+  return apiFetch<GateSessionInfo>(`${gateSessionPath(eventId)}/${encodeURIComponent(gateSessionId)}`, { signal, cache: "no-store" });
+}
+
+export function revokeGateSessionApi(eventId: string, gateSessionId: string, signal?: AbortSignal) {
+  return apiFetch<void>(`${gateSessionPath(eventId)}/${encodeURIComponent(gateSessionId)}`, { method: "DELETE", signal });
 }
 
 export async function getCardanoConfigApi(): Promise<CardanoPublicConfig | null> {

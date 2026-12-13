@@ -1,129 +1,143 @@
 // Copyright 2026 CoinCeylon / Portkey Contributors
 // SPDX-License-Identifier: Apache-2.0
-"use client";
 
-import { ed25519 } from "@noble/curves/ed25519.js";
-import { bytesToHex, hexToBytes } from "@sdk/cardano/datum.ts";
-import type { GateDelegationV1, GateQrEnvelopeV1 } from "@shared/cardano.ts";
-import { signCip8Data, type ConnectedCardanoWallet } from "./wallet";
+import { CIP68_USER_PREFIX } from "../../../../packages/sdk/cardano/blueprint.ts";
+import { signGateQr } from "../../../../packages/sdk/gate-qr.ts";
+import type { CardanoPublicConfig } from "../../../../packages/shared-types/cardano.ts";
+import type { CardanoTicketIdentity, GateSessionInfo } from "../../../../packages/shared-types/gate-session.ts";
+import type { Pass } from "../data.ts";
+import { activateGateSessionApi, getGateSessionApi, requestGateSessionChallengeApi } from "../api.ts";
+import { extractPkhFromAddressHex, type Cip30RawApi, type ConnectedCardanoWallet } from "./wallet.ts";
 
-const UTF8 = new TextEncoder();
-const SESSION_PREFIX = "portkey.gate.session.v1:";
-const DELEGATION_TTL_MS = 15 * 60 * 1000;
+const identifier = /^[0-9a-f]{64}$/;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const legacyPrefix = "portkey.gate.session.v1:";
 
-export interface ActiveGateSession {
-  gatePrivKeyHex: string;
-  delegation: GateDelegationV1;
-  isLiveCip8: boolean;
+type GateWallet = Pick<Cip30RawApi, "getChangeAddress" | "getNetworkId" | "signData">;
+type GateSessionBinding = { ticket: CardanoTicketIdentity; eventId: string; tierId: string; temporaryPublicKey: string };
+
+export type ActiveGateSession = {
+  info: GateSessionInfo;
+  privateKey: CryptoKey;
+  wallet: GateWallet;
+  addressHex: string;
+};
+
+export function clearLegacyGateKeys(storage: Pick<Storage, "key" | "length" | "removeItem">) {
+  for (let index = storage.length - 1; index >= 0; index--) {
+    const key = storage.key(index);
+    if (key?.startsWith(legacyPrefix)) storage.removeItem(key);
+  }
 }
 
-function delegationStorageKey(assetId: string): string {
-  return `${SESSION_PREFIX}${assetId.toLowerCase()}`;
+export function admissionTicket(pass: Pass, config: CardanoPublicConfig, wallet: ConnectedCardanoWallet) {
+  const { policyId, destinationGenesisHash } = config;
+  const addressPkh = extractPkhFromAddressHex(wallet.addressHex);
+  if (!wallet.isLive || wallet.wrongNetwork || wallet.networkId !== 0 || !addressPkh || addressPkh !== wallet.pkh) {
+    throw new Error("Connect the ticket holder’s Cardano Preprod wallet.");
+  }
+  if (!config.enabled || config.network !== "preprod" || config.networkId !== 0 || !policyId ||
+      !/^[0-9a-f]{56}$/.test(policyId) || !identifier.test(destinationGenesisHash) ||
+      /^0+$/.test(policyId) || /^0+$/.test(destinationGenesisHash)) {
+    throw new Error("The Cardano gate service is unavailable.");
+  }
+  const chainTicket = pass.chainTicket;
+  if (!chainTicket?.extra || chainTicket.version !== 1 || pass.status !== "active" || chainTicket.extra.status !== "active" ||
+      !pass.assetId || !/^[0-9a-f]{56}$/.test(pass.assetId) || !uuid.test(pass.eventId) || !uuid.test(pass.tierId) ||
+      chainTicket.extra.eventId !== pass.eventId || chainTicket.extra.tierId !== pass.tierId ||
+      chainTicket.extra.authorizedHolderPkh !== addressPkh || !pass.refUtxoTxHash || !identifier.test(pass.refUtxoTxHash) ||
+      !Number.isSafeInteger(pass.refUtxoIndex) || (pass.refUtxoIndex ?? -1) < 0) {
+    throw new Error("Only an active on-chain ticket held by this wallet can open a gate session.");
+  }
+  return { destinationGenesisHash, policyId, assetNameHex: CIP68_USER_PREFIX + pass.assetId };
 }
 
-export function encodeGateDelegationPayload(
-  delegation: Pick<GateDelegationV1, "domain" | "assetId" | "eventId" | "gatePubKey" | "validUntil" | "walletAddressHex">,
-): Uint8Array {
-  return UTF8.encode(
-    JSON.stringify({
-      domain: delegation.domain,
-      assetId: delegation.assetId.toLowerCase(),
-      eventId: delegation.eventId.toLowerCase(),
-      gatePubKey: delegation.gatePubKey.toLowerCase(),
-      validUntil: delegation.validUntil,
-      walletAddressHex: delegation.walletAddressHex.toLowerCase(),
-    }),
-  );
+function verifySession(info: GateSessionInfo, expected: GateSessionBinding, now: number) {
+  if (!info || typeof info.gateSessionId !== "string" || !identifier.test(info.gateSessionId) ||
+      info.ticket?.destinationGenesisHash !== expected.ticket.destinationGenesisHash ||
+      info.ticket?.policyId !== expected.ticket.policyId || info.ticket?.assetNameHex !== expected.ticket.assetNameHex ||
+      info.eventId !== expected.eventId || info.tierId !== expected.tierId || info.temporaryPublicKey !== expected.temporaryPublicKey ||
+      !Number.isSafeInteger(info.createdAtUnixMs) || !Number.isSafeInteger(info.expiresAtUnixMs) ||
+      info.createdAtUnixMs <= 0 || info.createdAtUnixMs >= info.expiresAtUnixMs) {
+    throw new Error("The gate session does not match this ticket and temporary key.");
+  }
+  if (info.state === "expired" || info.expiresAtUnixMs <= now) throw new Error("The gate session expired. Activate a new QR.");
+  if (info.state === "revoked") throw new Error("The gate session was revoked. Activate a new QR.");
+  if (info.state !== "active") throw new Error("The backend invalidated the gate session.");
+  if (info.createdAtUnixMs > now) throw new Error("Check your device clock and activate a new gate session.");
+  return info;
 }
 
-export function loadCachedGateSession(assetId: string): ActiveGateSession | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.sessionStorage.getItem(delegationStorageKey(assetId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as ActiveGateSession;
-    if (!parsed?.delegation?.validUntil || Date.now() > parsed.delegation.validUntil - 5_000) {
-      window.sessionStorage.removeItem(delegationStorageKey(assetId));
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
+async function checkWallet(wallet: GateWallet, addressHex: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const [network, address] = await Promise.all([wallet.getNetworkId(), wallet.getChangeAddress()]);
+  signal.throwIfAborted();
+  if (network !== 0 || address.toLowerCase() !== addressHex) {
+    throw new Error("Your wallet account or network changed. Reconnect the ticket holder’s wallet.");
   }
 }
 
 export async function activateGateSession(params: {
-  assetId: string;
-  eventId: string;
-  wallet: ConnectedCardanoWallet | null;
+  pass: Pass; config: CardanoPublicConfig; connected: ConnectedCardanoWallet;
+  openWallet: () => Promise<GateWallet>; signal: AbortSignal; now?: () => number;
 }): Promise<ActiveGateSession> {
-  const assetId = params.assetId.toLowerCase();
-  const cached = loadCachedGateSession(assetId);
-  if (cached && (!params.wallet?.isLive || cached.isLiveCip8)) {
-    return cached;
+  const { pass, config, connected, openWallet, signal, now = Date.now } = params;
+  const ticket = admissionTicket(pass, config, connected);
+  const addressHex = connected.addressHex.toLowerCase();
+  let pair: CryptoKeyPair;
+  let temporaryPublicKey: string;
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle || globalThis.isSecureContext === false) throw new Error("Web Crypto is unavailable");
+    pair = await subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    if (pair.privateKey.extractable) throw new Error("The temporary key is extractable");
+    const bytes = await subtle.exportKey("raw", pair.publicKey);
+    temporaryPublicKey = Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  } catch {
+    throw new Error("Use a current browser with Ed25519 Web Crypto over HTTPS or localhost to activate a gate QR.");
   }
+  signal.throwIfAborted();
+  const wallet = await openWallet();
+  await checkWallet(wallet, addressHex, signal);
 
-  const privKey = ed25519.utils.randomSecretKey();
-  const pubKey = ed25519.getPublicKey(privKey);
-  const validUntil = Date.now() + DELEGATION_TTL_MS;
-  const walletAddressHex = (params.wallet?.addressHex || `60${"11".repeat(28)}`).toLowerCase();
-
-  const delegationCore = {
-    domain: "portkey:gate-session:v1" as const,
-    assetId,
-    eventId: params.eventId.toLowerCase(),
-    gatePubKey: bytesToHex(pubKey),
-    validUntil,
-    walletAddressHex,
-  };
-
-  let signature = "00".repeat(64);
-  let key = "00".repeat(32);
-  let isLiveCip8 = false;
-
-  if (params.wallet?.isLive) {
-    if (params.wallet.wrongNetwork) {
-      throw new Error("Switch wallet to Cardano Preprod before activating gate QR");
-    }
-    const payload = encodeGateDelegationPayload(delegationCore);
-    const sigRes = await signCip8Data(params.wallet.id, walletAddressHex, payload);
-    signature = sigRes.signature;
-    key = sigRes.key;
-    isLiveCip8 = true;
+  const { eventId, tierId } = pass;
+  const challenge = await requestGateSessionChallengeApi(eventId, {
+    policyId: ticket.policyId, assetNameHex: ticket.assetNameHex, addressHex, temporaryPublicKey,
+  }, signal);
+  if (challenge?.addressHex !== addressHex || !identifier.test(challenge.challengeId) ||
+      typeof challenge.payloadHex !== "string" || !/^(?:[0-9a-f]{2})+$/.test(challenge.payloadHex) ||
+      !Number.isSafeInteger(challenge.expiresAtUnixMs) || challenge.expiresAtUnixMs <= now()) {
+    throw new Error("The wallet challenge is invalid or expired. Activate again.");
   }
-
-  const session: ActiveGateSession = {
-    gatePrivKeyHex: bytesToHex(privKey),
-    delegation: {
-      ...delegationCore,
-      signature,
-      key,
-    },
-    isLiveCip8,
-  };
-
-  if (typeof window !== "undefined") {
-    try {
-      window.sessionStorage.setItem(delegationStorageKey(assetId), JSON.stringify(session));
-    } catch {
-      /* sessionStorage quota ignore */
-    }
+  await checkWallet(wallet, addressHex, signal);
+  const proof = await wallet.signData(challenge.addressHex, challenge.payloadHex);
+  if (!proof || ![proof.signature, proof.key].every((value) =>
+      typeof value === "string" && /^(?:[0-9a-f]{2})+$/i.test(value) && /[1-9a-f]/i.test(value))) {
+    throw new Error("The wallet did not return a CIP-30 signature and public key.");
   }
-  return session;
+  await checkWallet(wallet, addressHex, signal);
+  if (challenge.expiresAtUnixMs <= now()) throw new Error("The wallet challenge expired. Activate again.");
+  const info = await activateGateSessionApi(eventId, { challengeId: challenge.challengeId, signature: proof.signature, key: proof.key }, signal);
+  await checkWallet(wallet, addressHex, signal);
+  verifySession(info, { ticket, eventId, tierId, temporaryPublicKey }, now());
+  return { info, privateKey: pair.privateKey, wallet, addressHex };
 }
 
-export function buildRotatingQrPayload(session: ActiveGateSession, tierId?: string): string {
-  const ts = Date.now();
-  const msg = UTF8.encode(`${session.delegation.assetId}|${ts}`);
-  const sig = ed25519.sign(msg, hexToBytes(session.gatePrivKeyHex));
-  const envelope: GateQrEnvelopeV1 & { tierId?: string } = {
-    v: 1,
-    assetId: session.delegation.assetId,
-    eventId: session.delegation.eventId,
-    ts,
-    sig: bytesToHex(sig),
-    delegation: session.delegation,
-    ...(tierId ? { tierId } : {}),
-  };
-  return JSON.stringify(envelope);
+export async function verifyActiveGateSession(active: ActiveGateSession, signal: AbortSignal, now = Date.now) {
+  const expected = active.info;
+  const [info] = await Promise.all([
+    getGateSessionApi(expected.eventId, expected.gateSessionId, signal),
+    checkWallet(active.wallet, active.addressHex, signal),
+  ]);
+  signal.throwIfAborted();
+  if (info?.gateSessionId !== expected.gateSessionId || info.createdAtUnixMs !== expected.createdAtUnixMs ||
+      info.expiresAtUnixMs !== expected.expiresAtUnixMs) throw new Error("The backend changed the gate session. Activate a new QR.");
+  return verifySession(info, expected, now());
+}
+
+export async function renderGateQr(active: ActiveGateSession, signal: AbortSignal, now = Date.now) {
+  signal.throwIfAborted();
+  const result = await signGateQr(active.info, active.privateKey, now);
+  signal.throwIfAborted();
+  return result && result.expiresAtUnixMs > now() ? result : null;
 }

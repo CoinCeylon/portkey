@@ -38,6 +38,7 @@ import {
   type BackendScannerEvent,
   type StudentCredentialStatus,
 } from "./api";
+import { clearLegacyGateKeys } from "./cardano/gate-session";
 import { confirmedStudentCredential } from "./cardano/student-purchase";
 import { walletPendingPurchases } from "./cardano/live-purchase";
 import {
@@ -97,6 +98,7 @@ type Store = Persisted & {
   role: Role;
   hydrated: boolean;
   apiOnline: boolean;
+  backendAccountId: string | null;
   cardanoConfig: CardanoPublicConfig | null;
   scannerEvents: BackendScannerEvent[];
   walletModalOpen: boolean;
@@ -262,6 +264,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     let cachedAccountId: string | undefined;
+    try { clearLegacyGateKeys(window.sessionStorage); } catch { /* Storage can be unavailable. */ }
     const initialScope = studentScope.current;
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -864,6 +867,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       hydrated,
       apiOnline,
       cardanoConfig,
+      backendAccountId: studentAccountAvailable ? studentAccountId : null,
       scannerEvents,
       walletModalOpen,
       verifyOpen,
@@ -927,6 +931,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       verifyOpen,
       closeVerification,
       studentAccountAvailable,
+      studentAccountId,
       studentCredential,
       refreshStudentCredential,
       bindStudentAccount,

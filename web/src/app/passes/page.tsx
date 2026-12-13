@@ -16,7 +16,8 @@ import { useStore } from "@/lib/store";
 export default function PassesPage() {
   const { passes, session, hydrated, getEvent, keepPass, wallet, apiOnline, cardanoConfig, syncChainState } = useStore();
   const [tab, setTab] = useState<PassStatus>("active");
-  const [qrPass, setQrPass] = useState<Pass | null>(null);
+  const [qrAssetId, setQrAssetId] = useState<string | null>(null);
+  const qrPass = qrAssetId ? passes.find((pass) => pass.assetId === qrAssetId && pass.status === "active") ?? null : null;
   const [resellPass, setResellPass] = useState<Pass | null>(null);
   const [receiptPass, setReceiptPass] = useState<Pass | null>(null);
   const [delistErr, setDelistErr] = useState<string | null>(null);
@@ -139,7 +140,7 @@ export default function PassesPage() {
                   key={p.id}
                   pass={p}
                   event={event}
-                  onShowQr={() => setQrPass(p)}
+                  onShowQr={() => setQrAssetId(p.assetId ?? null)}
                   onResell={() => setResellPass(p)}
                   onKeep={() => {
                     void handleKeep(p);
@@ -152,7 +153,7 @@ export default function PassesPage() {
         )}
       </div>
 
-      <GateQrModal pass={qrPass} event={qrPass ? (getEvent(qrPass.eventId) ?? null) : null} onClose={() => setQrPass(null)} />
+      <GateQrModal pass={qrPass} event={qrPass ? (getEvent(qrPass.eventId) ?? null) : null} onClose={() => setQrAssetId(null)} />
       <ResellModal
         pass={resellPass}
         event={resellPass ? (getEvent(resellPass.eventId) ?? null) : null}
