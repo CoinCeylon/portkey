@@ -109,6 +109,7 @@ export type Pass = {
   assetId?: string;
   refUtxoTxHash?: string;
   refUtxoIndex?: number;
+  refUtxoLovelace?: string;
   chainTicket?: import("@shared/cardano.ts").TicketRefData;
 };
 

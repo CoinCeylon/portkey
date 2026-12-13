@@ -135,7 +135,7 @@ export async function observeTrackedPurchase(
 }
 
 export async function pollTrackedPurchase(
-  purchase: PendingPurchase,
+  purchase: Pick<PendingPurchase, "txHash">,
   read: Parameters<typeof observeTrackedPurchase>[1],
   { attempts = 12, wait = () => new Promise<void>((resolve) => setTimeout(resolve, 3_000)), onObservation }: {
     attempts?: number;

@@ -8,7 +8,7 @@ import {
   CIP68_USER_PREFIX,
   MIN_SCRIPT_LOVELACE,
   PORTKEY_TICKET_COMPILED_CODE,
-} from "@sdk/cardano/blueprint.ts";
+} from "../../../../packages/sdk/cardano/blueprint.ts";
 import {
   SPEND_DELIST_REDEEMER,
   SPEND_RECORD_MINT_REDEEMER,
@@ -20,11 +20,11 @@ import {
   encodeListRedeemer,
   encodeMintTicketRedeemer,
   encodeTicketRefDatum,
-} from "@sdk/cardano/datum.ts";
-import { inlineAssetOutput } from "@sdk/cardano/inline-output.ts";
+} from "../../../../packages/sdk/cardano/datum.ts";
+import { inlineAssetOutput } from "../../../../packages/sdk/cardano/inline-output.ts";
 import type { EventRegistryData, TicketRefData } from "@shared/cardano.ts";
 import type { WalletId } from "../data";
-import { addTicketMint } from "./ticket-mint";
+import { addTicketMint } from "./ticket-mint.ts";
 
 const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
 
@@ -198,6 +198,30 @@ export async function mintPreprodTicketTx(params: {
   return { txHash: submitted.txHash, assetId: names.suffix };
 }
 
+async function submitEscrowChange(
+  wallet: Awaited<ReturnType<typeof prepareWalletTxContext>>["wallet"],
+  unsignedTx: string,
+  submitViaBackend: (txHex: string) => Promise<{ txHash: string }>,
+) {
+  const { resolveTxHash } = await import("@meshsdk/core");
+  const txHash = resolveTxHash(unsignedTx);
+  const signedTx = await wallet.signTx(unsignedTx, false);
+  if (resolveTxHash(signedTx) !== txHash) throw new Error("The wallet changed the transaction body.");
+  let acknowledged: string;
+  try {
+    acknowledged = await wallet.submitTx(signedTx);
+  } catch {
+    // Only the same signed bytes may be retried. Keep the original ID on a lost response.
+    try {
+      acknowledged = (await submitViaBackend(signedTx)).txHash;
+    } catch {
+      throw new Error(`Submission uncertain. Check ${txHash} before retrying.`);
+    }
+  }
+  if (acknowledged !== txHash) throw new Error(`Unexpected transaction ID. Check ${txHash} before retrying.`);
+  return { txHash };
+}
+
 export async function listPreprodTicketTx(params: {
   walletId: WalletId;
   relayerPkh: string;
@@ -205,13 +229,18 @@ export async function listPreprodTicketTx(params: {
   assetId: string;
   refUtxoTxHash: string;
   refUtxoIndex: number;
+  refUtxoLovelace: string;
   ticket: TicketRefData;
   askPriceLovelace: number;
   holderPkh: string;
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string }> {
-  const { MeshTxBuilder } = await import("@meshsdk/core");
-  const { wallet, utxos, collateral, changeAddress } = await prepareWalletTxContext(params.walletId);
+  if (params.ticket.extra.studentOnly) throw new Error("Student ticket resale is temporarily unavailable.");
+  const { getOutputMinLovelace, MeshTxBuilder } = await import("@meshsdk/core");
+  const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
+  if (pkh !== params.holderPkh || pkh !== params.ticket.extra.authorizedHolderPkh) {
+    throw new Error("Reconnect the current ticket holder’s wallet.");
+  }
   const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
     params.relayerPkh,
     params.destinationGenesisHash,
@@ -227,13 +256,15 @@ export async function listPreprodTicketTx(params: {
     },
   };
 
+  const continuing = inlineAssetOutput(scriptAddress, [unit100, unit222], encodeTicketRefDatum(nextDatum),
+    getOutputMinLovelace, BigInt(params.refUtxoLovelace));
   const unsignedTx = await new MeshTxBuilder({ network: "preprod" })
     .spendingPlutusScriptV3()
     .txIn(
       params.refUtxoTxHash,
       params.refUtxoIndex,
       [
-        { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+        { unit: "lovelace", quantity: params.refUtxoLovelace },
         { unit: unit100, quantity: "1" },
       ],
       scriptAddress,
@@ -242,12 +273,8 @@ export async function listPreprodTicketTx(params: {
     .txInScript(scriptCbor)
     .txInInlineDatumPresent()
     .txInRedeemerValue(encodeListRedeemer(params.askPriceLovelace), "JSON")
-    .txOut(scriptAddress, [
-      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
-      { unit: unit100, quantity: "1" },
-      { unit: unit222, quantity: "1" },
-    ])
-    .txOutInlineDatumValue(encodeTicketRefDatum(nextDatum), "JSON")
+    .txOut(scriptAddress, continuing.amount)
+    .txOutInlineDatumValue(continuing.datum.data.content, "JSON")
     .txInCollateral(
       collateral.input.txHash,
       collateral.input.outputIndex,
@@ -256,15 +283,11 @@ export async function listPreprodTicketTx(params: {
     )
     .requiredSignerHash(params.holderPkh.toLowerCase())
     .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
+    .selectUtxosFrom(utxos.filter((utxo) =>
+      utxo.input.txHash !== collateral.input.txHash || utxo.input.outputIndex !== collateral.input.outputIndex))
     .complete();
 
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  try {
-    return { txHash: await wallet.submitTx(signedTx) };
-  } catch {
-    return params.submitViaBackend(signedTx);
-  }
+  return submitEscrowChange(wallet, unsignedTx, params.submitViaBackend);
 }
 
 export async function delistPreprodTicketTx(params: {
@@ -274,12 +297,16 @@ export async function delistPreprodTicketTx(params: {
   assetId: string;
   refUtxoTxHash: string;
   refUtxoIndex: number;
+  refUtxoLovelace: string;
   ticket: TicketRefData;
   holderPkh: string;
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string }> {
-  const { MeshTxBuilder } = await import("@meshsdk/core");
-  const { wallet, utxos, collateral, changeAddress } = await prepareWalletTxContext(params.walletId);
+  const { getOutputMinLovelace, MeshTxBuilder } = await import("@meshsdk/core");
+  const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
+  if (pkh !== params.holderPkh || pkh !== params.ticket.extra.authorizedHolderPkh) {
+    throw new Error("Reconnect the current ticket holder’s wallet.");
+  }
   const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
     params.relayerPkh,
     params.destinationGenesisHash,
@@ -295,13 +322,15 @@ export async function delistPreprodTicketTx(params: {
     },
   };
 
+  const continuing = inlineAssetOutput(scriptAddress, unit100, encodeTicketRefDatum(nextDatum),
+    getOutputMinLovelace, BigInt(params.refUtxoLovelace));
   const unsignedTx = await new MeshTxBuilder({ network: "preprod" })
     .spendingPlutusScriptV3()
     .txIn(
       params.refUtxoTxHash,
       params.refUtxoIndex,
       [
-        { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
+        { unit: "lovelace", quantity: params.refUtxoLovelace },
         { unit: unit100, quantity: "1" },
         { unit: unit222, quantity: "1" },
       ],
@@ -311,11 +340,8 @@ export async function delistPreprodTicketTx(params: {
     .txInScript(scriptCbor)
     .txInInlineDatumPresent()
     .txInRedeemerValue(SPEND_DELIST_REDEEMER, "JSON")
-    .txOut(scriptAddress, [
-      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
-      { unit: unit100, quantity: "1" },
-    ])
-    .txOutInlineDatumValue(encodeTicketRefDatum(nextDatum), "JSON")
+    .txOut(scriptAddress, continuing.amount)
+    .txOutInlineDatumValue(continuing.datum.data.content, "JSON")
     .txOut(changeAddress, [
       { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
       { unit: unit222, quantity: "1" },
@@ -328,15 +354,11 @@ export async function delistPreprodTicketTx(params: {
     )
     .requiredSignerHash(params.holderPkh.toLowerCase())
     .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
+    .selectUtxosFrom(utxos.filter((utxo) =>
+      utxo.input.txHash !== collateral.input.txHash || utxo.input.outputIndex !== collateral.input.outputIndex))
     .complete();
 
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  try {
-    return { txHash: await wallet.submitTx(signedTx) };
-  } catch {
-    return params.submitViaBackend(signedTx);
-  }
+  return submitEscrowChange(wallet, unsignedTx, params.submitViaBackend);
 }
 
 export async function buyPreprodResaleTx(params: {
@@ -357,7 +379,7 @@ export async function buyPreprodResaleTx(params: {
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string }> {
   if (params.ticket.extra.studentOnly) throw new Error("Student ticket resale is temporarily unavailable.");
-  const { MeshTxBuilder, pubKeyAddress, resolveTxHash, serializeAddressObj } = await import("@meshsdk/core");
+  const { getOutputMinLovelace, MeshTxBuilder, pubKeyAddress, resolveTxHash, serializeAddressObj } = await import("@meshsdk/core");
   const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
   if (pkh !== params.buyerPkh) throw new Error("The Cardano wallet account changed. Reopen checkout with the correct wallet.");
   await params.requirePreprodCollateral(collateral.input.txHash);
@@ -386,6 +408,8 @@ export async function buyPreprodResaleTx(params: {
   const sellerBech32 = serializeAddressObj(pubKeyAddress(params.sellerPkh.toLowerCase()), 0);
   const organizerBech32 = serializeAddressObj(pubKeyAddress(params.ticket.extra.organizerPkh.toLowerCase()), 0);
 
+  const continuing = inlineAssetOutput(scriptAddress, unit100, encodeTicketRefDatum(nextDatum),
+    getOutputMinLovelace, BigInt(params.refUtxoLovelace));
   const builder = new MeshTxBuilder({ network: "preprod" })
     .spendingPlutusScriptV3()
     .txIn(
@@ -402,11 +426,8 @@ export async function buyPreprodResaleTx(params: {
     .txInScript(scriptCbor)
     .txInInlineDatumPresent()
     .txInRedeemerValue(encodeBuyResaleRedeemer(params.buyerPkh), "JSON")
-    .txOut(scriptAddress, [
-      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
-      { unit: unit100, quantity: "1" },
-    ])
-    .txOutInlineDatumValue(encodeTicketRefDatum(nextDatum), "JSON")
+    .txOut(scriptAddress, continuing.amount)
+    .txOutInlineDatumValue(continuing.datum.data.content, "JSON")
     .txOut(changeAddress, [
       { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
       { unit: unit222, quantity: "1" },

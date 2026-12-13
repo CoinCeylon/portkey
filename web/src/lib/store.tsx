@@ -125,8 +125,6 @@ type Store = Persisted & {
   revokeInvitation: (eventId: string, invitationId: string) => Promise<void>;
   acceptStaffInvitation: (token: string) => Promise<{ eventId: string; gate: string | null }>;
   updateEventVisibility: (eventId: string, visibility: EventVisibility) => Promise<void>;
-  listPass: (passId: string, priceLkr: number, txHash?: string) => void;
-  keepPass: (passId: string, txHash?: string) => void;
   addEvent: (e: EventItem) => Promise<EventItem>;
   resetDemo: () => void;
 };
@@ -414,6 +412,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           assetId: ct.assetId,
           refUtxoTxHash: ct.refUtxoTxHash,
           refUtxoIndex: ct.refUtxoIndex,
+          refUtxoLovelace: ct.refUtxoLovelace,
           chainTicket: ct.ticket,
         };
       });
@@ -719,52 +718,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [apiOnline, patch],
   );
 
-  const listPass = useCallback((passId: string, priceLkr: number, txHash?: string) => {
-    setState((s) => {
-      const pass = s.passes.find((p) => p.id === passId);
-      if (!pass) return s;
-      return {
-        ...s,
-        passes: s.passes.map((p) =>
-          p.id === passId ? { ...p, status: "listed", listedPriceLkr: priceLkr, ...(txHash ? { txHash } : {}) } : p,
-        ),
-        events: s.events.map((e) =>
-          e.id === pass.eventId
-            ? {
-                ...e,
-                resale: [
-                  ...e.resale,
-                  {
-                    id: pass.assetId ? `chain-${pass.assetId}` : `mine-${passId}`,
-                    tierId: pass.tierId,
-                    tierName: pass.tierName,
-                    priceLkr,
-                    seller: s.wallet?.short ?? "addr_test1q9…8f4a",
-                    mine: true,
-                    ...(pass.assetId ? { assetId: pass.assetId } : {}),
-                  },
-                ],
-              }
-            : e,
-        ),
-      };
-    });
-  }, []);
-
-  const keepPass = useCallback((passId: string, txHash?: string) => {
-    setState((s) => {
-      const target = s.passes.find((p) => p.id === passId);
-      const listingId = target?.assetId ? `chain-${target.assetId}` : `mine-${passId}`;
-      return {
-        ...s,
-        passes: s.passes.map((p) =>
-          p.id === passId ? { ...p, status: "active", listedPriceLkr: undefined, ...(txHash ? { txHash } : {}) } : p,
-        ),
-        events: s.events.map((e) => ({ ...e, resale: e.resale.filter((l) => l.id !== listingId && l.id !== `mine-${passId}`) })),
-      };
-    });
-  }, []);
-
   const backendAccountId = studentAccountId === state.session?.id ? studentAccountId : null;
   const studentAccountAvailable = apiOnline && !!backendAccountId;
   const value = useMemo<Store>(
@@ -818,8 +771,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       revokeInvitation,
       acceptStaffInvitation,
       updateEventVisibility,
-      listPass,
-      keepPass,
       addEvent,
       resetDemo: () => {
         bindStudentAccount(null);
@@ -857,8 +808,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       revokeInvitation,
       acceptStaffInvitation,
       updateEventVisibility,
-      listPass,
-      keepPass,
       addEvent,
     ],
   );

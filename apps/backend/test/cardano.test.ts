@@ -377,7 +377,7 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
           output: {
             address: derived.scriptAddress,
             amount: [
-              { unit: 'lovelace', quantity: '2000000' },
+              { unit: 'lovelace', quantity: '2700000' },
               { unit: `${derived.policyId}${CIP68_REF_PREFIX}${listedSuffix}`, quantity: '1' },
               { unit: `${derived.policyId}${CIP68_USER_PREFIX}${listedSuffix}`, quantity: '1' },
             ],
@@ -554,9 +554,11 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
   // Query live wallet tickets & resale listings
   const ticketsRes = await httpJson(baseUrl, `/cardano/tickets?walletAddress=${encodeURIComponent(walletBech32)}`);
   assert.equal(ticketsRes.status, 200);
-  const tickets = ticketsRes.body.tickets as Array<{ assetId: string; ticket: { extra: { status: string } } }>;
+  const tickets = ticketsRes.body.tickets as Array<{ assetId: string; refUtxoLovelace: string; ticket: { extra: { status: string } } }>;
   assert.equal(tickets.length, 2); // 1 held (222) active + 1 escrow listed belonging to holderPkh
 
+  assert.equal(tickets.find(t => t.assetId === listedSuffix)?.refUtxoLovelace, '2700000');
+  assert.equal(tickets.find(t => t.assetId === assetSuffix)?.refUtxoLovelace, '2000000');
   const resalesRes = await httpJson(baseUrl, `/cardano/resales?eventId=${activeEventId}`);
   assert.equal(resalesRes.status, 200);
   assert.equal((resalesRes.body.listings as unknown[]).length, 1);
