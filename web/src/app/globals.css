@@ -133,35 +133,35 @@ html {
 html[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Deep aquarium cobalt surfaces */
-  --color-canvas: #060d24;
-  --color-surface: #0b173d;
-  --color-elevated: #122459;
+  /* Charcoal surfaces */
+  --color-canvas: #09090b;
+  --color-surface: #141416;
+  --color-elevated: #202023;
 
-  /* Luminous cobalt tank borders */
-  --color-subtle: #1e377a;
-  --color-field: #6482c7;
-  --color-scrim: rgb(2 6 20 / 70%);
-  --color-strong: #4d7cfe;
-  --color-tearline: #2d4fa3;
+  /* Structural borders */
+  --color-subtle: #343438;
+  --color-field: #75757d;
+  --color-scrim: rgb(0 0 0 / 70%);
+  --color-strong: #828288;
+  --color-tearline: #515157;
 
-  /* Warm white and ice-cobalt text hierarchy */
-  --color-ink-primary: #fff6e8;
-  --color-ink-secondary: #bdd0ff;
-  --color-ink-muted: #91aef2;
-  --color-ink-on-bright: #060d24;
+  /* Text hierarchy */
+  --color-ink-primary: #f5f4f1;
+  --color-ink-secondary: #cbcbce;
+  --color-ink-muted: #a5a5ac;
+  --color-ink-on-bright: var(--color-canvas);
 
-  /* Goldfish vermilion-orange, golden tungsten & electric tank blue */
+  /* Stamp & interactive accents */
   --color-accent-orange: #ff6b24;
   --color-accent-orange-hover: #ff853d;
   --color-accent-amber: #ffb534;
-  --color-accent-blue: #5ca0ff;
+  --color-accent-blue: #9dbff3;
 
   /* The scanner needs the same QR ink and paper in both themes. */
   --color-status-green: #2ce08b;
   --color-status-red: #ff7777;
 
-  /* Opaque dark cobalt-stamped badges */
+  /* Status badges */
   --badge-amber-bg: #2b1d07;
   --badge-amber-border: #946210;
   --badge-amber-ink: #ffc966;
@@ -171,12 +171,12 @@ html[data-theme="dark"] {
   --badge-red-bg: #2e0d16;
   --badge-red-border: #9e2a3b;
   --badge-red-ink: #ff9ea8;
-  --badge-blue-bg: #0f255e;
-  --badge-blue-border: #3b6cf5;
-  --badge-blue-ink: #b8d0ff;
-  --badge-neutral-bg: #122459;
-  --badge-neutral-border: #284694;
-  --badge-neutral-ink: #e4ecff;
+  --badge-blue-bg: #18212e;
+  --badge-blue-border: #415671;
+  --badge-blue-ink: #bfd6f5;
+  --badge-neutral-bg: var(--color-elevated);
+  --badge-neutral-border: var(--color-subtle);
+  --badge-neutral-ink: var(--color-ink-primary);
 }
 
 body {
