@@ -1,24 +1,36 @@
 "use client";
 
 import { Check, ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  authorizePurchaseApi,
+  ApiClientError,
   cosignStudentResaleApi,
   getCardanoRegistryApi,
+  getCardanoResalesApi,
   getCardanoTxStatusApi,
+  getEventChainRegistrationApi,
   getPurchaseReadinessApi,
-  requestPurchaseChallengeApi,
   submitCardanoTxApi,
 } from "@/lib/api";
+import {
+  clearPendingPurchase,
+  observeTrackedPurchase,
+  pollTrackedPurchase,
+  readPendingPurchase,
+  requireLivePurchase,
+  submitTrackedPurchase,
+  withPurchaseLock,
+  type PendingPurchase,
+  type PurchaseScope,
+} from "@/lib/cardano/live-purchase";
+import { obtainPurchaseAuthorization } from "@/lib/cardano/purchase-authorization";
+import { confirmedStudentCredential, publicStudentValue, requireStudentPurchaseSource } from "@/lib/cardano/student-purchase";
 import { buyPreprodResaleTx, mintPreprodTicketTx } from "@/lib/cardano/tx-builders";
-import { getOrCreateStudentSecret } from "@/lib/cardano/student-client";
-import { signCip8Data } from "@/lib/cardano/wallet";
-import { deriveEventNullifierHex, derivePurchasePermitIdHex, hexToBytes } from "@sdk/cardano/datum.ts";
-import { LOVELACE_PER_ADA, NETWORK_FEE_ADA, type Listing } from "@/lib/data";
+import { signCip30Data } from "@/lib/cardano/wallet";
+import { NETWORK_FEE_ADA, type Listing } from "@/lib/data";
 import { formatAda } from "@/lib/format";
 import { useStore } from "@/lib/store";
-import { Button, Modal, Price, cx } from "./ui";
+import { Button, Modal, Price } from "./ui";
 
 export type CheckoutItem = {
   eventId: string;
@@ -26,353 +38,277 @@ export type CheckoutItem = {
   tierId: string;
   tierName: string;
   qty: number;
+  studentOnly: boolean;
   unitLkr: number;
+  unitLovelace?: number;
   listingId?: string;
   listing?: Listing;
   royaltyPct: number;
 };
 
-const STEPS = [
-  "Checking pass",
-  "Sign in wallet",
-  "Confirming",
-  "Confirmed",
-];
+const phaseLabels = {
+  ready: "Ready to check the purchase",
+  checking: "Checking wallet and ticket availability",
+  permit: "Waiting for your student permit ID",
+  permit_pending: "Purchase authorization is still pending",
+  authorizing: "Waiting for the finalized Midnight permit and wallet consent",
+  signing: "Approve the transaction in your wallet",
+  submitting: "Sending the signed transaction to Cardano Preprod",
+  submitted: "Transaction submitted",
+  awaiting_confirmation: "Awaiting Cardano confirmation",
+  uncertain: "Confirmation unavailable",
+  confirmed: "Purchase confirmed",
+  failed: "Purchase failed",
+} as const;
+type Phase = keyof typeof phaseLabels;
 
 export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; onClose: () => void }) {
-  const { buy, apiOnline, cardanoConfig, wallet, syncChainState, openWalletModal } = useStore();
-  const [step, setStep] = useState(0);
-  const [done, setDone] = useState(false);
-  const [txHash, setTxHash] = useState<string>("");
-  const [explorerUrl, setExplorerUrl] = useState<string>("https://preprod.cexplorer.io/tx/");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const runningRef = useRef(false);
+  const { wallet, session } = useStore();
+  return item ? <LiveCheckout key={JSON.stringify([item.eventId, item.tierId, item.listingId, wallet?.pkh, session?.id])}
+    item={item} onClose={onClose} /> : null;
+}
 
-  const runLiveOrPreviewCheckout = useCallback(
-    async (activeItem: CheckoutItem) => {
-      if (runningRef.current) return;
-      runningRef.current = true;
-      setErrorMsg(null);
-      setStep(0);
-      setDone(false);
-      setTxHash("");
+function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => void }) {
+  const { apiOnline, cardanoConfig, wallet, session, refreshWallet, syncChainState, openWalletModal, refreshStudentCredential } = useStore();
+  const [phase, setPhase] = useState<Phase>("ready");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingPurchase | null>(null);
+  const [explorerUrl, setExplorerUrl] = useState<string | null>(null);
+  const [studentClaim, setStudentClaim] = useState<ReturnType<typeof requireStudentPurchaseSource> | null>(null);
+  const [publicPermit, setPublicPermit] = useState("");
+  const running = useRef(false);
 
-      try {
-        const canRunOnChain = Boolean(
-          apiOnline &&
-            cardanoConfig?.enabled &&
-            cardanoConfig.relayerPkh &&
-            wallet?.isLive &&
-            !wallet.wrongNetwork &&
-            wallet.hasCollateral,
-        );
-
-        if (canRunOnChain && cardanoConfig && cardanoConfig.relayerPkh && wallet) {
-          // 1. Check resale listing on-chain OR primary registry on-chain
-          if (activeItem.listing?.assetId && activeItem.listing.refUtxoTxHash && activeItem.listing.refUtxoIndex !== undefined && activeItem.listing.sellerPkh) {
-            const listing = activeItem.listing;
-            setStep(1);
-            const result = await buyPreprodResaleTx({
-              walletId: wallet.id,
-              relayerPkh: cardanoConfig.relayerPkh,
-              destinationGenesisHash: cardanoConfig.destinationGenesisHash,
-              assetId: listing.assetId!,
-              refUtxoTxHash: listing.refUtxoTxHash!,
-              refUtxoIndex: listing.refUtxoIndex!,
-              askPriceLovelace:
-                Math.round((activeItem.unitLkr / (cardanoConfig.referenceRateLkrPerAda || 200)) * LOVELACE_PER_ADA),
-              sellerPkh: listing.sellerPkh!,
-              ticket: {
-                name: listing.ticketName ?? activeItem.tierName,
-                version: 1,
-                extra: {
-                  eventId: activeItem.eventId,
-                  tierId: activeItem.tierId,
-                  faceValueLovelace:
-                    listing.faceValueLovelace ??
-                    Math.round((activeItem.unitLkr / (cardanoConfig.referenceRateLkrPerAda || 200)) * LOVELACE_PER_ADA),
-                  maxResaleBps: listing.maxResaleBps ?? 10_500,
-                  royaltyBps: listing.royaltyBps ?? activeItem.royaltyPct * 100,
-                  organizerPkh: listing.organizerPkh ?? cardanoConfig.relayerPkh,
-                  authorizedHolderPkh: listing.sellerPkh!,
-                  studentOnly: Boolean(listing.studentOnly),
-                  status: "listed",
-                  askPriceLovelace: Math.round(
-                    (activeItem.unitLkr / (cardanoConfig.referenceRateLkrPerAda || 200)) * LOVELACE_PER_ADA,
-                  ),
-                },
-              },
-              buyerPkh: wallet.pkh,
-              cosignStudentResale: async (input) => {
-                const res = await cosignStudentResaleApi({ ...input, submit: true });
-                if (!res.txHash) throw new Error("Relayer co-sign did not return txHash");
-                return { txHash: res.txHash };
-              },
-              submitViaBackend: submitCardanoTxApi,
-            });
-            setTxHash(result.txHash);
-            setExplorerUrl(`${cardanoConfig.explorerBaseUrl}/tx/${result.txHash}`);
-            setStep(2);
-
-            for (let i = 0; i < 30; i++) {
-              const status = await getCardanoTxStatusApi(result.txHash).catch(() => null);
-              if (status?.confirmed) break;
-              await new Promise((r) => setTimeout(r, 2000));
-            }
-            buy({
-              eventId: activeItem.eventId,
-              tierId: activeItem.tierId,
-              qty: activeItem.qty,
-              listingId: activeItem.listingId,
-              txHash: result.txHash,
-              assetId: listing.assetId,
-            });
-            void syncChainState(activeItem.eventId);
-            setStep(3);
-            setDone(true);
-            return;
-          }
-
-          const registry = await getCardanoRegistryApi(activeItem.eventId);
-          if (registry?.registered && registry.onChain) {
-            const onChain = registry.onChain;
-            const tierCfg = onChain.datum.tiers.find((t) => t.tierId === activeItem.tierId);
-            let permitProof: { permitId: string; expiresAtUnixMs: string | number; signature: string } | undefined;
-
-            if (tierCfg?.studentOnly) {
-              const readiness = await getPurchaseReadinessApi(activeItem.eventId, activeItem.tierId);
-              if (!readiness.purchaseReady) {
-                throw new Error(readiness.reason ?? "Student purchase authorization is not ready for this tier yet.");
-              }
-              const nullifierHex = await deriveEventNullifierHex(
-                onChain.datum.sourceContractAddress,
-                activeItem.eventId,
-                getOrCreateStudentSecret(),
-              );
-              const permitId = await derivePurchasePermitIdHex({
-                contractAddressHex: onChain.datum.sourceContractAddress,
-                eventId: activeItem.eventId,
-                tierId: activeItem.tierId,
-                buyerPaymentKeyHash: wallet.pkh,
-                nullifierHex,
-              });
-              const challenge = await requestPurchaseChallengeApi(
-                activeItem.eventId,
-                activeItem.tierId,
-                permitId,
-                wallet.addressHex,
-              );
-              setStep(1);
-              const sig = await signCip8Data(wallet.id, wallet.addressHex, hexToBytes(challenge.messageHex));
-              const auth = await authorizePurchaseApi(activeItem.eventId, activeItem.tierId, {
-                permitId,
-                challengeId: challenge.challengeId,
-                signature: sig.signature,
-                key: sig.key,
-              });
-              permitProof = {
-                permitId: auth.authorization.permitId,
-                expiresAtUnixMs: Number(auth.authorization.expiresAtUnixMs),
-                signature: auth.signatureHex,
-              };
-            }
-
-            setStep(1);
-            const result = await mintPreprodTicketTx({
-              walletId: wallet.id,
-              relayerPkh: cardanoConfig.relayerPkh,
-              destinationGenesisHash: cardanoConfig.destinationGenesisHash,
-              registryUtxo: {
-                txHash: onChain.txHash,
-                outputIndex: onChain.outputIndex,
-                beaconUnit: onChain.beaconUnit,
-                datum: onChain.datum,
-              },
-              tierId: activeItem.tierId,
-              ticketName: `${activeItem.eventTitle} · ${activeItem.tierName}`,
-              buyerPkh: wallet.pkh,
-              permit: permitProof,
-              submitViaBackend: submitCardanoTxApi,
-            });
-            setTxHash(result.txHash);
-            setExplorerUrl(`${cardanoConfig.explorerBaseUrl}/tx/${result.txHash}`);
-            setStep(2);
-
-            for (let i = 0; i < 30; i++) {
-              const status = await getCardanoTxStatusApi(result.txHash).catch(() => null);
-              if (status?.confirmed) break;
-              await new Promise((r) => setTimeout(r, 2000));
-            }
-            buy({
-              eventId: activeItem.eventId,
-              tierId: activeItem.tierId,
-              qty: activeItem.qty,
-              txHash: result.txHash,
-              assetId: result.assetId,
-            });
-            void syncChainState(activeItem.eventId);
-            setStep(3);
-            setDone(true);
-            return;
-          }
-        }
-
-        // Seamless demo preview fallback when offline / unregistered seed event / preview wallet
-        await new Promise((r) => setTimeout(r, 700));
-        setStep(1);
-        await new Promise((r) => setTimeout(r, 900));
-        setStep(2);
-        await new Promise((r) => setTimeout(r, 900));
-        const created = buy({
-          eventId: activeItem.eventId,
-          tierId: activeItem.tierId,
-          qty: activeItem.qty,
-          listingId: activeItem.listingId,
-        });
-        const hash = created[0]?.txHash ?? "";
-        setTxHash(hash);
-        setExplorerUrl(`https://preprod.cexplorer.io/tx/${hash}`);
-        setStep(3);
-        setDone(true);
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : "Transaction could not be completed.");
-      } finally {
-        runningRef.current = false;
-      }
-    },
-    [apiOnline, buy, cardanoConfig, syncChainState, wallet],
-  );
-
+  const { eventId, tierId, listingId } = item;
+  const resaleAssetId = item.listing?.assetId;
+  const pkh = wallet?.pkh;
+  const policy = cardanoConfig?.policyId;
+  const genesis = cardanoConfig?.destinationGenesisHash;
   useEffect(() => {
-    if (!item) return;
-    const t = window.setTimeout(() => {
-      void runLiveOrPreviewCheckout(item);
-    }, 0);
-    return () => window.clearTimeout(t);
-  }, [item, runLiveOrPreviewCheckout]);
+    if (!pkh || !policy || !genesis || (listingId && !resaleAssetId)) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const saved = readPendingPurchase(window.localStorage, {
+          eventId, tierId, resaleAssetId, buyerPkh: pkh, policyId: policy, destinationGenesisHash: genesis,
+        });
+        if (saved) {
+          setPending(saved);
+          setPhase(saved.acknowledged ? "awaiting_confirmation" : "uncertain");
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Saved purchase recovery is unavailable.");
+      }
+    });
+    return () => window.clearTimeout(timer);
+  }, [pkh, policy, genesis, eventId, tierId, listingId, resaleAssetId]);
 
-  if (!item) return null;
+  async function checkSettlement(saved: PendingPurchase) {
+    setPending(saved);
+    setPhase(saved.acknowledged ? "submitted" : "uncertain");
+    const result = await pollTrackedPurchase(saved, getCardanoTxStatusApi, {
+      onObservation: (status) => {
+        if (status.state === "awaiting_confirmation" && saved.acknowledged) setPhase("awaiting_confirmation");
+        else if (status.state === "uncertain") setPhase("uncertain");
+      },
+    });
+    if (result.state === "confirmed" || result.state === "failed") {
+      clearPendingPurchase(window.localStorage, saved);
+      setPending(null);
+      setPhase(result.state);
+      setExplorerUrl(result.explorerUrl);
+      if (result.state === "confirmed") {
+        void syncChainState(eventId);
+      } else {
+        setError("Cardano recorded a failed script transaction. Check your wallet and collateral before retrying.");
+      }
+    } else {
+      setPhase(result.state === "awaiting_confirmation" && saved.acknowledged ? "awaiting_confirmation" : "uncertain");
+    }
+  }
 
-  const subtotal = item.unitLkr * item.qty;
-  const txShort = txHash ? `${txHash.slice(0, 10)}…${txHash.slice(-6)}` : "";
+  async function start(submittedPermit?: string) {
+    if (running.current || phase === "confirmed") return;
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      if (pending) {
+        await checkSettlement(pending);
+        return;
+      }
+      setPhase("checking");
+      setExplorerUrl(null);
+      if (!session || session.role !== "attendee") throw new Error("Sign in to a live attendee account to purchase tickets.");
+      const actualWallet = await refreshWallet();
+      requireLivePurchase({ quantity: item.qty, apiOnline, configured: !!cardanoConfig?.enabled, wallet: actualWallet });
+      if (!actualWallet || !cardanoConfig?.relayerPkh || !policy || !genesis) throw new Error("Cardano Preprod purchase is unavailable.");
+      if (actualWallet.pkh !== pkh) throw new Error("Your wallet account changed. Reopen checkout for the current account.");
+      if (BigInt(actualWallet.lovelace) === 0n) throw new Error("Fund your wallet with Preprod tADA for the ticket and fees.");
+      if (listingId && !resaleAssetId) throw new Error("Select a live Cardano resale listing.");
 
+      const scope: PurchaseScope = {
+        eventId, tierId, buyerPkh: actualWallet.pkh, policyId: policy, destinationGenesisHash: genesis, resaleAssetId,
+      };
+      const existing = readPendingPurchase(window.localStorage, scope);
+      if (existing) {
+        await checkSettlement(existing);
+        return;
+      }
+
+      let receipt: PendingPurchase;
+      const common = {
+        walletId: actualWallet.id, relayerPkh: cardanoConfig.relayerPkh, destinationGenesisHash: genesis,
+        buyerPkh: actualWallet.pkh, onSignatureRequested: () => setPhase("signing"),
+        requirePreprodCollateral: async (txHash: string) => {
+          const observed = await observeTrackedPurchase({ txHash }, getCardanoTxStatusApi);
+          if (observed.state !== "confirmed") {
+            throw new Error("Choose Cardano Preprod in your wallet and wait for its collateral transaction to confirm.");
+          }
+        },
+      } as const;
+      const track = (build: Parameters<typeof submitTrackedPurchase>[2]) => withPurchaseLock(scope, () =>
+        submitTrackedPurchase(window.localStorage, scope, (save) => {
+          return build((transaction) => {
+            save(transaction);
+            setPhase("submitting");
+          });
+        }));
+
+      if (listingId) {
+        const listing = (await getCardanoResalesApi(eventId)).find((candidate) => candidate.assetId === resaleAssetId &&
+          candidate.ticket.extra.eventId === eventId && candidate.ticket.extra.tierId === tierId);
+        if (!listing || listing.refUtxoTxHash !== item.listing?.refUtxoTxHash ||
+            listing.refUtxoIndex !== item.listing?.refUtxoIndex || listing.askPriceLovelace !== item.listing?.askPriceLovelace) {
+          throw new Error("The resale listing changed or is unavailable. Refresh the event and select it again.");
+        }
+        if (listing.ticket.extra.studentOnly && !confirmedStudentCredential(await refreshStudentCredential())) {
+          throw new Error("Wait for your Midnight student credential to confirm before buying this resale ticket.");
+        }
+        receipt = await track((beforeSubmit) => buyPreprodResaleTx({
+          ...common, beforeSubmit, assetId: listing.assetId, refUtxoTxHash: listing.refUtxoTxHash,
+          refUtxoIndex: listing.refUtxoIndex, refUtxoLovelace: listing.refUtxoLovelace,
+          askPriceLovelace: listing.askPriceLovelace, sellerPkh: listing.sellerPkh, ticket: listing.ticket,
+          cosignStudentResale: async (input) => {
+            const result = await cosignStudentResaleApi({ ...input, submit: true });
+            if (!result.txHash) throw new Error("The Cardano relayer did not acknowledge submission.");
+            return { txHash: result.txHash };
+          },
+          submitViaBackend: submitCardanoTxApi,
+        }));
+      } else {
+        const registry = await getCardanoRegistryApi(eventId);
+        if (registry?.state !== "confirmed" || !registry.onChain) {
+          throw new Error("The event registry is not confirmed on Cardano Preprod. Check back after the organiser completes registration.");
+        }
+        const onChain = registry.onChain;
+        const tier = onChain.datum.tiers.find((candidate) => candidate.tierId === tierId);
+        if (onChain.datum.eventId !== eventId || !onChain.beaconUnit.startsWith(policy) || !tier ||
+            tier.studentOnly !== item.studentOnly ||
+            tier.priceLovelace !== item.unitLovelace) {
+          throw new Error("The event tier changed or does not match the Cardano registry. Refresh the event.");
+        }
+        let permit: { permitId: string; expiresAtUnixMs: string; signature: string } | undefined;
+        if (tier.studentOnly) {
+          const [readiness, registration, credential] = await Promise.all([
+            getPurchaseReadinessApi(eventId, tierId), getEventChainRegistrationApi(eventId), refreshStudentCredential(),
+          ]);
+          const claim = requireStudentPurchaseSource({ eventId, tierId, readiness, registration, credential, registry: onChain.datum });
+          setStudentClaim(claim);
+          if (!submittedPermit) {
+            setPhase("permit");
+            return;
+          }
+          const permitId = publicStudentValue(submittedPermit, "permit ID");
+          setPhase("authorizing");
+          const result = await obtainPurchaseAuthorization({
+            eventId, tierId, permitId, quantity: 1, buyerPaymentKeyHash: actualWallet.pkh,
+            sourceGenesisHash: claim.source.sourceGenesisHash, sourceContractAddress: claim.source.sourceContractAddress,
+            destinationGenesisHash: genesis, destinationPolicyId: policy, verificationKey: onChain.datum.relayVerificationKey,
+          }, actualWallet.addressHex, (address, payload) => signCip30Data(actualWallet.id, address, payload));
+          permit = { permitId: result.authorization.permitId, expiresAtUnixMs: result.authorization.expiresAtUnixMs, signature: result.signature };
+        }
+        receipt = await track((beforeSubmit) => mintPreprodTicketTx({
+          ...common, beforeSubmit, tierId, registryUtxo: onChain, permit,
+          ticketName: `${item.eventTitle} · ${item.tierName}`, submitViaBackend: submitCardanoTxApi,
+        }));
+      }
+      await checkSettlement(receipt);
+    } catch (err) {
+      setPhase(pending ? "uncertain" : err instanceof ApiClientError && err.status === 202 ? "permit_pending" : "failed");
+      setError(err instanceof Error ? err.message : "Cardano purchase could not be completed.");
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+
+  const showPermit = studentClaim && wallet && !pending && phase !== "confirmed";
   return (
-    <Modal open={!!item} onClose={onClose} title={done ? "Pass added to your Passes" : "Checking out"}>
+    <Modal open onClose={busy ? () => {} : onClose} title={phase === "confirmed" ? "Purchase confirmed" : "Checking out"}>
       <div className="flex flex-col gap-5">
-        {/* Item summary */}
         <div className="flex items-start justify-between gap-4 border-b border-subtle pb-4">
           <div>
             <p className="type-section">{item.eventTitle}</p>
-            <p className="type-micro mt-1 text-ink-secondary">
-              {item.tierName} × {item.qty} {item.listingId ? "· Resale" : ""}
-            </p>
+            <p className="type-micro mt-1 text-ink-secondary">{item.tierName} × {item.qty} {listingId ? "· Resale" : ""}</p>
           </div>
-          <Price lkr={subtotal} stacked className="items-end" />
+          <Price lkr={item.unitLkr * item.qty} stacked className="items-end" />
         </div>
-
-        {/* Collateral / Network prompt if live wallet isn't ready */}
-        {wallet?.isLive && !wallet.hasCollateral && !done && (
-          <div className="flex items-center justify-between gap-2 rounded-control border border-accent-amber bg-canvas p-3">
-            <span className="type-body text-[12px] text-ink-secondary">
-              Preprod collateral missing — set up 5 tADA collateral in Wallet first.
-            </span>
-            <Button variant="outline" className="h-8 px-2.5 text-[12px]" onClick={() => openWalletModal()}>
-              Wallet
-            </Button>
-          </div>
-        )}
-
-        {/* Fee ledger */}
-        <dl className="flex flex-col gap-2.5 text-[13px]">
-          <div className="flex items-baseline justify-between">
-            <dt className="type-body text-ink-secondary">Cardano network fee (~0.18 tADA)</dt>
-            <dd className="type-data text-ink-primary">{formatAda(NETWORK_FEE_ADA)}</dd>
-          </div>
-          <div className="flex items-baseline justify-between">
-            <dt className="type-body text-ink-secondary">Privacy check (Free · Sponsored)</dt>
-            <dd className="type-data text-status-green">Free</dd>
-          </div>
-          {item.listingId && (
-            <div className="flex items-baseline justify-between">
-              <dt className="type-body text-ink-secondary">Organizer royalty ({item.royaltyPct}%)</dt>
-              <dd className="type-data text-ink-muted">Included</dd>
-            </div>
-          )}
+        <dl className="flex items-baseline justify-between gap-2 text-[13px]">
+          <dt className="type-body text-ink-secondary">Estimated Cardano network fee</dt>
+          <dd className="type-data text-ink-primary">{formatAda(NETWORK_FEE_ADA)}</dd>
         </dl>
-
-        {/* 4-step transaction stepper */}
-        <ol className="flex flex-col gap-2 border-t border-subtle pt-4" aria-live="polite">
-          {STEPS.map((label, i) => {
-            const complete = done || i < step;
-            const active = !done && !errorMsg && i === step;
-            return (
-              <li key={label} className="flex items-center gap-3">
-                <span
-                  className={cx(
-                    "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[12px]",
-                    complete && "border-status-green bg-status-green text-ink-on-bright",
-                    active && "border-accent-orange text-accent-orange",
-                    !complete && !active && "border-subtle text-ink-muted",
-                  )}
-                >
-                  {complete ? (
-                    <Check size={13} strokeWidth={2.5} />
-                  ) : active ? (
-                    <LoaderCircle size={13} className="animate-spin" />
-                  ) : (
-                    i + 1
-                  )}
-                </span>
-                <span
-                  className={cx(
-                    "type-body",
-                    complete && "text-ink-primary",
-                    active && "font-medium text-ink-primary",
-                    !complete && !active && "text-ink-muted",
-                  )}
-                >
-                  {label}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-
-        {errorMsg && (
-          <div role="alert" className="flex flex-col gap-2 rounded-control border border-status-red bg-canvas p-3 text-status-red">
-            <div className="flex items-start gap-2">
-              <TriangleAlert size={16} className="mt-0.5 shrink-0" />
-              <span className="type-body text-[13px]">{errorMsg}</span>
-            </div>
-            <Button variant="outline" onClick={() => void runLiveOrPreviewCheckout(item)}>
-              Retry transaction
-            </Button>
-          </div>
+        <p role="status" className="type-body flex items-center gap-2">
+          {busy && <LoaderCircle size={16} className="animate-spin" />}
+          {phase === "confirmed" && <Check size={17} className="text-status-green" />}
+          {phaseLabels[phase]}
+        </p>
+        {pending && (
+          <p className="type-data break-all text-[12px] text-ink-secondary">
+            Transaction ID {pending.txHash}. You can check this purchase again from Passes.
+          </p>
         )}
-
-        {done && (
-          <div className="flex flex-col gap-3 border-t border-subtle pt-4">
-            <a
-              href={explorerUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="type-data flex items-center gap-2 text-accent-blue hover:underline"
-            >
-              View tx on Cexplorer <ExternalLink size={14} />
-              <span className="text-ink-muted">{txShort}</span>
-            </a>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={onClose} className="flex-1">
-                Close
+        {error && (
+          <p role="alert" className="type-body flex items-start gap-2 rounded-control border border-status-red bg-canvas p-3 text-status-red">
+            <TriangleAlert size={16} className="mt-0.5 shrink-0" />{error}
+          </p>
+        )}
+        {showPermit && (
+          <form className="flex flex-col gap-2 rounded-control border border-subtle bg-canvas p-3" onSubmit={(event) => {
+            event.preventDefault();
+            void start(publicPermit);
+          }}>
+            <p className="type-section">Claim a permit with the student CLI</p>
+            <p className="type-body text-[13px] text-ink-secondary">Run claim-managed using your private student file and the public values below. Paste the returned permit ID.</p>
+            <dl className="break-all text-[12px]">
+              <dt>Event ID</dt><dd className="font-mono">{eventId}</dd>
+              <dt>Tier ID</dt><dd className="font-mono">{tierId}</dd>
+              <dt>Buyer payment key hash</dt><dd className="font-mono">{wallet.pkh}</dd>
+              <dt>Midnight deployment</dt><dd className="font-mono">{studentClaim.deployment}</dd>
+            </dl>
+            <label className="type-body flex flex-col gap-1">Public permit ID
+              <input className="h-10 rounded-control border border-subtle bg-surface px-3 font-mono" required
+                disabled={busy} spellCheck={false} autoComplete="off" value={publicPermit} onChange={(event) => setPublicPermit(event.target.value)} />
+            </label>
+            <Button type="submit" disabled={busy || !publicPermit.trim()}>Check permit and sign</Button>
+          </form>
+        )}
+        {explorerUrl && (
+          <a href={explorerUrl} target="_blank" rel="noreferrer" className="type-button inline-flex items-center gap-2 text-accent-blue hover:underline">
+            View transaction on Preprod <ExternalLink size={14} />
+          </a>
+        )}
+        {phase === "confirmed" ? (
+          <Button block onClick={onClose}>Done</Button>
+        ) : (
+          <div className="flex gap-2">
+            {(!wallet?.isLive || wallet.wrongNetwork || !wallet.hasCollateral) && (
+              <Button variant="outline" disabled={busy} onClick={() => openWalletModal()}>Open wallet</Button>
+            )}
+            {!showPermit && (
+              <Button className="flex-1" disabled={busy} onClick={() => void start()}>
+                {pending ? "Check confirmation" : "Continue purchase"}
               </Button>
-              <a
-                href="/passes"
-                onClick={onClose}
-                className="type-button flex h-11 flex-1 items-center justify-center rounded-control bg-accent-orange text-ink-on-bright hover:bg-accent-orange-hover md:h-10"
-              >
-                Open Passes
-              </a>
-            </div>
+            )}
           </div>
         )}
       </div>

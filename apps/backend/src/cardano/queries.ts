@@ -16,6 +16,7 @@ import {
 import type {
   ChainResaleListingView,
   ChainTicketView,
+  CardanoTransactionObservation,
   EventRegistryData,
   TicketRefData,
 } from '../../../../packages/shared-types/cardano.ts';
@@ -23,7 +24,8 @@ import type {
 export interface CardanoChainClient {
   fetchScriptUtxos(scriptAddress: string): Promise<UTxO[]>;
   fetchAddressUtxos(address: string): Promise<UTxO[]>;
-  fetchTxInfo(txHash: string): Promise<{ confirmed: boolean; blockHeight?: number }>;
+  fetchTxInfo(txHash: string): Promise<CardanoTransactionObservation>;
+  assertPreprod?(): Promise<void>;
   submitTx(txHex: string): Promise<string>;
 }
 
@@ -54,6 +56,7 @@ export async function findEventRegistryUtxo(
     if (!raw) continue;
     try {
       const datum = decodeEventRegistryDatum(raw);
+      if (datum.eventId !== eventId || utxo.output.address !== scriptAddress) continue;
       return { utxo, datum, beaconUnit };
     } catch {
       continue;
@@ -183,12 +186,15 @@ export async function getEventResaleListings(
     if (ref.ticket.extra.status !== 'listed' || !ref.holdsUserToken) continue;
     if (eventId && ref.ticket.extra.eventId !== eventId.toLowerCase()) continue;
     if (ref.ticket.extra.askPriceLovelace === undefined) continue;
+    const refUtxoLovelace = ref.utxo.output.amount.find((asset) => asset.unit === 'lovelace')?.quantity;
+    if (!refUtxoLovelace || !/^[1-9][0-9]*$/.test(refUtxoLovelace)) continue;
     listings.push({
       assetId: ref.assetId,
       unit222: ref.unit222,
       unit100: ref.unit100,
       refUtxoTxHash: ref.utxo.input.txHash,
       refUtxoIndex: ref.utxo.input.outputIndex,
+      refUtxoLovelace,
       askPriceLovelace: ref.ticket.extra.askPriceLovelace,
       sellerPkh: ref.ticket.extra.authorizedHolderPkh,
       ticket: ref.ticket,

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GateQrModal } from "@/components/GateQrModal";
+import { PurchaseRecovery } from "@/components/PurchaseRecovery";
 import { ReceiptModal } from "@/components/ReceiptModal";
 import { ResellModal } from "@/components/ResellModal";
 import { TicketStub } from "@/components/TicketStub";
@@ -98,6 +99,8 @@ export default function PassesPage() {
         <h1 className="type-display">Passes</h1>
         <p className="type-body text-ink-secondary">Your active tickets, resale listings, and past entry receipts.</p>
       </div>
+
+      <PurchaseRecovery />
 
       <Tabs
         className="mt-6"

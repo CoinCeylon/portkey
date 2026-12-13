@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, CalendarDays, Lock, MapPin, Minus, Plus, Settings, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ArrowLeft, CalendarDays, Lock, MapPin, Settings, ShieldCheck } from "lucide-react";
 import { CheckoutModal, type CheckoutItem } from "@/components/CheckoutModal";
 import { Badge, Button, EmptyState, Price, RulesStrip, Tabs, cx } from "@/components/ui";
 import { maxResaleLkr, type EventItem, type Listing, type Tier } from "@/lib/data";
@@ -225,24 +225,12 @@ function EventView({ event }: { event: EventItem }) {
 
 /* ───────── Tickets tab ───────── */
 
-function useGate(event: EventItem) {
-  const { wallet, verified, claimedCounts, openWalletModal, openVerify } = useStore();
-  const owned = (tier: Tier) => {
-    const scope = event.rules.limitUnit === "person" ? "person" : tier.studentOnly ? "student" : "person";
-    return claimedCounts[`${event.id}:${scope}`] ?? 0;
-  };
-
-  const guard = (tier: Tier, qty: number, go: () => void, opts: { checkLimit: boolean; onLimit: () => void }) => {
+function useGate() {
+  const { wallet, verified, openWalletModal, openVerify } = useStore();
+  const guard = (tier: Tier, go: () => void) => {
     const proceed = () => {
-      if (tier.studentOnly && !verified) {
-        openVerify();
-        return;
-      }
-      if (opts.checkLimit && owned(tier) + qty > event.rules.limit) {
-        opts.onLimit();
-        return;
-      }
-      go();
+      if (tier.studentOnly && !verified) openVerify();
+      else go();
     };
     if (!wallet) openWalletModal(proceed);
     else proceed();
@@ -254,39 +242,16 @@ function TicketsPanel({ event, onCheckout }: { event: EventItem; onCheckout: (c:
   const { currency } = useStore();
   const firstAvailable = event.tiers.find((t) => t.sold < t.supply) ?? event.tiers[0];
   const [tierId, setTierId] = useState(firstAvailable.id);
-  const [qty, setQty] = useState(1);
-  const [limitHit, setLimitHit] = useState(false);
-  const { guard, verified } = useGate(event);
+  const { guard, verified } = useGate();
 
   const tier = event.tiers.find((t) => t.id === tierId) ?? firstAvailable;
-  const remaining = tier.supply - tier.sold;
-  const soldOut = remaining <= 0;
-  const maxQty = tier.studentOnly ? 1 : Math.max(1, Math.min(event.rules.limit, remaining));
-  const effectiveQty = Math.min(qty, maxQty);
-  const unit = event.rules.limitUnit === "student" ? "student" : "person";
-
-  const select = (t: Tier) => {
-    setTierId(t.id);
-    setQty(1);
-    setLimitHit(false);
-  };
-
-  const onBuy = () =>
-    guard(
-      tier,
-      effectiveQty,
-      () =>
-        onCheckout({
-          eventId: event.id,
-          eventTitle: event.title,
-          tierId: tier.id,
-          tierName: tier.name,
-          qty: effectiveQty,
-          unitLkr: tier.priceLkr,
-          royaltyPct: event.rules.royaltyPct,
-        }),
-      { checkLimit: true, onLimit: () => setLimitHit(true) },
-    );
+  const soldOut = tier.supply <= tier.sold;
+  const select = (t: Tier) => setTierId(t.id);
+  const onBuy = () => guard(tier, () => onCheckout({
+    eventId: event.id, eventTitle: event.title, tierId: tier.id, tierName: tier.name,
+    qty: 1, studentOnly: Boolean(tier.studentOnly), unitLkr: tier.priceLkr, unitLovelace: tier.priceLovelace,
+    royaltyPct: event.rules.royaltyPct,
+  }));
 
   return (
     <div className="flex flex-col gap-4">
@@ -331,42 +296,13 @@ function TicketsPanel({ event, onCheckout }: { event: EventItem; onCheckout: (c:
         })}
       </div>
 
-      {/* Quantity */}
       <div className="flex items-center justify-between border-t border-subtle pt-4">
-        <div className="flex flex-col">
-          <span className="type-body font-medium">Quantity</span>
-          <span className="type-body text-[12px] text-ink-muted">
-            {tier.studentOnly ? "Limit 1 per student" : `Limit ${event.rules.limit} per ${unit}`}
-          </span>
-        </div>
-        {tier.studentOnly ? (
-          <span className="type-data flex h-11 items-center gap-2 rounded-control border border-subtle px-3 text-ink-secondary md:h-9">
-            <Lock size={14} /> 1
-          </span>
-        ) : (
-          <div className="flex items-center rounded-control border border-subtle">
-            <button
-              aria-label="Decrease"
-              disabled={effectiveQty <= 1}
-              onClick={() => setQty(Math.max(1, effectiveQty - 1))}
-              className="flex h-11 w-11 items-center justify-center text-ink-secondary hover:text-ink-primary disabled:text-ink-muted md:h-9 md:w-9"
-            >
-              <Minus size={14} />
-            </button>
-            <span className="type-data w-8 text-center">{effectiveQty}</span>
-            <button
-              aria-label="Increase"
-              disabled={effectiveQty >= maxQty}
-              onClick={() => setQty(Math.min(maxQty, effectiveQty + 1))}
-              className="flex h-11 w-11 items-center justify-center text-ink-secondary hover:text-ink-primary disabled:text-ink-muted md:h-9 md:w-9"
-            >
-              <Plus size={14} />
-            </button>
-          </div>
-        )}
+        <span className="type-body font-medium">One ticket per transaction</span>
+        <span className="type-data flex h-11 items-center gap-2 rounded-control border border-subtle px-3 text-ink-secondary md:h-9">
+          <Lock size={14} /> 1
+        </span>
       </div>
 
-      {/* Student prompt (full 1px border + leading icon) */}
       {tier.studentOnly && !verified && (
         <div className="flex items-center justify-between gap-3 rounded-control border border-accent-amber bg-canvas p-3">
           <span className="type-body flex items-center gap-2 font-medium">
@@ -377,18 +313,8 @@ function TicketsPanel({ event, onCheckout }: { event: EventItem; onCheckout: (c:
         </div>
       )}
 
-      {/* Limit error */}
-      {limitHit && (
-        <div role="alert" className="flex items-start gap-2 rounded-control border border-status-red bg-canvas p-3 text-status-red">
-          <TriangleAlert size={16} className="mt-0.5 shrink-0" />
-          <span className="type-body font-medium">
-            Limit reached — {event.rules.limit} ticket{event.rules.limit > 1 ? "s" : ""} per {unit}.
-          </span>
-        </div>
-      )}
-
-      <Button block disabled={soldOut} onClick={onBuy}>
-        {soldOut ? "Sold out" : `Buy · ${formatPrice(tier.priceLkr * effectiveQty, currency)}`}
+      <Button block disabled={soldOut || !event.fromApi} onClick={onBuy}>
+        {soldOut ? "Sold out" : event.fromApi ? `Buy · ${formatPrice(tier.priceLkr, currency)}` : "Preview event"}
       </Button>
     </div>
   );
@@ -409,14 +335,13 @@ function VerifyNowButton() {
 /* ───────── Resale tab ───────── */
 
 function ResalePanel({ event, onCheckout }: { event: EventItem; onCheckout: (c: CheckoutItem) => void }) {
-  const { guard } = useGate(event);
+  const { guard } = useGate();
   const rows = useMemo(() => [...event.resale].sort((a, b) => a.priceLkr - b.priceLkr), [event.resale]);
 
   const buyListing = (l: Listing) => {
     const tier = event.tiers.find((t) => t.id === l.tierId)!;
     guard(
-      tier,
-      1,
+      { ...tier, studentOnly: l.studentOnly ?? tier.studentOnly },
       () =>
         onCheckout({
           eventId: event.id,
@@ -424,12 +349,12 @@ function ResalePanel({ event, onCheckout }: { event: EventItem; onCheckout: (c: 
           tierId: tier.id,
           tierName: tier.name,
           qty: 1,
+          studentOnly: Boolean(l.studentOnly ?? tier.studentOnly),
           unitLkr: l.priceLkr,
           listingId: l.id,
           listing: l,
           royaltyPct: event.rules.royaltyPct,
         }),
-      { checkLimit: false, onLimit: () => {} },
     );
   };
 

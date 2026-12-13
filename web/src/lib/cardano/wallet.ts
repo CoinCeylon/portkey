@@ -74,7 +74,7 @@ export function detectInstalledWallets(): Record<WalletId, boolean> {
 
 export function extractPkhFromAddressHex(addressHex: string): string {
   const clean = addressHex.toLowerCase();
-  if (clean.length < 58) return "";
+  if (!/^(?:[02]0[0-9a-f]{112}|60[0-9a-f]{56})$/.test(clean)) return "";
   return clean.slice(2, 58);
 }
 
@@ -151,8 +151,8 @@ export async function connectCip30Wallet(id: WalletId): Promise<ConnectedCardano
     wrongNetwork,
     hasCollateral,
     addressHex: changeAddrHex,
-    bech32Address: bech32Address || PREVIEW_WALLET_META[id].bech32,
-    pkh: pkh || PREVIEW_WALLET_META[id].pkh,
+    bech32Address,
+    pkh,
     lovelace,
   };
 }
@@ -162,12 +162,16 @@ export async function signCip8Data(
   addressHex: string,
   payloadBytes: Uint8Array,
 ): Promise<{ signature: string; key: string }> {
+  const payloadHex = Array.from(payloadBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return signCip30Data(id, addressHex, payloadHex);
+}
+
+export async function signCip30Data(id: WalletId, addressHex: string, payloadHex: string) {
   const ext = getCardanoExtensions()?.[id];
   if (!ext) {
     throw new Error("Live CIP-30 wallet extension not available");
   }
   const api = await ext.enable();
-  const payloadHex = Array.from(payloadBytes, (b) => b.toString(16).padStart(2, "0")).join("");
   return api.signData(addressHex, payloadHex);
 }
 

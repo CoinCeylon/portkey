@@ -68,14 +68,20 @@ cd web && npm run dev
 1. **Host Registers Event (`/host` -> `/host/new` -> `/host/events/[id]`)**:
    - Create an event, click **Register on-chain** in Manage Event to submit `EventRegistry` to Preprod (and queue Midnight registration when enabled).
 2. **Verify University Email (`VerifyDrawer`)**:
-   - Generate local 32-byte student secret commitment (`portkey:student:v1`) and verify OTP via `/api/v1/students/verification/*`.
+   - Generate the private file with the student CLI. Paste the public commitment into Verify University Status, complete the actual email OTP, and wait for credential confirmation.
 3. **Mint Student Ticket (`/events/[id]`)**:
    - Connect `Lace`, `Eternl`, or `1AM` on **Preprod** (`networkId = 0`; ensure 5 tADA collateral is set).
-   - Purchase a student-only ticket: Midnight authorization + Cardano `MintTicket` Preprod tx -> inspect tx on `preprod.cexplorer.io`.
+   - Select the registered student tier, use the public checkout values with `claim-managed`, then paste the permit ID. Finish wallet consent after the permit finalizes and sign the Cardano mint. [CLI-assisted checkout](purchase-api.md#cli-assisted-checkout)
    - Attempting a second student ticket or non-student resale buy is blocked.
 4. **Capped Resale (`/passes` -> `Resell` -> `/events/[id]` Resale tab)**:
    - Slider enforces `max_resale_bps` cap (e.g., 105%). List on Preprod -> `(100)+(222)` lock into escrow.
    - Purchase resale -> verifies organizer royalty payout (1 tADA floor minimum) + seller proceeds; `student_only` resales co-sign via `/api/v1/cardano/resale/cosign`.
-5. **Rotating Gate QR & On-Chain Redemption (`/passes` `Show QR` -> `/scan`)**:
-   - **Activate QR** signs one-time 15m CIP-8 delegation + acquires WakeLock + rotates 30s Ed25519 QR inside `#FFFFFF` quiet zone.
-   - `/scan` validates via `POST /api/v1/gate/scan`, locks SQLite immediately (`Valid` <1s), enqueues background Preprod `Redeem`, transitions `Syncing` -> `Redeemed · Synced` with `preprod.cexplorer.io` link, and blocks replay/expired scans.
+5. **Gate admission** is paused in the scanner UI pending the Cardano handoff. The retired `POST /api/v1/gate/scan` returns `410 GATE_LEGACY_DISABLED`. Legacy records remain available to authorized staff as historical audit data. The supported backend lifecycle uses wallet-authorized gate sessions, canonical signed QRs, atomic check-in and durable redemption. [Gate check-in API](gate-checkins.md) · [Cardano redemption handoff](gate-redemption.md)
+
+## Purchase confirmation and recovery
+
+Checkout requires a live Cardano Preprod wallet and builds one ticket per transaction. For mints it requires a confirmed registry UTxO. For resale it re-reads the exact listing and uses its lovelace price. The configured chain provider is checked for Preprod network magic 1. CIP-30 distinguishes testnet from mainnet. Choose **Preprod** in wallets that offer several testnets, and wait for the collateral transaction to confirm on Preprod before signing the purchase. [Cardano environments](https://book.world.dev.cardano.org/environments.html) · [CIP-30](https://cips.cardano.org/cip/CIP-0030)
+
+The MVP confirmation policy requires three canonical blocks including the transaction's block. The backend checks the requested transaction ID, script execution result, canonical block at inclusion height and depth at the reported tip. A script failure at that depth is a failed purchase. Missing or shallow observations remain pending, and provider failures leave confirmation unavailable. The host sees separate submitted and confirmed registry states. This small Preprod depth is a demonstration policy. Deeper rollback and operational handling remain outside this checkout milestone. [Blockfrost API](https://docs.blockfrost.io/)
+
+The browser records the signed transaction ID and its wallet, asset and purchase context before attempting broadcast. A lost acknowledgement or confirmation timeout preserves that record. Use **Check confirmation** in checkout or **Passes** on the same browser and wallet. Only the original transaction is queried. Recovery blocks a new transaction for the same purchase while its outcome is uncertain. The record contains public identifiers and relies on browser storage, so clearing storage or changing browsers loses this recovery trail. Passes refreshes ticket ownership from Cardano after confirmation. Preview events remain visible with purchasing disabled.

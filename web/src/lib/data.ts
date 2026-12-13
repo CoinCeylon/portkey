@@ -15,6 +15,7 @@ export type Tier = {
   id: string;
   name: string;
   priceLkr: number;
+  priceLovelace?: number;
   supply: number;
   sold: number;
   studentOnly?: boolean;
@@ -25,6 +26,7 @@ export type Listing = {
   tierId: string;
   tierName: string;
   priceLkr: number;
+  askPriceLovelace?: number;
   seller: string;
   mine?: boolean;
   assetId?: string;

@@ -95,7 +95,7 @@ export function setCsrfToken(token: string | null) {
   csrfTokenCache = token;
 }
 
-async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<{ data: T; status: number; retryAfterMs?: number }> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
@@ -111,8 +111,11 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     credentials: "same-origin",
   });
 
+  const retryAfter = res.headers.get("Retry-After");
+  const delay = retryAfter && (/^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now());
+  const retryAfterMs = typeof delay === "number" && Number.isFinite(delay) ? Math.max(0, delay) : undefined;
   if (res.status === 204) {
-    return undefined as T;
+    return { data: undefined as T, status: res.status, retryAfterMs };
   }
 
   const text = await res.text();
@@ -131,11 +134,15 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
       res.status,
       errObj.code ?? "API_ERROR",
       errObj.message ?? `Request failed (${res.status})`,
-      errObj.retryAfterSeconds,
+      retryAfterMs === undefined ? errObj.retryAfterSeconds : retryAfterMs / 1000,
     );
   }
 
-  return json as T;
+  return { data: json as T, status: res.status, retryAfterMs };
+}
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await apiRequest<T>(path, init)).data;
 }
 
 export async function checkBackendHealth(): Promise<boolean> {
@@ -294,16 +301,19 @@ export async function listApiScannerEvents(): Promise<BackendScannerEvent[]> {
 
 import type {
   CardanoPublicConfig,
+  CardanoTransactionStatus,
   ChainResaleListingView,
   ChainTicketView,
   EventRegistryData,
-  GateScanRecord,
 } from "@shared/cardano.ts";
-import type { PurchaseAuthorizationV1 } from "@shared/purchase-permit.ts";
+import type { SignedPurchaseAuthorizationV1 } from "@shared/purchase-permit.ts";
+import type { CardanoDataSignature, CardanoWalletChallenge } from "@shared/wallet-signature.ts";
 
 export type StudentCredentialStatus = {
-  state: "unissued" | "queued" | "submitted" | "confirmed" | "failed" | string;
+  state: "unverified" | "pending_registration" | "submitted" | "confirmed" | "retryable_failure" | "terminal_failure";
+  deployment?: string;
   txId?: string | null;
+  confirmedBlockHash?: string | null;
   confirmedBlockHeight?: number | null;
 };
 
@@ -325,17 +335,32 @@ export async function verifyStudentOtpApi(
   });
 }
 
-export async function getStudentCredentialApi(): Promise<StudentCredentialStatus | null> {
+export async function getStudentCredentialApi(signal?: AbortSignal): Promise<StudentCredentialStatus | null> {
   try {
-    return await apiFetch<StudentCredentialStatus>("/students/credential");
+    const deadline = AbortSignal.timeout(5000);
+    return await apiFetch<StudentCredentialStatus>("/students/credential", {
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      cache: "no-store",
+    });
   } catch {
     return null;
   }
 }
 
+export function retryStudentCredentialApi() {
+  return apiFetch<StudentCredentialStatus>("/students/credential/retry", { method: "POST", body: "{}" });
+}
+
+export type MidnightSource = {
+  sourceNetwork: string;
+  sourceGenesisHash: string;
+  sourceContractAddress: string;
+};
+
 export type ChainRegistrationStatus = {
   eventId: string;
   state: "unregistered" | "pending" | "unavailable" | "conflict" | "registered";
+  source: MidnightSource | null;
   finalizedBlock?: { height: number; hash: string } | null;
 };
 
@@ -367,36 +392,54 @@ export async function getPurchaseReadinessApi(eventId: string, tierId: string): 
   return apiFetch<PurchaseReadiness>(`/events/${eventId}/tiers/${tierId}/purchase-readiness`);
 }
 
-export async function requestPurchaseChallengeApi(
+export type AuthorizedPurchase = SignedPurchaseAuthorizationV1 & { state: "authorized" };
+type PendingPurchaseCode = "PERMIT_NOT_FINALIZED" | "AUTHORIZATION_NOT_ISSUED";
+export type PurchaseApiResult<T> =
+  | { state: "ready"; data: T }
+  | { state: "pending"; code: PendingPurchaseCode; retryAfterMs?: number };
+
+async function purchaseRequest<T>(path: string, init: RequestInit): Promise<PurchaseApiResult<T>> {
+  const response = await apiRequest<{ state?: string; code?: string }>(path, init);
+  if (response.status === 200) return { state: "ready", data: response.data as T };
+  const { state, code } = response.data;
+  if (response.status === 202 && state === "pending" && (code === "PERMIT_NOT_FINALIZED" || code === "AUTHORIZATION_NOT_ISSUED")) {
+    return { state, code, retryAfterMs: response.retryAfterMs };
+  }
+  throw new ApiClientError(response.status, "INVALID_PURCHASE_RESPONSE", "Unexpected purchase API response.");
+}
+
+export function requestPurchaseChallengeApi(
   eventId: string,
   tierId: string,
   permitId: string,
   addressHex: string,
-): Promise<{ challengeId: string; messageHex: string }> {
-  return apiFetch<{ challengeId: string; messageHex: string }>(
+  signal?: AbortSignal,
+): Promise<PurchaseApiResult<CardanoWalletChallenge>> {
+  return purchaseRequest<CardanoWalletChallenge>(
     `/events/${eventId}/tiers/${tierId}/purchase-authorizations/challenge`,
     {
       method: "POST",
+      signal,
       body: JSON.stringify({ permitId, addressHex }),
     },
   );
 }
 
-export async function authorizePurchaseApi(
+export function authorizePurchaseApi(
   eventId: string,
   tierId: string,
-  input: { permitId: string; challengeId: string; signature: string; key: string },
-): Promise<{
-  state: "authorized";
-  authorization: PurchaseAuthorizationV1;
-  payloadHex: string;
-  signatureHex: string;
-  verificationKey: string;
-}> {
-  return apiFetch(`/events/${eventId}/tiers/${tierId}/purchase-authorizations`, {
+  input: { permitId: string; challengeId: string } & CardanoDataSignature,
+  signal?: AbortSignal,
+): Promise<PurchaseApiResult<AuthorizedPurchase>> {
+  return purchaseRequest<AuthorizedPurchase>(`/events/${eventId}/tiers/${tierId}/purchase-authorizations`, {
     method: "POST",
+    signal,
     body: JSON.stringify(input),
   });
+}
+
+export function recoverPurchaseApi(eventId: string, tierId: string, permitId: string, signal?: AbortSignal) {
+  return purchaseRequest<AuthorizedPurchase>(`/events/${eventId}/tiers/${tierId}/purchase-authorizations/${permitId}`, { signal });
 }
 
 export async function getCardanoConfigApi(): Promise<CardanoPublicConfig | null> {
@@ -409,6 +452,7 @@ export async function getCardanoConfigApi(): Promise<CardanoPublicConfig | null>
 
 export type CardanoRegistryView = {
   eventId: string;
+  state: "unregistered" | "submitted" | "confirmed" | "unavailable";
   registered: boolean;
   local: {
     policyId: string;
@@ -421,6 +465,7 @@ export type CardanoRegistryView = {
   onChain: {
     txHash: string;
     outputIndex: number;
+    lovelace: string;
     beaconUnit: string;
     datum: EventRegistryData;
   } | null;
@@ -428,7 +473,10 @@ export type CardanoRegistryView = {
 
 export async function getCardanoRegistryApi(eventId: string): Promise<CardanoRegistryView | null> {
   try {
-    return await apiFetch<CardanoRegistryView>(`/cardano/events/${eventId}/registry`);
+    return await apiFetch<CardanoRegistryView>(`/cardano/events/${eventId}/registry`, {
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
   } catch {
     return null;
   }
@@ -440,6 +488,7 @@ export async function registerCardanoEventApi(
 ): Promise<{
   eventId: string;
   registered: boolean;
+  state: "submitted";
   txHash: string;
   policyId: string;
   scriptAddress: string;
@@ -466,7 +515,10 @@ export async function getCardanoTicketsApi(walletAddress: string): Promise<Chain
 export async function getCardanoResalesApi(eventId?: string): Promise<ChainResaleListingView[]> {
   try {
     const q = eventId ? `?eventId=${encodeURIComponent(eventId)}` : "";
-    const res = await apiFetch<{ listings: ChainResaleListingView[] }>(`/cardano/resales${q}`);
+    const res = await apiFetch<{ listings: ChainResaleListingView[] }>(`/cardano/resales${q}`, {
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
     return res.listings;
   } catch {
     return [];
@@ -481,6 +533,7 @@ export async function cosignStudentResaleApi(input: {
 }): Promise<{ signedTxHex: string; txHash: string | null; explorerUrl?: string }> {
   return apiFetch("/cardano/resale/cosign", {
     method: "POST",
+    signal: AbortSignal.timeout(25_000),
     body: JSON.stringify(input),
   });
 }
@@ -488,36 +541,15 @@ export async function cosignStudentResaleApi(input: {
 export async function submitCardanoTxApi(txHex: string): Promise<{ txHash: string; explorerUrl: string }> {
   return apiFetch("/cardano/submit", {
     method: "POST",
+    signal: AbortSignal.timeout(20_000),
     body: JSON.stringify({ txHex }),
   });
 }
 
-export async function getCardanoTxStatusApi(txHash: string): Promise<{
-  txHash: string;
-  confirmed: boolean;
-  blockHeight?: number;
-  explorerUrl: string;
-}> {
-  return apiFetch(`/cardano/tx/${txHash}`);
-}
-
-export async function postGateScanApi(payload: Record<string, unknown>): Promise<{
-  verdict: "valid" | "used" | "expired" | "invalid";
-  code: string;
-  message: string;
-  scan?: GateScanRecord;
-}> {
-  return apiFetch("/gate/scan", {
-    method: "POST",
-    body: JSON.stringify(payload),
+export function getCardanoTxStatusApi(txHash: string, signal?: AbortSignal): Promise<CardanoTransactionStatus> {
+  const deadline = AbortSignal.timeout(5000);
+  return apiFetch(`/cardano/tx/${txHash}`, {
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+    cache: "no-store",
   });
-}
-
-export async function getGateScansApi(eventId: string): Promise<GateScanRecord[]> {
-  try {
-    const res = await apiFetch<{ scans: GateScanRecord[] }>(`/gate/scans?eventId=${encodeURIComponent(eventId)}`);
-    return res.scans;
-  } catch {
-    return [];
-  }
 }

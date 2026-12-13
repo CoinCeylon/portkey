@@ -3,13 +3,12 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, LoaderCircle, ShieldAlert } from "lucide-react";
+import { ArrowLeft, ArrowRight, LoaderCircle, ShieldAlert } from "lucide-react";
 import {
   ATTENDEE_PRESETS,
   ORGANIZER_PRESETS,
   WALLETS,
   formatGateLabel,
-  isUniversityEmail,
   type WalletId,
 } from "@/lib/data";
 import { useStore, type Role } from "@/lib/store";
@@ -197,7 +196,7 @@ function RoleLoginForm({ role, nextPath }: { role: Role; nextPath: string | null
       if (role === "attendee") {
         loginAs(
           { id: `att-${cleanEmail}`, role: "attendee", name: name.trim() || cleanEmail.split("@")[0], email: cleanEmail },
-          { walletId, verified: isUniversityEmail(cleanEmail) },
+          { walletId },
         );
       } else {
         const matchedPreset = ORGANIZER_PRESETS.find((p) => p.email.toLowerCase() === cleanEmail);
@@ -317,12 +316,6 @@ function RoleLoginForm({ role, nextPath }: { role: Role; nextPath: string | null
               />
             </label>
 
-            {role === "attendee" && isUniversityEmail(email) && (
-              <p className="type-body flex items-center gap-2 text-[13px] text-status-green">
-                <Check size={15} /> University email detected — student tickets unlocked.
-              </p>
-            )}
-
             {role === "scan" && (
               <label className="flex flex-col gap-1.5">
                 <span className="type-body font-medium">
@@ -411,7 +404,7 @@ function RoleLoginForm({ role, nextPath }: { role: Role; nextPath: string | null
                   onClick={() => {
                     loginAs(
                       { id: p.id, role: "attendee", name: p.name, email: p.email },
-                      { walletId: p.walletId, verified: p.verified },
+                      { walletId: p.walletId },
                     );
                     router.push(dest);
                   }}
