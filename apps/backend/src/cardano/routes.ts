@@ -87,13 +87,19 @@ export async function prepareCardanoService(
     log('cardano_route_configuration_invalid');
     return { config: loadCardanoConfig({}) };
   }
-  if (!config.blockfrostProjectId || !config.relayerMnemonicWords) return { config };
+  const hasProviderConfig = Boolean(config.demeterApiKey || config.blockfrostProjectId || config.blockfrostUrl);
+  if (!hasProviderConfig || !config.relayerMnemonicWords) return { config };
 
   try {
-    const provider = createPreprodBlockfrostProvider({ projectId: config.blockfrostProjectId, url: config.blockfrostUrl });
+    const providerSource = {
+      projectId: config.blockfrostProjectId,
+      url: config.blockfrostUrl,
+      demeterApiKey: config.demeterApiKey ?? null,
+    };
+    const provider = createPreprodBlockfrostProvider(providerSource);
     const relayer = await createRelayerWallet(config.relayerMnemonicWords, provider);
     requireMatchingRelayer(config.relayerPkh, relayer.pkh);
-    const evidence = createBlockfrostEvidence(config.blockfrostProjectId);
+    const evidence = createBlockfrostEvidence(providerSource);
     await withCardanoDeadline((signal) => evidence.assertPreprod(signal));
     const client: CardanoChainClient = {
       fetchScriptUtxos: (address) => provider.fetchAddressUTxOs(address),

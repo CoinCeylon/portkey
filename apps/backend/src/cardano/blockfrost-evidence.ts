@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { BLOCKFROST_PREPROD_URL, requireApprovedPreprodProvider, requirePreprodNetwork } from './config.ts';
+import {
+  BLOCKFROST_PREPROD_URL,
+  buildDemeterPreprodUrl,
+  requireApprovedPreprodProvider,
+  requirePreprodNetwork,
+} from './config.ts';
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const unsigned = z.int().nonnegative();
@@ -42,12 +47,29 @@ export interface CardanoRedemptionEvidenceReader extends CardanoEvidenceReader {
   broadcast(signedTx: string, signal: AbortSignal): Promise<string>;
 }
 
-export function createBlockfrostEvidence(projectId: string, request = fetch): CardanoRedemptionEvidenceReader {
-  requireApprovedPreprodProvider(projectId, null);
+export type BlockfrostEvidenceSource =
+  | string
+  | { projectId?: string | null; url?: string | null; demeterApiKey?: string | null };
+
+export function createBlockfrostEvidence(
+  source: BlockfrostEvidenceSource,
+  request = fetch,
+): CardanoRedemptionEvidenceReader {
+  const projectId = typeof source === 'string' ? source : (source.projectId ?? null);
+  const demeterApiKey = typeof source === 'string' ? null : (source.demeterApiKey ?? null);
+  const explicitUrl = typeof source === 'string' ? null : (source.url ?? null);
+  requireApprovedPreprodProvider(projectId, explicitUrl, demeterApiKey);
+
+  const baseUrl = (
+    demeterApiKey
+      ? buildDemeterPreprodUrl(demeterApiKey)
+      : explicitUrl ?? BLOCKFROST_PREPROD_URL
+  ).replace(/\/+$/, '');
+  const authHeaders: Record<string, string> = projectId ? { project_id: projectId } : {};
 
   async function get(path: string, signal: AbortSignal, allowMissing = false): Promise<unknown> {
-    const response = await request(`${BLOCKFROST_PREPROD_URL}/${path}`, {
-      method: 'GET', headers: { project_id: projectId, Accept: 'application/json' },
+    const response = await request(`${baseUrl}/${path}`, {
+      method: 'GET', headers: { ...authHeaders, Accept: 'application/json' },
       redirect: 'error', cache: 'no-store', signal,
     });
     if (allowMissing && response.status === 404 && missingSchema.safeParse(await response.json()).success) return undefined;
@@ -75,8 +97,8 @@ export function createBlockfrostEvidence(projectId: string, request = fetch): Ca
     async broadcast(signedTx, signal) {
       if (!/^(?:[0-9a-f]{2}){1,16384}$/.test(signedTx)) throw new Error('Invalid signed Cardano CBOR');
       signal.throwIfAborted();
-      const response = await request(`${BLOCKFROST_PREPROD_URL}/tx/submit`, {
-        method: 'POST', headers: { project_id: projectId, 'Content-Type': 'application/cbor', Accept: 'application/json' },
+      const response = await request(`${baseUrl}/tx/submit`, {
+        method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/cbor', Accept: 'application/json' },
         redirect: 'error', body: Uint8Array.from(Buffer.from(signedTx, 'hex')), signal,
       });
       if (response.status !== 200) throw new Error('Cardano submission result is unavailable');

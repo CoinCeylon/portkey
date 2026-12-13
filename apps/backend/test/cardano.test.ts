@@ -26,11 +26,12 @@ import {
   type PlutusDataJson,
 } from '../../../packages/sdk/cardano/datum.ts';
 import { createApp } from '../src/app.ts';
-import { CARDANO_PREPROD_GENESIS_HASH, derivePortkeyScript, loadCardanoConfig, requireLivePurchaseRoute,
+import { createBlockfrostEvidence } from '../src/cardano/blockfrost-evidence.ts';
+import { CARDANO_PREPROD_GENESIS_HASH, buildDemeterPreprodUrl, derivePortkeyScript, loadCardanoConfig, requireLivePurchaseRoute,
   requireMatchingRelayer, requirePreprodNetwork } from '../src/cardano/config.ts';
 import { cardanoRouteConflict, insertRoutePin } from '../src/purchase-route.ts';
 import type { CardanoChainClient } from '../src/cardano/queries.ts';
-import { createSerialQueue } from '../src/cardano/relayer.ts';
+import { createPreprodBlockfrostProvider, createSerialQueue } from '../src/cardano/relayer.ts';
 import type { CardanoServiceOptions } from '../src/cardano/routes.ts';
 import { openDatabase } from '../src/db.ts';
 import type { Mailer } from '../src/mail.ts';
@@ -262,6 +263,33 @@ test('derivePortkeyScript creates Preprod addr_test1 address and rejects Mainnet
   assert.equal(derived.policyId.length, 56);
   assert.equal(derived.scriptAddress.startsWith('addr_test1'), true);
   assert.throws(() => loadCardanoConfig({ BLOCKFROST_PROJECT_ID: 'mainnetFakeKey123' }), /Mainnet/i);
+});
+
+test('DEMETER_API_KEY derives Demeter Preprod subdomain URL for Mesh BlockfrostProvider and evidence reader', async () => {
+  const synthKey = 'blockfrost' + 'd'.repeat(20);
+  const expectedUrl = buildDemeterPreprodUrl(synthKey);
+  assert.equal(expectedUrl, `https://${synthKey}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`);
+
+  const cfg = loadCardanoConfig({ DEMETER_API_KEY: synthKey });
+  assert.equal(cfg.demeterApiKey, synthKey);
+  assert.equal(cfg.blockfrostUrl, expectedUrl);
+
+  const provider = createPreprodBlockfrostProvider({ projectId: null, url: null, demeterApiKey: synthKey });
+  assert.ok(provider);
+
+  const requested: Array<{ url: string; hasProjectIdHeader: boolean }> = [];
+  const evidence = createBlockfrostEvidence({ demeterApiKey: synthKey }, async (input, init) => {
+    requested.push({
+      url: String(input),
+      hasProjectIdHeader: new Headers(init?.headers).has('project_id'),
+    });
+    return Response.json({ network_magic: 1 });
+  });
+  await evidence.assertPreprod(new AbortController().signal);
+  assert.deepEqual(requested, [{ url: `${expectedUrl}/genesis`, hasProjectIdHeader: false }]);
+
+  assert.throws(() => loadCardanoConfig({ DEMETER_API_KEY: 'invalid.evil.host' }), /Demeter/i);
+  assert.throws(() => loadCardanoConfig({ DEMETER_API_KEY: synthKey, BLOCKFROST_URL: 'https://cardano-mainnet.blockfrost.io/api/v0' }), /Demeter/i);
 });
 
 test('createSerialQueue serializes async tasks in strict FIFO order despite rejections', async () => {

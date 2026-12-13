@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { BlockfrostProvider, MeshWallet, deserializeAddress, type IFetcher, type IEvaluator, type ISubmitter, type UTxO } from '@meshsdk/core';
-import { requireApprovedPreprodProvider } from './config.ts';
+import { buildDemeterPreprodUrl, requireApprovedPreprodProvider } from './config.ts';
 
 export interface SerialTaskQueue {
   enqueue<T>(fn: () => Promise<T>): Promise<T>;
@@ -29,8 +29,16 @@ export function createSerialQueue(): SerialTaskQueue {
 export function createPreprodBlockfrostProvider(options: {
   projectId: string | null;
   url: string | null;
+  demeterApiKey?: string | null;
 }): BlockfrostProvider {
-  requireApprovedPreprodProvider(options.projectId, options.url);
+  const demeterKey = options.demeterApiKey ?? null;
+  requireApprovedPreprodProvider(options.projectId, options.url, demeterKey);
+  if (demeterKey) {
+    return new BlockfrostProvider(buildDemeterPreprodUrl(demeterKey));
+  }
+  if (options.url && options.url.replace(/\/+$/, '').includes('cardano-preprod.blockfrost-m1.dmtr.host')) {
+    return new BlockfrostProvider(options.url.replace(/\/+$/, ''));
+  }
   return new BlockfrostProvider(options.projectId!);
 }
 

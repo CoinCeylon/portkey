@@ -11,13 +11,22 @@ import { usesFixtureBuyer, usesFixtureRoute, type PurchaseRoutePin } from '../pu
 export { CARDANO_PREPROD_GENESIS_HASH };
 export const CARDANO_PREPROD_NETWORK_MAGIC = 1;
 export const BLOCKFROST_PREPROD_URL = 'https://cardano-preprod.blockfrost.io/api/v0';
+export const DEMETER_PREPROD_HOST = 'cardano-preprod.blockfrost-m1.dmtr.host';
 export const DEFAULT_CARDANO_EXPLORER_BASE_URL = 'https://preprod.cexplorer.io';
 export const DEFAULT_REFERENCE_LKR_PER_ADA = 200;
+
+const DEMETER_KEY_RE = /^blockfrost[a-z0-9]{10,64}$/;
+const DEMETER_URL_RE = /^https:\/\/blockfrost[a-z0-9]{10,64}\.cardano-preprod\.blockfrost-m1\.dmtr\.host\/api\/v0$/;
+
+export function buildDemeterPreprodUrl(apiKey: string): string {
+  return `https://${apiKey}.${DEMETER_PREPROD_HOST}/api/v0`;
+}
 
 const hex32 = z.string().length(64).regex(/^[0-9a-f]+$/i);
 const hex28 = z.string().length(56).regex(/^[0-9a-f]+$/i);
 
 const envSchema = z.object({
+  DEMETER_API_KEY: z.string().trim().min(1).optional(),
   BLOCKFROST_PROJECT_ID: z.string().trim().min(1).optional(),
   BLOCKFROST_URL: z.string().trim().url().optional(),
   CARDANO_RELAYER_MNEMONIC: z.string().trim().min(1).optional(),
@@ -32,6 +41,7 @@ const envSchema = z.object({
 });
 
 export interface CardanoConfig {
+  demeterApiKey?: string | null;
   blockfrostProjectId: string | null;
   blockfrostUrl: string | null;
   relayerMnemonicWords: string[] | null;
@@ -54,9 +64,30 @@ export function validRelayKey(key: string) {
   }
 }
 
-export function requireApprovedPreprodProvider(projectId: string | null, url: string | null) {
+export function requireApprovedPreprodProvider(
+  projectId: string | null,
+  url: string | null,
+  demeterApiKey: string | null = null,
+) {
+  const cleanUrl = url ? url.replace(/\/+$/, '') : null;
+  if (demeterApiKey !== null) {
+    if (!DEMETER_KEY_RE.test(demeterApiKey)) {
+      throw new Error('Use an approved Demeter Preprod API key. Mainnet and Preview are unsupported.');
+    }
+    const expectedDemeterUrl = buildDemeterPreprodUrl(demeterApiKey);
+    if (cleanUrl && cleanUrl !== expectedDemeterUrl) {
+      throw new Error('Use an approved Demeter Preprod endpoint URL matching DEMETER_API_KEY.');
+    }
+    return;
+  }
+  if (cleanUrl && DEMETER_URL_RE.test(cleanUrl)) {
+    if (projectId && !/^preprod[A-Za-z0-9]{32}$/.test(projectId)) {
+      throw new Error('Use an approved Blockfrost Preprod project and endpoint. Mainnet and Preview are unsupported.');
+    }
+    return;
+  }
   if (!projectId || !/^preprod[A-Za-z0-9]{32}$/.test(projectId) ||
-      (url && url.replace(/\/$/, '') !== BLOCKFROST_PREPROD_URL)) {
+      (cleanUrl && cleanUrl !== BLOCKFROST_PREPROD_URL)) {
     throw new Error('Use an approved Blockfrost Preprod project and endpoint. Mainnet and Preview are unsupported.');
   }
 }
@@ -73,7 +104,7 @@ export function requireMatchingRelayer(expected: string | null, derived: string)
 }
 
 export function requireLivePurchaseRoute(config: CardanoConfig, pin: PurchaseRoutePin) {
-  requireApprovedPreprodProvider(config.blockfrostProjectId, config.blockfrostUrl);
+  requireApprovedPreprodProvider(config.blockfrostProjectId, config.blockfrostUrl, config.demeterApiKey ?? null);
   if (config.destinationGenesisHash !== CARDANO_PREPROD_GENESIS_HASH ||
       pin.destinationGenesisHash !== config.destinationGenesisHash || !config.policyId || !config.scriptAddress ||
       pin.destinationPolicyId !== config.policyId || pin.verificationKey !== config.relayVerificationKey ||
@@ -118,8 +149,11 @@ export function loadCardanoConfig(input: NodeJS.ProcessEnv): CardanoConfig {
   }
   const env = parsed.data;
 
-  if (env.BLOCKFROST_PROJECT_ID || env.BLOCKFROST_URL) {
-    requireApprovedPreprodProvider(env.BLOCKFROST_PROJECT_ID ?? null, env.BLOCKFROST_URL ?? null);
+  const demeterApiKey = env.DEMETER_API_KEY ?? null;
+  const resolvedBlockfrostUrl = env.BLOCKFROST_URL ?? (demeterApiKey ? buildDemeterPreprodUrl(demeterApiKey) : null);
+
+  if (demeterApiKey || env.BLOCKFROST_PROJECT_ID || env.BLOCKFROST_URL) {
+    requireApprovedPreprodProvider(env.BLOCKFROST_PROJECT_ID ?? null, resolvedBlockfrostUrl, demeterApiKey);
   }
 
   let relayerMnemonicWords: string[] | null = null;
@@ -160,8 +194,9 @@ export function loadCardanoConfig(input: NodeJS.ProcessEnv): CardanoConfig {
   }
 
   return {
+    demeterApiKey,
     blockfrostProjectId: env.BLOCKFROST_PROJECT_ID ?? null,
-    blockfrostUrl: env.BLOCKFROST_URL ?? null,
+    blockfrostUrl: resolvedBlockfrostUrl,
     relayerMnemonicWords,
     relayerPkh,
     destinationGenesisHash,

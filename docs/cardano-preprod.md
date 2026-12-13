@@ -21,7 +21,7 @@ Portkey uses **Cardano Preprod (`networkId = 0`)** with a unified Plutus V3 CIP-
 
 ## 1. Configure Cardano Preprod Environment
 
-Follow [the funded demonstration runbook](funded-demo.md#bind-the-funded-cardano-route) for both recovery and fresh setup. Use the existing wallet for the UniHack instance. The new-wallet command is only for an approved isolated instance with no previous wallet, database or route. It writes the mnemonic and payment key hash to `.env.cardano` and the policy ID and script address to `.env.route`. Keep the approved hosted Preprod project ID in `.env.blockfrost` alone. Verify the [Shelley genesis hash](https://book.world.dev.cardano.org/environments/preprod/config.json), relayer, network magic, funding and separate collateral before registration.
+Follow [the funded demonstration runbook](funded-demo.md#bind-the-funded-cardano-route) for both recovery and fresh setup. Set `DEMETER_API_KEY` (to use `https://${DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`) or `BLOCKFROST_PROJECT_ID` (`preprod...`) in your local `.env` / isolated env files. Use the existing wallet for the UniHack instance. The new-wallet command is only for an approved isolated instance with no previous wallet, database or route. It writes the mnemonic and payment key hash to `.env.cardano` and the policy ID and script address to `.env.route`. Verify the [Shelley genesis hash](https://book.world.dev.cardano.org/environments/preprod/config.json), relayer, network magic, funding and separate collateral before registration.
 
 ### Reconcile a previous destination route
 

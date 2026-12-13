@@ -23,7 +23,7 @@ export async function provisionRelayer(dir: string, brew = () => MeshWallet.brew
   if (env.DATABASE_PATH !== db || env.CARDANO_REDEMPTION_ENABLED !== 'false' ||
       env.PORTKEY_RELAY_DESTINATION_GENESIS_HASH !== CARDANO_PREPROD_GENESIS_HASH ||
       env.CARDANO_RELAYER_MNEMONIC || env.CARDANO_RELAYER_PKH || env.CARDANO_SCRIPT_ADDRESS ||
-      env.PORTKEY_RELAY_DESTINATION_POLICY_ID || env.BLOCKFROST_PROJECT_ID) throw new Error();
+      env.PORTKEY_RELAY_DESTINATION_POLICY_ID || env.BLOCKFROST_PROJECT_ID || env.DEMETER_API_KEY) throw new Error();
 
   // Reserve the only wallet file before brewing. Preserve it even if route derivation fails.
   const fd = openSync(wallet, 'wx', 0o600);
