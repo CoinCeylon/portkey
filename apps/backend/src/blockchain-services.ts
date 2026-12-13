@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { requireLivePurchaseRoute, type CardanoConfig } from './cardano/config.ts';
 import { loadPurchaseApiConfig, managedPurchaseDatabasePath } from './purchase-relay-config.ts';
 import { readConfiguredRelaySigningKey } from './purchase-relay-key.ts';
 import { createPurchaseRelay, type FinalizedPermitReader } from './purchase-relay.ts';
@@ -17,7 +18,7 @@ export async function prepareBlockchainServices(db: DatabaseSync, config: {
   databasePath: string;
   authKey: Buffer;
   student?: Omit<StudentEligibilityOptions, 'deployment'> & { address: string; issuerSecret: Buffer };
-}, env: NodeJS.ProcessEnv, log: (event: string) => void) {
+}, env: NodeJS.ProcessEnv, log: (event: string) => void, cardano?: CardanoConfig) {
   let purchaseConfig: ReturnType<typeof loadPurchaseApiConfig> = { source: undefined, relay: undefined };
   try {
     purchaseConfig = loadPurchaseApiConfig(env);
@@ -75,7 +76,8 @@ export async function prepareBlockchainServices(db: DatabaseSync, config: {
       if (studentEligibility?.deployment !== purchaseDeployment(source)) throw new Error('Student deployment mismatch');
       managedPurchaseDatabasePath({ ...env, DATABASE_PATH: config.databasePath });
       const { keyFile, route, verificationKey, ttlMs } = purchaseConfig.relay;
-      if (usesFixtureRoute({ ...route, verificationKey })) throw new Error('Public fixture route');
+      if (!cardano || usesFixtureRoute({ ...route, verificationKey })) throw new Error('Cardano Preprod route unavailable');
+      requireLivePurchaseRoute(cardano, { ...route, verificationKey });
       const signingKey = readConfiguredRelaySigningKey(keyFile, verificationKey);
       const moduleUrl = new URL('../../../contracts/midnight/src/relay-reader.ts', import.meta.url);
       const { createLocalRelayPermitReader }: {

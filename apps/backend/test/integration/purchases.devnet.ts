@@ -15,6 +15,7 @@ import { createLocalRelayPermitReader } from '../../../../contracts/midnight/src
 import { encodeEventId, encodeTierId } from '../../../../contracts/midnight/src/credential-witnesses.ts';
 import type { SignedPurchaseAuthorizationV1 } from '../../../../packages/shared-types/purchase-permit.ts';
 import type { CardanoWalletChallenge } from '../../../../packages/shared-types/wallet-signature.ts';
+import { CARDANO_PREPROD_GENESIS_HASH, derivePortkeyScript } from '../../src/cardano/config.ts';
 import { createPurchaseRelay } from '../../src/purchase-relay.ts';
 import { purchaseDeployment } from '../../src/purchase-route.ts';
 import { relayVerificationKey } from '../../src/purchase-relay-key.ts';
@@ -71,15 +72,19 @@ test('owner registration, private student claim, wallet consent and purchase rec
       }
     });
     const source = { sourceNetwork, sourceGenesisHash, sourceContractAddress };
-    // Fresh regression stand-ins only. No Cardano mint is attempted by this test.
-    const route = { sourceGenesisHash, sourceContractAddress, destinationGenesisHash: randomBytes(32).toString('hex'),
-      destinationPolicyId: randomBytes(28).toString('hex') };
+    // Derive a Preprod-shaped route for the isolated relay. No Cardano provider or submission is used.
+    const relayerPkh = randomBytes(28).toString('hex');
+    const script = derivePortkeyScript(relayerPkh, CARDANO_PREPROD_GENESIS_HASH);
+    const route = { sourceGenesisHash, sourceContractAddress, destinationGenesisHash: CARDANO_PREPROD_GENESIS_HASH,
+      destinationPolicyId: script.policyId };
     const authKey = randomBytes(32);
     const signingKey = generateKeyPairSync('ed25519').privateKey;
     const keyFile = join(directory, 'relay.pem');
     await writeFile(keyFile, signingKey.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600 });
     const deployment = purchaseDeployment(source);
     const managedEnv = {
+      BLOCKFROST_PROJECT_ID: 'preprod' + 'a'.repeat(32),
+      CARDANO_RELAYER_PKH: relayerPkh, CARDANO_SCRIPT_ADDRESS: script.scriptAddress,
       DATABASE_PATH: dbPath, PORTKEY_RELAY_SOURCE_NETWORK: sourceNetwork,
       PORTKEY_RELAY_SOURCE_GENESIS_HASH: sourceGenesisHash, PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS: sourceContractAddress,
       PORTKEY_RELAY_DESTINATION_GENESIS_HASH: route.destinationGenesisHash,

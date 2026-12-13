@@ -30,7 +30,6 @@ export type AppOptions = {
   studentEligibility?: StudentEligibilityOptions;
   purchases?: PurchaseApiOptions;
   cardano?: CardanoServiceOptions;
-  env?: NodeJS.ProcessEnv;
   gateSessions?: GateSessionOptions;
   gateRedemption?: GateRedemptionOptions;
   now?: () => number;
@@ -38,7 +37,7 @@ export type AppOptions = {
 };
 
 export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, studentEligibility, purchases = {},
-  cardano, env = process.env, gateSessions, gateRedemption, now = Date.now,
+  cardano, gateSessions, gateRedemption, now = Date.now,
   log = (entry) => console.info(JSON.stringify(entry)) }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
@@ -153,20 +152,24 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
     res.json(staff.accept(identity, parse(acceptanceSchema, req.body).token));
   });
 
-  api.get('/scanner/events', (req, res) => res.json({ events: staff.scannerEvents(auth.requireIdentity(req).id) }));
+  const redemption = createGateRedemption(db, gateRedemption, now);
+  api.get('/scanner/events', (req, res) => {
+    const { id: accountId } = auth.requireIdentity(req);
+    res.json({ accountId, events: staff.scannerEvents(accountId), redemptionEnabled: redemption.enabled });
+  });
   api.get('/scanner/events/:eventId', (req, res) => {
     const { gate } = parse(scannerQuery, req.query);
     res.json(staff.scannerEvent(auth.requireIdentity(req).id, parse(uuid, req.params.eventId), gate));
   });
 
   mountPurchases(api, db, auth, purchases, now);
-  mountCardanoRoutes(api, db, auth, staff, cardano, env, now);
+  mountCardanoRoutes(api, db, auth, staff, cardano, purchases, now);
   const sessions = createGateSessions(db, now, gateSessions);
   mountGateSessions(api, auth, sessions);
   const gateQr = createGateQrValidator(sessions, staff, now);
   mountGateQr(api, auth, gateQr);
   mountGateCheckIns(api, auth, createGateCheckIns(db, staff, gateQr));
-  app.locals.gateRedemption = createGateRedemption(db, gateRedemption, now);
+  app.locals.gateRedemption = redemption;
   app.use('/api/v1', api);
   app.use((_req, _res) => { throw new ApiError(404, 'NOT_FOUND', 'Route is unavailable'); });
   app.use(errorHandler);

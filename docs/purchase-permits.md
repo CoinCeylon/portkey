@@ -54,7 +54,7 @@ The v1 signing message is a fixed **258 bytes**, with these fields in order and 
 
 Represent `expiresAtUnixMs` as a decimal string in JSON and as a bigint in the TypeScript encoder.
 
-The Cardano network identifier is the Blake2b-256 of the raw Shelley genesis file, as used in node configuration. [Cardano API genesis hash definition](https://cardano-api.cardano.intersectmbo.org/cardano-rpc/Cardano-Rpc-Server-NodeKernelAccess.html)
+The Cardano network identifier is the Blake2b-256 of the raw Shelley genesis file, as used in node configuration. For Preprod it is `162d29c4e1cf6b8a84f2d692e67a3ac6bc7851bc3e6e4afe64d15778bed8bd86`. [Official Preprod configuration](https://book.world.dev.cardano.org/environments/preprod/config.json) · [Cardano API genesis hash definition](https://cardano-api.cardano.intersectmbo.org/cardano-rpc/Cardano-Rpc-Server-NodeKernelAccess.html)
 
 The relay must derive the destination genesis hash and policy from a trusted, stable event/tier route. Use one authorized destination for the life of each permit. Two policies or networks cannot share consumption state, so the relay must never reauthorize a permit for a different route. The Cardano validator must match the signed destination genesis hash to its deployment configuration and the signed policy ID to the minting policy it is validating. The B5.2 relay uses raw Ed25519 over the entire message. The [relay handoff](purchase-relay.md#cardano-verifier) specifies the key and signature format and the signed test vector.
 

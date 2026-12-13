@@ -157,22 +157,14 @@ export async function connectCip30Wallet(id: WalletId): Promise<ConnectedCardano
   };
 }
 
-export async function signCip8Data(
-  id: WalletId,
-  addressHex: string,
-  payloadBytes: Uint8Array,
-): Promise<{ signature: string; key: string }> {
-  const payloadHex = Array.from(payloadBytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return signCip30Data(id, addressHex, payloadHex);
+export async function openCip30Wallet(id: WalletId): Promise<Cip30RawApi> {
+  const ext = getCardanoExtensions()?.[id];
+  if (!ext) throw new Error("Live CIP-30 wallet extension not available");
+  return ext.enable();
 }
 
 export async function signCip30Data(id: WalletId, addressHex: string, payloadHex: string) {
-  const ext = getCardanoExtensions()?.[id];
-  if (!ext) {
-    throw new Error("Live CIP-30 wallet extension not available");
-  }
-  const api = await ext.enable();
-  return api.signData(addressHex, payloadHex);
+  return (await openCip30Wallet(id)).signData(addressHex, payloadHex);
 }
 
 export async function setupPreprodCollateral(id: WalletId): Promise<string> {

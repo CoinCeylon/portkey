@@ -6,6 +6,9 @@ import { openDatabase } from './db.ts';
 import { connectSmtp } from './mail.ts';
 import { prepareBlockchainServices } from './blockchain-services.ts';
 import { prepareCardanoService } from './cardano/routes.ts';
+import { cardanoGateSessions } from './cardano/ownership-provider.ts';
+import { cardanoGateRedemption } from './cardano/redemption-service.ts';
+import { startGateRedemptionWorker } from './gate-redemption-worker.ts';
 import { createStudentIssuance } from './student-issuance.ts';
 
 async function start() {
@@ -15,12 +18,19 @@ async function start() {
   if (config.databasePath !== ':memory:') mkdirSync(dirname(config.databasePath), { recursive: true, mode: 0o700 });
   const db = openDatabase(config.databasePath);
   let blockchain: Awaited<ReturnType<typeof prepareBlockchainServices>> | undefined;
-  let stopWorker: (() => Promise<void>) | undefined;
+  let stopStudentWorker: (() => Promise<void>) | undefined;
+  let stopRedemptionWorker: (() => Promise<void>) | undefined;
+  let stoppingWorkers: Promise<PromiseSettledResult<void | undefined>[]> | undefined;
+
+  function stopWorkers() {
+    return stoppingWorkers ??= Promise.allSettled([stopRedemptionWorker?.(), stopStudentWorker?.()]);
+  }
 
   async function close() {
     try {
-      await stopWorker?.();
+      const stopped = await stopWorkers();
       await blockchain?.close();
+      if (stopped.some((result) => result.status === 'rejected')) throw new Error('Backend worker shutdown failed');
     } finally {
       db.close();
     }
@@ -28,16 +38,22 @@ async function start() {
 
   try {
     const log = (event: string) => console.error(JSON.stringify({ event }));
-    blockchain = await prepareBlockchainServices(db, config, process.env, log);
     const cardano = await prepareCardanoService(process.env, log);
+    blockchain = await prepareBlockchainServices(db, config, process.env, log, cardano.client ? cardano.config : undefined);
+    const gateRedemption = cardanoGateRedemption(process.env, db, cardano, blockchain.purchases, log);
     const app = createApp({
       ...config, db, mailer, studentEligibility: blockchain.studentEligibility, purchases: blockchain.purchases, cardano,
+      gateSessions: cardanoGateSessions(db, cardano.config, blockchain.purchases, cardano.evidence), gateRedemption,
     });
     if (blockchain.studentIssuer) {
-      stopWorker = createStudentIssuance(db, blockchain.studentIssuer).start(() => log('student_issuance_worker_failed'));
+      stopStudentWorker = createStudentIssuance(db, blockchain.studentIssuer).start(() => log('student_issuance_worker_failed'));
     }
     const server = app.listen(config.port, config.host, () => {
       console.info(JSON.stringify({ event: 'listening', port: config.port }));
+      if (gateRedemption && !stoppingWorkers) {
+        stopRedemptionWorker = startGateRedemptionWorker(
+          () => app.locals.gateRedemption.processOne(), () => log('gate_redemption_worker_failed'));
+      }
     });
     const cleanup = () => {
       process.off('SIGINT', stop);
@@ -47,7 +63,10 @@ async function start() {
         process.exitCode = 1;
       });
     };
-    const stop = () => server.close(cleanup);
+    const stop = () => {
+      void stopWorkers();
+      server.close(cleanup);
+    };
     server.once('error', () => {
       console.error(JSON.stringify({ event: 'listen_failed' }));
       process.exitCode = 1;

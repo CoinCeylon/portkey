@@ -28,6 +28,17 @@ export function routePinStatus(db: DatabaseSync, eventId: string, expected: Purc
     row.verification_key === expected.verificationKey ? 'matching' : 'conflict';
 }
 
+export function cardanoRouteConflict(db: DatabaseSync, eventId: string, route: {
+  destinationGenesisHash: string;
+  policyId: string | null;
+  relayVerificationKey?: string;
+}) {
+  const row = db.prepare('SELECT destination_genesis_hash, destination_policy_id, verification_key FROM purchase_relay_events WHERE event_id = ?')
+    .get(eventId);
+  return !!row && (row.destination_genesis_hash !== route.destinationGenesisHash ||
+    row.destination_policy_id !== route.policyId || row.verification_key !== route.relayVerificationKey);
+}
+
 export function insertRoutePin(db: DatabaseSync, eventId: string, pin: PurchaseRoutePin) {
   db.prepare(`
     INSERT INTO purchase_relay_events (event_id, source_genesis_hash, source_contract_address,

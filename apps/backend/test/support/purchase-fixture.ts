@@ -17,7 +17,7 @@ export async function purchaseFixture(options: {
   authKey?: Buffer;
   now?: () => number;
   purchases: (db: DatabaseSync) => PurchaseApiOptions | Promise<PurchaseApiOptions>;
-  gateSessions?: AppOptions['gateSessions'];
+  gateSessions?: AppOptions['gateSessions'] | ((db: DatabaseSync) => AppOptions['gateSessions']);
   gateRedemption?: AppOptions['gateRedemption'];
   studentEligibility?: StudentEligibilityOptions;
 }) {
@@ -25,8 +25,9 @@ export async function purchaseFixture(options: {
   const sent = new Map<string, string>();
   const logs: LogEntry[] = [];
   const purchases = await options.purchases(db);
+  const gateSessions = typeof options.gateSessions === 'function' ? options.gateSessions(db) : options.gateSessions;
   const app = createApp({
-    db, purchases, gateSessions: options.gateSessions, gateRedemption: options.gateRedemption,
+    db, purchases, gateSessions, gateRedemption: options.gateRedemption,
     studentEligibility: options.studentEligibility, frontendOrigin: origin,
     secureCookies: false,
     authKey: options.authKey ?? randomBytes(32), now: options.now,

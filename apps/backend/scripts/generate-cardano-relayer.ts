@@ -34,6 +34,7 @@ async function main() {
   console.log(`CARDANO_RELAYER_PKH=${relayerPkh}`);
   console.log(`PORTKEY_RELAY_DESTINATION_GENESIS_HASH=${CARDANO_PREPROD_GENESIS_HASH}`);
   console.log(`PORTKEY_RELAY_DESTINATION_POLICY_ID=${policyId}`);
+  console.log(`CARDANO_SCRIPT_ADDRESS=${scriptAddress}`);
   console.log(`CARDANO_EXPLORER_BASE_URL=https://preprod.cexplorer.io`);
   console.log(`CARDANO_REFERENCE_LKR_PER_ADA=200\n`);
 }

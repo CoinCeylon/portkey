@@ -4,7 +4,6 @@ import { Check, ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   ApiClientError,
-  cosignStudentResaleApi,
   getCardanoRegistryApi,
   getCardanoResalesApi,
   getCardanoTxStatusApi,
@@ -24,7 +23,7 @@ import {
   type PurchaseScope,
 } from "@/lib/cardano/live-purchase";
 import { obtainPurchaseAuthorization } from "@/lib/cardano/purchase-authorization";
-import { confirmedStudentCredential, publicStudentValue, requireStudentPurchaseSource } from "@/lib/cardano/student-purchase";
+import { publicStudentValue, requireStudentPurchaseSource } from "@/lib/cardano/student-purchase";
 import { buyPreprodResaleTx, mintPreprodTicketTx } from "@/lib/cardano/tx-builders";
 import { signCip30Data } from "@/lib/cardano/wallet";
 import { NETWORK_FEE_ADA, type Listing } from "@/lib/data";
@@ -181,18 +180,11 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
             listing.refUtxoIndex !== item.listing?.refUtxoIndex || listing.askPriceLovelace !== item.listing?.askPriceLovelace) {
           throw new Error("The resale listing changed or is unavailable. Refresh the event and select it again.");
         }
-        if (listing.ticket.extra.studentOnly && !confirmedStudentCredential(await refreshStudentCredential())) {
-          throw new Error("Wait for your Midnight student credential to confirm before buying this resale ticket.");
-        }
+        if (listing.ticket.extra.studentOnly) throw new Error("Student ticket resale is temporarily unavailable.");
         receipt = await track((beforeSubmit) => buyPreprodResaleTx({
           ...common, beforeSubmit, assetId: listing.assetId, refUtxoTxHash: listing.refUtxoTxHash,
           refUtxoIndex: listing.refUtxoIndex, refUtxoLovelace: listing.refUtxoLovelace,
           askPriceLovelace: listing.askPriceLovelace, sellerPkh: listing.sellerPkh, ticket: listing.ticket,
-          cosignStudentResale: async (input) => {
-            const result = await cosignStudentResaleApi({ ...input, submit: true });
-            if (!result.txHash) throw new Error("The Cardano relayer did not acknowledge submission.");
-            return { txHash: result.txHash };
-          },
           submitViaBackend: submitCardanoTxApi,
         }));
       } else {

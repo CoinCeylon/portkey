@@ -314,7 +314,10 @@ test('scanner access is event and gate scoped and revocation takes effect for ex
   const active = await api.invite(assignedEvent.id, owner, email, 'scanner', 'door-a');
   assert.equal((await api.accept(scanner, active.token)).status, 200);
 
-  const list = await api.request<{ events: { id: string }[] }>('/scanner/events', { session: scanner });
+  const list = await api.request<{ accountId: string; redemptionEnabled: boolean; events: { id: string }[] }>(
+    '/scanner/events', { session: scanner });
+  assert.equal(list.data.accountId, scanner.account.id);
+  assert.equal(list.data.redemptionEnabled, false);
   assert.deepEqual(list.data.events.map(({ id }) => id), [assignedEvent.id]);
   assert.equal((await api.request(`/scanner/events/${publicEvent.id}`, { session: scanner })).status, 403);
   const match = await api.request(`/scanner/events/${assignedEvent.id}?gate=door-a`, { session: scanner });
@@ -441,7 +444,7 @@ test('SQLite applies migrations once, persists accounts and events, and enforces
 
     const reopened = openDatabase(file);
     try {
-      assert.deepEqual(reopened.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      assert.deepEqual(reopened.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
       assert.equal(reopened.prepare('SELECT email FROM users WHERE id = ?').get(owner.account.id)?.email, hostEmail);
       assert.equal(reopened.prepare('SELECT owner_id FROM events WHERE id = ?').get(event.id)?.owner_id, owner.account.id);
       assert.ok(reopened.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'event_staff_user_role'").get());

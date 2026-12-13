@@ -1,7 +1,7 @@
 import { accessSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { openDatabase } from '../src/db.ts';
-import { loadPurchaseApiConfig, loadPurchaseRelayConfig, managedPurchaseDatabasePath } from '../src/purchase-relay-config.ts';
+import { loadPurchaseApiConfig, loadPurchaseRelayConfig, managedPurchaseDatabasePath, requireManagedRelayRoute } from '../src/purchase-relay-config.ts';
 import { readConfiguredRelaySigningKey, readRelaySigningKey, relayVerificationKey } from '../src/purchase-relay-key.ts';
 import { createPurchaseRelay, PurchaseRelayError } from '../src/purchase-relay.ts';
 import { isFixtureDestination, usesFixtureRoute } from '../src/purchase-route.ts';
@@ -27,6 +27,7 @@ async function main() {
   } : managed?.source;
   const config = fixture ?? managed?.relay;
   if (!config || !source) throw new Error('Configure the shared purchase route');
+  if (managed?.relay) requireManagedRelayRoute(process.env, managed.relay);
   if (fixture && !isFixtureDestination(fixture.route)) throw new Error('Fixture authorization requires the published test destination');
   if ('verificationKey' in config && usesFixtureRoute({ ...config.route, verificationKey: config.verificationKey })) {
     throw new Error('Managed authorization requires the agreed Cardano destination and relay key');

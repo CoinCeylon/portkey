@@ -392,6 +392,8 @@ function ResalePanel({ event, onCheckout }: { event: EventItem; onCheckout: (c: 
                 </div>
                 {l.mine ? (
                   <Badge tone="neutral">Yours</Badge>
+                ) : (l.studentOnly ?? event.tiers.find((tier) => tier.id === l.tierId)?.studentOnly) ? (
+                  <Badge tone="neutral">Student resale paused</Badge>
                 ) : (
                   <Button className="h-10 px-3 md:h-9" onClick={() => buyListing(l)}>
                     Buy

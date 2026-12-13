@@ -2,22 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { deserializeAddress, deserializeDatum, type UTxO } from '@meshsdk/core';
-import { blake2b } from '@noble/hashes/blake2.js';
 import {
   CIP68_REF_PREFIX,
   CIP68_USER_PREFIX,
 } from '../../../../packages/sdk/cardano/blueprint.ts';
 import {
-  decodeEventRegistryDatum,
   decodeTicketRefDatum,
-  deriveRegistryBeaconName,
   type PlutusDataJson,
 } from '../../../../packages/sdk/cardano/datum.ts';
 import type {
   ChainResaleListingView,
   ChainTicketView,
   CardanoTransactionObservation,
-  EventRegistryData,
   TicketRefData,
 } from '../../../../packages/shared-types/cardano.ts';
 
@@ -25,11 +21,8 @@ export interface CardanoChainClient {
   fetchScriptUtxos(scriptAddress: string): Promise<UTxO[]>;
   fetchAddressUtxos(address: string): Promise<UTxO[]>;
   fetchTxInfo(txHash: string): Promise<CardanoTransactionObservation>;
-  assertPreprod?(): Promise<void>;
   submitTx(txHex: string): Promise<string>;
 }
-
-const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
 
 function tryDecodeDatum(plutusData: string | undefined): PlutusDataJson | null {
   if (!plutusData) return null;
@@ -38,31 +31,6 @@ function tryDecodeDatum(plutusData: string | undefined): PlutusDataJson | null {
   } catch {
     return null;
   }
-}
-
-export async function findEventRegistryUtxo(
-  client: CardanoChainClient,
-  policyId: string,
-  scriptAddress: string,
-  eventId: string,
-): Promise<{ utxo: UTxO; datum: EventRegistryData; beaconUnit: string } | null> {
-  const beaconAssetName = deriveRegistryBeaconName(blake2b256, eventId);
-  const beaconUnit = policyId.toLowerCase() + beaconAssetName;
-  const utxos = await client.fetchScriptUtxos(scriptAddress);
-  for (const utxo of utxos) {
-    const hasBeacon = utxo.output.amount.some((a) => a.unit.toLowerCase() === beaconUnit && BigInt(a.quantity) === 1n);
-    if (!hasBeacon) continue;
-    const raw = tryDecodeDatum(utxo.output.plutusData);
-    if (!raw) continue;
-    try {
-      const datum = decodeEventRegistryDatum(raw);
-      if (datum.eventId !== eventId || utxo.output.address !== scriptAddress) continue;
-      return { utxo, datum, beaconUnit };
-    } catch {
-      continue;
-    }
-  }
-  return null;
 }
 
 export interface DecodedTicketRefUtxo {

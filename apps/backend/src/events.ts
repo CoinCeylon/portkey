@@ -80,6 +80,10 @@ export function requireEventOwner(db: DatabaseSync, id: string, userId: string) 
 
 export function createEvents(db: DatabaseSync, now: () => number) {
   const registration = db.prepare('SELECT state FROM event_midnight_registrations WHERE event_id = ?');
+  const cardanoRegistration = db.prepare(`
+    SELECT 1 FROM event_cardano_registry_attempts WHERE event_id = ?
+    UNION ALL SELECT 1 FROM event_cardano_registries WHERE event_id = ? LIMIT 1
+  `);
   const serialize = (row: EventRow) => ({
     id: row.id,
     title: row.title,
@@ -163,7 +167,7 @@ export function createEvents(db: DatabaseSync, now: () => number) {
       return transaction(db, () => {
         const { chainStatus: _chain, studentClaimLimit: _limit, id: _id, ...previous } = serialize(requireEventOwner(db, id, userId));
         const data = parse(eventValues, { ...previous, ...patch });
-        const frozen = Boolean(registration.get(id));
+        const frozen = Boolean(registration.get(id) || cardanoRegistration.get(id, id));
         if (frozen && (eventSettingKeys.some((key) => data[key] !== previous[key]) ||
             data.tiers.length !== previous.tiers.length || data.tiers.some((tier, index) => {
               const saved = previous.tiers[index];
@@ -190,7 +194,9 @@ export function createEvents(db: DatabaseSync, now: () => number) {
     deleteDraft(id: string, userId: string) {
       transaction(db, () => {
         const row = requireEventOwner(db, id, userId);
-        if (registration.get(id)) throw new ApiError(409, 'EVENT_SETTINGS_FROZEN', 'A registration request already exists');
+        if (registration.get(id) || cardanoRegistration.get(id, id)) {
+          throw new ApiError(409, 'EVENT_SETTINGS_FROZEN', 'A registration request already exists');
+        }
         if (row.visibility !== 'draft') throw new ApiError(409, 'EVENT_NOT_DRAFT', 'Return the event to draft first');
         db.prepare('DELETE FROM events WHERE id = ? AND owner_id = ?').run(id, userId);
       });
