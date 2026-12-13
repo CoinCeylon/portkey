@@ -25,6 +25,8 @@ import { inlineAssetOutput } from "../../../../packages/sdk/cardano/inline-outpu
 import type { EventRegistryData, TicketRefData } from "@shared/cardano.ts";
 import type { WalletId } from "../data";
 import { addTicketMint } from "./ticket-mint.ts";
+import { signTicketTransaction } from "./sign-ticket.ts";
+import { readPreprodInputs, requireOrganizerPayout } from "./wallet.ts";
 
 const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
 
@@ -41,20 +43,12 @@ async function deriveClientScript(relayerPkh: string, destinationGenesisHash: st
 }
 
 async function prepareWalletTxContext(walletId: WalletId) {
-  const { BrowserWallet, deserializeAddress } = await import("@meshsdk/core");
+  const { BrowserWallet } = await import("@meshsdk/core");
   const wallet = await BrowserWallet.enable(walletId);
-  const networkId = await wallet.getNetworkId();
-  if (networkId !== 0) {
-    throw new Error("Switch wallet to Cardano Preprod before signing transactions");
-  }
-  const utxos = await wallet.getUtxos();
-  const collateralUtxos = await wallet.getCollateral();
-  const collateral = collateralUtxos[0];
+  const { collateral, utxos, changeAddress, pkh } = await readPreprodInputs(wallet);
   if (!collateral) {
-    throw new Error("No Preprod collateral UTxO found. Set up 5 tADA collateral in Wallet first.");
+    throw new Error("No separate 5 tADA collateral found. Recheck your Preprod account and wallet sync.");
   }
-  const changeAddress = await wallet.getChangeAddress();
-  const pkh = deserializeAddress(changeAddress).pubKeyHash;
   return { wallet, utxos, collateral, changeAddress, pkh };
 }
 
@@ -65,7 +59,7 @@ export async function mintPreprodTicketTx(params: {
   registryUtxo: { txHash: string; outputIndex: number; lovelace: string; beaconUnit: string; datum: EventRegistryData };
   tierId: string;
   ticketName: string;
-  organizerAddress?: string;
+  organizerAddressHex: string;
   buyerPkh: string;
   permit?: { permitId: string; expiresAtUnixMs: string; signature: string };
   requirePreprodCollateral: (txHash: string) => Promise<void>;
@@ -73,10 +67,12 @@ export async function mintPreprodTicketTx(params: {
   beforeSubmit: (transaction: { txHash: string; assetId: string }) => void;
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string; assetId: string }> {
-  const { MeshTxBuilder, SLOT_CONFIG_NETWORK, getOutputMinLovelace, pubKeyAddress, resolveTxHash, serializeAddressObj, unixTimeToEnclosingSlot } = await import(
+  const payout = requireOrganizerPayout(params.organizerAddressHex, params.registryUtxo.datum.organizerPkh);
+  const { MeshTxBuilder, SLOT_CONFIG_NETWORK, getOutputMinLovelace, cst, unixTimeToEnclosingSlot } = await import(
     "@meshsdk/core"
   );
-  const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
+  const context = await prepareWalletTxContext(params.walletId);
+  const { collateral, changeAddress, pkh } = context;
   if (pkh !== params.buyerPkh) throw new Error("The Cardano wallet account changed. Reopen checkout with the correct wallet.");
   await params.requirePreprodCollateral(collateral.input.txHash);
   const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
@@ -93,9 +89,8 @@ export async function mintPreprodTicketTx(params: {
     throw new Error("The purchase authorization expires too soon to build a transaction.");
   }
 
-  const feeUtxo = utxos.find(
+  const feeUtxo = context.utxos.find(
     (u) =>
-      !(u.input.txHash === collateral.input.txHash && u.input.outputIndex === collateral.input.outputIndex) &&
       u.output.amount.some((a) => a.unit === "lovelace" && BigInt(a.quantity) >= BigInt(tierCfg.priceLovelace) + 5_000_000n),
   );
   if (!feeUtxo) {
@@ -142,9 +137,7 @@ export async function mintPreprodTicketTx(params: {
     },
   };
 
-  const organizerBech32 =
-    params.organizerAddress ??
-    serializeAddressObj(pubKeyAddress(params.registryUtxo.datum.organizerPkh), 0);
+  const organizerBech32 = cst.Address.fromBytes(cst.HexBlob(payout)).toBech32();
 
   // Both UTxOs are supplied directly. Mesh needs the script size explicitly when there is no fetcher.
   const builder = new MeshTxBuilder({ network: "preprod" })
@@ -190,26 +183,24 @@ export async function mintPreprodTicketTx(params: {
 
   const unsignedTx = await txBuilder.complete();
   params.onSignatureRequested();
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = resolveTxHash(unsignedTx);
-  if (resolveTxHash(signedTx) !== txHash) throw new Error("The wallet changed the transaction body.");
+  const { signedTx, txHash } = await signTicketTransaction(unsignedTx, context, params.registryUtxo);
   params.beforeSubmit({ txHash, assetId: names.suffix });
   const submitted = await params.submitViaBackend(signedTx);
   return { txHash: submitted.txHash, assetId: names.suffix };
 }
 
 async function submitEscrowChange(
-  wallet: Awaited<ReturnType<typeof prepareWalletTxContext>>["wallet"],
+  context: Awaited<ReturnType<typeof prepareWalletTxContext>>,
+  reference: { refUtxoTxHash: string; refUtxoIndex: number },
   unsignedTx: string,
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>,
 ) {
-  const { resolveTxHash } = await import("@meshsdk/core");
-  const txHash = resolveTxHash(unsignedTx);
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  if (resolveTxHash(signedTx) !== txHash) throw new Error("The wallet changed the transaction body.");
+  const { signedTx, txHash } = await signTicketTransaction(unsignedTx, context, {
+    txHash: reference.refUtxoTxHash, outputIndex: reference.refUtxoIndex,
+  });
   let acknowledged: string;
   try {
-    acknowledged = await wallet.submitTx(signedTx);
+    acknowledged = await context.wallet.submitTx(signedTx);
   } catch {
     // Only the same signed bytes may be retried. Keep the original ID on a lost response.
     try {
@@ -237,7 +228,8 @@ export async function listPreprodTicketTx(params: {
 }): Promise<{ txHash: string }> {
   if (params.ticket.extra.studentOnly) throw new Error("Student ticket resale is temporarily unavailable.");
   const { getOutputMinLovelace, MeshTxBuilder } = await import("@meshsdk/core");
-  const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
+  const context = await prepareWalletTxContext(params.walletId);
+  const { utxos, collateral, changeAddress, pkh } = context;
   if (pkh !== params.holderPkh || pkh !== params.ticket.extra.authorizedHolderPkh) {
     throw new Error("Reconnect the current ticket holder’s wallet.");
   }
@@ -283,11 +275,10 @@ export async function listPreprodTicketTx(params: {
     )
     .requiredSignerHash(params.holderPkh.toLowerCase())
     .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos.filter((utxo) =>
-      utxo.input.txHash !== collateral.input.txHash || utxo.input.outputIndex !== collateral.input.outputIndex))
+    .selectUtxosFrom(utxos)
     .complete();
 
-  return submitEscrowChange(wallet, unsignedTx, params.submitViaBackend);
+  return submitEscrowChange(context, params, unsignedTx, params.submitViaBackend);
 }
 
 export async function delistPreprodTicketTx(params: {
@@ -303,7 +294,8 @@ export async function delistPreprodTicketTx(params: {
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string }> {
   const { getOutputMinLovelace, MeshTxBuilder } = await import("@meshsdk/core");
-  const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
+  const context = await prepareWalletTxContext(params.walletId);
+  const { utxos, collateral, changeAddress, pkh } = context;
   if (pkh !== params.holderPkh || pkh !== params.ticket.extra.authorizedHolderPkh) {
     throw new Error("Reconnect the current ticket holder’s wallet.");
   }
@@ -354,11 +346,10 @@ export async function delistPreprodTicketTx(params: {
     )
     .requiredSignerHash(params.holderPkh.toLowerCase())
     .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos.filter((utxo) =>
-      utxo.input.txHash !== collateral.input.txHash || utxo.input.outputIndex !== collateral.input.outputIndex))
+    .selectUtxosFrom(utxos)
     .complete();
 
-  return submitEscrowChange(wallet, unsignedTx, params.submitViaBackend);
+  return submitEscrowChange(context, params, unsignedTx, params.submitViaBackend);
 }
 
 export async function buyPreprodResaleTx(params: {
@@ -371,6 +362,7 @@ export async function buyPreprodResaleTx(params: {
   refUtxoLovelace: string;
   askPriceLovelace: number;
   sellerPkh: string;
+  organizerAddressHex: string;
   ticket: TicketRefData;
   buyerPkh: string;
   requirePreprodCollateral: (txHash: string) => Promise<void>;
@@ -379,8 +371,10 @@ export async function buyPreprodResaleTx(params: {
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string }> {
   if (params.ticket.extra.studentOnly) throw new Error("Student ticket resale is temporarily unavailable.");
-  const { getOutputMinLovelace, MeshTxBuilder, pubKeyAddress, resolveTxHash, serializeAddressObj } = await import("@meshsdk/core");
-  const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
+  const payout = requireOrganizerPayout(params.organizerAddressHex, params.ticket.extra.organizerPkh);
+  const { getOutputMinLovelace, MeshTxBuilder, pubKeyAddress, serializeAddressObj, cst } = await import("@meshsdk/core");
+  const context = await prepareWalletTxContext(params.walletId);
+  const { utxos, collateral, changeAddress, pkh } = context;
   if (pkh !== params.buyerPkh) throw new Error("The Cardano wallet account changed. Reopen checkout with the correct wallet.");
   await params.requirePreprodCollateral(collateral.input.txHash);
   const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
@@ -406,7 +400,7 @@ export async function buyPreprodResaleTx(params: {
   };
 
   const sellerBech32 = serializeAddressObj(pubKeyAddress(params.sellerPkh.toLowerCase()), 0);
-  const organizerBech32 = serializeAddressObj(pubKeyAddress(params.ticket.extra.organizerPkh.toLowerCase()), 0);
+  const organizerBech32 = cst.Address.fromBytes(cst.HexBlob(payout)).toBech32();
 
   const continuing = inlineAssetOutput(scriptAddress, unit100, encodeTicketRefDatum(nextDatum),
     getOutputMinLovelace, BigInt(params.refUtxoLovelace));
@@ -440,8 +434,7 @@ export async function buyPreprodResaleTx(params: {
     )
     .requiredSignerHash(params.buyerPkh.toLowerCase())
     .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos.filter((utxo) =>
-      utxo.input.txHash !== collateral.input.txHash || utxo.input.outputIndex !== collateral.input.outputIndex));
+    .selectUtxosFrom(utxos);
 
   if (params.sellerPkh.toLowerCase() === params.ticket.extra.organizerPkh.toLowerCase()) {
     builder.txOut(organizerBech32, [{ unit: "lovelace", quantity: String(params.askPriceLovelace) }]);
@@ -454,9 +447,9 @@ export async function buyPreprodResaleTx(params: {
 
   const unsignedTx = await builder.complete();
   params.onSignatureRequested();
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = resolveTxHash(unsignedTx);
-  if (resolveTxHash(signedTx) !== txHash) throw new Error("The wallet changed the transaction body.");
+  const { signedTx, txHash } = await signTicketTransaction(unsignedTx, context, {
+    txHash: params.refUtxoTxHash, outputIndex: params.refUtxoIndex,
+  });
   params.beforeSubmit({ txHash, assetId: params.assetId });
   return params.submitViaBackend(signedTx);
 }

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createLiveMidnightStudentProver } from '../../../contracts/midnight/src/student-companion.ts';
 import { startStudentCompanionServer } from '../../../contracts/midnight/src/student-companion-http.ts';
+import { desktopApproval } from './student-approval.ts';
 
 function loadOrCreatePairingToken(): string {
   const fromEnv = process.env.PORTKEY_STUDENT_COMPANION_TOKEN?.trim();
@@ -21,11 +22,12 @@ function loadOrCreatePairingToken(): string {
     if (/^[0-9a-f]{64}$/.test(existing)) {
       return existing;
     }
+    throw new Error('Existing student companion token file is invalid. Restore the original file.');
   }
 
   const token = randomBytes(32).toString('hex');
   mkdirSync(dirname(tokenFile), { recursive: true, mode: 0o700 });
-  writeFileSync(tokenFile, `${token}\n`, { encoding: 'utf8', mode: 0o600 });
+  writeFileSync(tokenFile, `${token}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
   try {
     chmodSync(tokenFile, 0o600);
   } catch {
@@ -47,10 +49,12 @@ async function main() {
 
   const pairingToken = loadOrCreatePairingToken();
   const prover = createLiveMidnightStudentProver();
+  const approvePairing = desktopApproval();
   const server = await startStudentCompanionServer({
     host: '127.0.0.1',
     port,
     pairingToken,
+    approvePairing,
     allowedOrigins,
     prover,
   });
@@ -60,7 +64,7 @@ async function main() {
   console.log(`  Proof server: ${prover.proofServerUrl}`);
   console.log(`  Allowed origins: ${allowedOrigins.join(', ')}`);
   console.log(`  Midnight fee wallet configured: ${prover.configured ? 'yes' : 'no (set PORTKEY_MIDNIGHT_LOCAL_WALLET_SEED)'}`);
-  console.log(`  Pairing token: ${pairingToken}`);
+  console.log(`  Device approval: ${approvePairing ? 'enabled' : 'unavailable (requires a local desktop and Zenity)'}`);
 
   const shutdown = () => {
     void server.close().finally(() => process.exit(0));

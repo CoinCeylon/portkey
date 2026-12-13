@@ -1,3 +1,5 @@
+import type { CardanoWalletChallenge } from '../../../packages/shared-types/wallet-signature.ts';
+import { syntheticWallet } from './support/wallet-proof-fixture.ts';
 // Copyright 2026 CoinCeylon / Portkey Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -552,16 +554,25 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
     assert.equal(blocked.status, 400);
     assert.equal(registryDatum, undefined);
   }
+  const organizerWallet = syntheticWallet('organizer registration');
+  const requestPath = `/events/${activeEventId}/registration`;
+  const challenge = await httpJson(baseUrl, requestPath + '/challenge', {
+    method: 'POST', cookie: host.cookie, csrf: host.csrf, body: { addressHex: organizerWallet.addressHex },
+  });
+  assert.equal(challenge.status, 200);
   const regRes = await httpJson(baseUrl, `/cardano/events/${activeEventId}/registry`, {
     method: 'POST',
     cookie: host.cookie,
     csrf: host.csrf,
-    body: { organizerPkh: relayerPkh },
+    body: organizerWallet.signChallenge(challenge.body as unknown as CardanoWalletChallenge),
   });
   assert.equal(regRes.status, 202);
-  assert.equal(regRes.body.state, 'submitted');
-  assert.equal(regRes.body.registered, false);
-  assert.equal(regRes.body.txHash, '88'.repeat(32));
+  assert.equal(regRes.body.phase, 'requested');
+  assert.equal(regRes.body.txHash, null);
+  await app.locals.eventRegistration.processOne();
+  const progress = await httpJson(baseUrl, requestPath, { cookie: host.cookie });
+  assert.equal(progress.body.phase, 'cardano_finality');
+  assert.equal(progress.body.txHash, '88'.repeat(32));
   const registryPath = `/cardano/events/${activeEventId}/registry`;
   for (const visible of [false, true]) {
     registryVisible = visible;

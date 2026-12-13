@@ -4,10 +4,11 @@ import { deserializeDatum } from '@meshsdk/core';
 import { blake2b } from '@noble/hashes/blake2.js';
 import { CARDANO_PREPROD_CONFIRMATION_DEPTH, type EventRegistryData } from '../../../../packages/shared-types/cardano.ts';
 import { decodeEventRegistryDatum, deriveRegistryBeaconName, type PlutusDataJson } from '../../../../packages/sdk/cardano/datum.ts';
+import { parseCardanoPaymentAddress } from '../cardano-address.ts';
 import { transaction } from '../db.ts';
 import { requireEventOwner } from '../events.ts';
 import { ApiError } from '../http.ts';
-import { cardanoRouteConflict } from '../purchase-route.ts';
+import { cardanoRouteConflict, usesFixtureBuyer } from '../purchase-route.ts';
 import type { PurchaseApiOptions } from '../purchases.ts';
 import { withCardanoDeadline } from '../ticket-ownership.ts';
 import { readStableCardano, requireCanonicalOutput, singletonAsset, type CardanoChainPoint, type CardanoEvidenceReader } from './blockfrost-evidence.ts';
@@ -73,6 +74,13 @@ export function createCardanoRegistry(db: DatabaseSync, config: CardanoConfig, p
   const { policyId, scriptAddress } = config;
   const localQuery = db.prepare('SELECT * FROM event_cardano_registries WHERE event_id = ?');
   const attemptQuery = db.prepare('SELECT * FROM event_cardano_registry_attempts WHERE event_id = ?');
+  // The datum commits to the payment key only. Retain the exact address the
+  // organizer signed, including the stake credential for a base address.
+  const payoutQuery = db.prepare(`
+    SELECT j.address_hex FROM event_registration_jobs j
+    JOIN events e ON e.id = j.event_id AND e.owner_id = j.owner_id
+    WHERE j.event_id = ? AND j.organizer_pkh = ? AND j.phase = 'confirmed'
+  `);
   const local = (eventId: string) => localQuery.get(eventId) as Local | undefined;
   const attempt = (eventId: string) => attemptQuery.get(eventId) as Attempt | undefined;
   const saveLocal = db.prepare(`
@@ -82,9 +90,14 @@ export function createCardanoRegistry(db: DatabaseSync, config: CardanoConfig, p
 
   function view(eventId: string, state: PublicState, onChain?: RegistryOutput) {
     const row = local(eventId);
+    const pkh = onChain?.datum.organizerPkh;
+    const address = state === 'confirmed' && pkh && row?.organizer_pkh === pkh &&
+      !/^0+$/.test(pkh) && !usesFixtureBuyer(pkh) ? payoutQuery.get(eventId, pkh)?.address_hex : null;
+    const organizerAddressHex = typeof address === 'string' &&
+      parseCardanoPaymentAddress(address)?.paymentKeyHash === pkh ? address : null;
     const submitted = attempt(eventId)?.tx_hash ?? row?.tx_hash ?? null;
     return { eventId, state, registered: state === 'confirmed', txHash: submitted,
-      local: row ? { policyId: row.policy_id, scriptAddress: row.script_address, organizerPkh: row.organizer_pkh,
+      local: row ? { policyId: row.policy_id, scriptAddress: row.script_address, organizerPkh: row.organizer_pkh, organizerAddressHex,
         txHash: row.tx_hash, explorerUrl: buildExplorerTxUrl(config.explorerBaseUrl, row.tx_hash), createdAt: row.created_at } : null,
       onChain: onChain ?? null };
   }
@@ -114,8 +127,8 @@ export function createCardanoRegistry(db: DatabaseSync, config: CardanoConfig, p
           !registryMatches(output.datum, expectedRegistry(db, config, purchases, eventId, organizer))) {
         throw new ApiError(409, 'REGISTRY_CONFLICT', 'Registry bindings changed while reading Cardano');
       }
-      saveLocal.run(eventId, policyId, scriptAddress, organizer, prior?.tx_hash ?? output.txHash, now());
-      if (prior) {
+      if (!local(eventId)) saveLocal.run(eventId, policyId, scriptAddress, organizer, prior?.tx_hash ?? output.txHash, now());
+      if (prior && prior.state !== 'confirmed') {
         db.prepare(`UPDATE event_cardano_registry_attempts SET state = 'confirmed', lease_token = NULL, lease_until = NULL,
           updated_at = ? WHERE event_id = ?`).run(now(), eventId);
       }
@@ -270,5 +283,5 @@ export function createCardanoRegistry(db: DatabaseSync, config: CardanoConfig, p
     });
   }
 
-  return { status, register };
+  return { status, register, available: !!(client && evidence && prepare && policyId && scriptAddress) };
 }

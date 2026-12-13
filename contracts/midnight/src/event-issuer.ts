@@ -38,9 +38,10 @@ export async function openEventIssuer(source: {
         }
         return { block, eventRegistered: ledger.events.member(eventId), tiers };
       },
-      submit(event: string, tier?: { id: string; studentOnly: boolean }) {
+      submit(event: string, tier?: { id: string; studentOnly: boolean }, onSubmitted?: (txId: string) => void) {
         const eventId = encodeEventId(event);
-        return tier ? issuer.submitTier(address, eventId, encodeTierId(tier.id), tier.studentOnly) : issuer.submitEvent(address, eventId);
+        return tier ? issuer.submitTier(address, eventId, encodeTierId(tier.id), tier.studentOnly, onSubmitted) :
+          issuer.submitEvent(address, eventId, onSubmitted);
       },
     };
   } catch (error) {

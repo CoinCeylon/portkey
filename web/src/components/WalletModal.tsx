@@ -64,10 +64,15 @@ export function WalletModal() {
           </div>
         )}
 
-        {wallet?.isLive && !wallet.wrongNetwork && !wallet.hasCollateral && (
+        {wallet?.isLive && !wallet.wrongNetwork && wallet.hasCollateral == null && (
+          <p role="alert" className="type-body text-[13px] text-ink-secondary">
+            Couldn’t check your wallet funds. Select your Preprod wallet below to reconnect.
+          </p>
+        )}
+        {wallet?.isLive && !wallet.wrongNetwork && wallet.hasCollateral === false && !statusMsg && (
           <div className="flex flex-col gap-2 rounded-control border border-accent-amber bg-canvas p-3">
             <p className="type-body text-[13px] text-ink-primary">
-              Smart contract transactions need a pure 5 tADA collateral UTxO.
+              No separate 5 tADA output found. Check the account and wait for wallet sync first. Setup creates a new output and costs a network fee.
             </p>
             <Button variant="outline" onClick={handleCollateral} disabled={colBusy}>
               {colBusy && <LoaderCircle size={15} className="animate-spin" />}

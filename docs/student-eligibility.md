@@ -50,11 +50,11 @@ The production entry point checks actual SMTP connectivity, authentication, and 
 
 ## Student client and HTTP API
 
-The frontend automates local 32-byte key generation, encrypted/CLI backup & recovery, and permit proving via the paired loopback companion; see [Student companion and automated permit proving](student-companion.md). The CLI steps below remain available for terminal workflows.
+The browser manages local key generation, encrypted backups and recovery. The [local student companion](student-companion.md) handles permit proving after device approval. The CLI steps below remain available for terminal workflows.
 
 The frontend client must generate 32 random bytes on the student device and derive the 32-byte commitment with the generated Compact `deriveStudentCommitment` function. Send it as 64 lowercase hexadecimal characters without a prefix. Keep the secret in student-controlled storage and retrieve the public membership tree from the indexer on the client when claiming. Obtain the path locally and pass the secret and path only to the student's trusted proving process. If the student loses their secret, B4 has no recovery or reissuance flow.
 
-The live verification drawer accepts the public commitment from the CLI. Use the same private file for the eventual permit claim. Run from `apps/backend` and keep student storage outside the repository. [CLI-assisted purchase instructions](purchase-api.md#cli-assisted-checkout)
+The verification drawer derives the commitment automatically. If you enrolled with the CLI, restore the original private file locally in that drawer. The following independent API example starts with a new test account. Run it from `apps/backend` and keep student storage outside the repository. See [permit recovery](funded-demo.md#optional-cli-recovery).
 
 ```bash
 umask 077

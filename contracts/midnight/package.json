@@ -17,7 +17,7 @@
     "typecheck:credentials": "tsc --noEmit -p tsconfig.credentials.json",
     "test": "node --test test/counter.test.ts",
     "test:integration": "node --test test/counter.integration.test.ts",
-    "test:credentials": "node --experimental-test-module-mocks --test test/portkey.test.ts test/portkey-deployment.test.ts",
+    "test:credentials": "node --experimental-test-module-mocks --test test/portkey.test.ts test/portkey-deployment.test.ts test/portkey-fees.test.ts",
     "test:credentials:integration": "node --test test/portkey.integration.test.ts"
   },
   "dependencies": {

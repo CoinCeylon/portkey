@@ -5,7 +5,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GATE_QR_SLOT_MS } from "@sdk/gate-qr.ts";
 import { revokeGateSessionApi } from "@/lib/api";
-import { activateGateSession, renderGateQr, verifyActiveGateSession, type ActiveGateSession } from "@/lib/cardano/gate-session";
+import { activateGateSession, gateAdmissionNotice, renderGateQr, verifyActiveGateSession, type ActiveGateSession } from "@/lib/cardano/gate-session";
 import { openCip30Wallet } from "@/lib/cardano/wallet";
 import type { EventItem, Pass } from "@/lib/data";
 import { useStore } from "@/lib/store";
@@ -18,7 +18,8 @@ export function GateQrModal({ pass, event, onClose }: ModalProps) {
   if (!pass || !event || pass.eventId !== event.id) return null;
   const scope = JSON.stringify([backendAccountId, session?.role, wallet?.id, wallet?.addressHex, wallet?.pkh,
     wallet?.isLive, wallet?.wrongNetwork, cardanoConfig?.enabled, cardanoConfig?.destinationGenesisHash,
-    cardanoConfig?.policyId, pass.assetId, pass.eventId, pass.tierId, pass.status, pass.chainTicket?.extra?.status]);
+    cardanoConfig?.policyId, pass.assetId, pass.eventId, pass.tierId, pass.status, pass.chainTicket?.extra?.status,
+    event.startsAt, event.endsAt]);
   return <GateQrDialog key={scope} pass={pass} event={event} onClose={onClose} />;
 }
 
@@ -28,6 +29,19 @@ function GateQrDialog({ pass, event, onClose }: { pass: Pass; event: EventItem; 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const pending = useRef<AbortController | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const notice = gateAdmissionNotice(event, now);
+  useEffect(() => {
+    const refresh = () => setNow(Date.now());
+    const boundary = [Date.parse(event.startsAt ?? ""), Date.parse(event.endsAt ?? "")].find(time => time > now);
+    if (boundary === undefined) return;
+    const timer = window.setTimeout(refresh, Math.min(2_147_483_647, Math.max(0, boundary - Date.now())));
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [event.startsAt, event.endsAt, now]);
   const blocked = session?.role !== "attendee" || !backendAccountId ? "Sign in to your attendee account to activate this ticket."
     : !wallet?.isLive || wallet.wrongNetwork ? "Connect the ticket holder’s Cardano Preprod wallet."
     : !cardanoConfig?.enabled ? "The Cardano gate service is unavailable." : null;
@@ -51,7 +65,7 @@ function GateQrDialog({ pass, event, onClose }: { pass: Pass; event: EventItem; 
   }, []);
 
   async function activate() {
-    if (pending.current || blocked || !wallet || !cardanoConfig) return;
+    if (pending.current || blocked || notice || !wallet || !cardanoConfig) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
@@ -107,15 +121,19 @@ function GateQrDialog({ pass, event, onClose }: { pass: Pass; event: EventItem; 
             <MicroLabel className="mt-4 text-ink-secondary">{event.dateLabel}</MicroLabel>
             <h2 className="type-card-title mt-2">{event.title}</h2>
             <p className="type-body mt-1 text-[13px] text-ink-secondary">{event.venue}</p>
-            <p className="type-body mt-4 text-ink-secondary">{blocked ?? "Sign the gate challenge in your wallet to activate your QR."}</p>
-            {message && (
+            <p role="status" className="type-body mt-4 text-ink-secondary">{notice ?? blocked ?? "Sign the gate challenge in your wallet to activate your QR."}</p>
+            {!notice && message && (
               <div role="status" className="mt-4 flex items-start gap-2 rounded-control border border-subtle bg-canvas p-3 text-left text-ink-secondary">
                 <TriangleAlert size={15} className="mt-0.5 shrink-0" /><span className="type-body text-[12px]">{message}</span>
               </div>
             )}
-            <Button block className="mt-6" onClick={() => void activate()} disabled={busy || !!blocked}>
-              {busy && <LoaderCircle size={16} className="animate-spin" />}Activate QR
-            </Button>
+            {notice ? (
+              <Button block className="mt-6" variant="outline" onClick={onClose}>Back to passes</Button>
+            ) : (
+              <Button block className="mt-6" onClick={() => void activate()} disabled={busy || !!blocked}>
+                {busy && <LoaderCircle size={16} className="animate-spin" />}Activate QR
+              </Button>
+            )}
           </div>
         ) : (
           <div className="flex flex-col items-center">

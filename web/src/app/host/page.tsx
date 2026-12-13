@@ -2,15 +2,52 @@
 
 import Link from "next/link";
 import { Plus, ScanLine, Settings, Users } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge, EmptyState, MicroLabel, Price, SelectMenu, cx } from "@/components/ui";
+import { getCardanoRegistryApi, type CardanoRegistryView } from "@/lib/api";
+import { eventSales } from "@/lib/cardano/event-sales";
 import { useStore } from "@/lib/store";
 
 export default function HostPage() {
-  const { session, events, canManageEvent, hydrated, eventsLoading, eventsError } = useStore();
+  const { session, events, canManageEvent, hydrated, eventsLoading, eventsError, cardanoConfig, apiOnline } = useStore();
   const [scope, setScope] = useState<string>("all");
 
-  const myEvents = useMemo(() => events.filter((e) => canManageEvent(e)), [events, canManageEvent]);
+  const owned = useMemo(() => events.filter((e) => canManageEvent(e)), [events, canManageEvent]);
+  const policy = cardanoConfig?.policyId;
+  const ids = owned.filter(e => e.fromApi && e.settingsFrozen !== false).map(e => e.id).sort().join(",");
+  const [registries, setRegistries] = useState<Record<string, CardanoRegistryView | null>>({});
+  useEffect(() => {
+    if (!ids || !apiOnline || !policy) return;
+    let active = true;
+    let refreshing = false;
+    const refresh = async () => {
+      if (refreshing || document.hidden) return;
+      refreshing = true;
+      // Bound concurrent reads against the shared Preprod provider.
+      const queue = ids.split(",");
+      const read = async () => {
+        while (active && queue.length) {
+          const id = queue.shift()!;
+          const view = await getCardanoRegistryApi(id);
+          if (active) setRegistries(previous => ({ ...previous, [id]: view }));
+        }
+      };
+      await Promise.all([read(), read()]);
+      refreshing = false;
+    };
+    void refresh();
+    const timer = setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [ids, apiOnline, policy]);
+
+  const myEvents = useMemo(() => owned.map(e => ({
+    ...e, sales: eventSales(e, apiOnline ? registries[e.id] : null, policy),
+  })), [owned, apiOnline, registries, policy]);
 
   const activeScope = scope !== "all" && myEvents.some((e) => e.id === scope) ? scope : "all";
 
@@ -20,12 +57,10 @@ export default function HostPage() {
   );
 
   const kpis = useMemo(() => {
-    const sold = scopedEvents.reduce((sum, e) => sum + e.tiers.reduce((s, t) => s + t.sold, 0), 0);
+    const ready = scopedEvents.every(e => e.sales);
+    const sold = ready ? scopedEvents.reduce((sum, e) => sum + e.sales!.sold, 0) : "—";
     const supply = scopedEvents.reduce((sum, e) => sum + e.tiers.reduce((s, t) => s + t.supply, 0), 0);
-    const revenueLkr = scopedEvents.reduce(
-      (sum, e) => sum + e.tiers.reduce((s, t) => s + t.sold * t.priceLkr, 0),
-      0,
-    );
+    const revenueLkr = ready ? scopedEvents.reduce((sum, e) => sum + e.sales!.revenueLkr, 0) : null;
     const checkedIn = scopedEvents.reduce((sum, e) => sum + e.checkedIn, 0);
     const royaltiesLkr = scopedEvents.reduce((sum, e) => sum + e.royaltiesLkr, 0);
     return { sold, supply, revenueLkr, checkedIn, royaltiesLkr };
@@ -112,7 +147,7 @@ export default function HostPage() {
         <div className="border-b border-subtle px-4 py-3.5 sm:border-b-0 sm:border-r">
           <MicroLabel>Primary Revenue</MicroLabel>
           <div className="mt-1.5">
-            <Price lkr={kpis.revenueLkr} stacked primaryClassName="text-[18px] sm:text-[22px] leading-[24px] font-bold" />
+            {kpis.revenueLkr === null ? "—" : <Price lkr={kpis.revenueLkr} stacked primaryClassName="text-[18px] sm:text-[22px] leading-[24px] font-bold" />}
           </div>
         </div>
 
@@ -134,6 +169,14 @@ export default function HostPage() {
           </p>
         </div>
       </section>
+
+      {kpis.revenueLkr === null && (
+        <p role="status" className="type-body mt-2 text-ink-secondary">
+          {apiOnline && policy && scopedEvents.some(e => !e.sales && registries[e.id] === undefined)
+            ? "Checking confirmed sales on Cardano…"
+            : "Some sales could not be confirmed. Totals are hidden until the next successful refresh."}
+        </p>
+      )}
 
       {/* Owned Events */}
       <section className="mt-8">
@@ -161,7 +204,7 @@ export default function HostPage() {
             {/* Mobile cards */}
             <div className="flex flex-col gap-3 md:hidden">
               {myEvents.map((e) => {
-                const sold = e.tiers.reduce((s, t) => s + t.sold, 0);
+                const sold = e.sales?.sold ?? "—";
                 const supply = e.tiers.reduce((s, t) => s + t.supply, 0);
                 return (
                   <article key={e.id} className="flex flex-col gap-4 rounded-control border border-subtle bg-surface p-4">
@@ -231,7 +274,7 @@ export default function HostPage() {
                 </thead>
                 <tbody className="divide-y divide-subtle">
                   {myEvents.map((e) => {
-                    const sold = e.tiers.reduce((s, t) => s + t.sold, 0);
+                    const sold = e.sales?.sold ?? "—";
                     const supply = e.tiers.reduce((s, t) => s + t.supply, 0);
                     const selectedRow = activeScope === e.id;
                     return (

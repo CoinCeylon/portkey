@@ -1,9 +1,10 @@
 "use client";
 
-import { Check, ExternalLink, KeyRound, LoaderCircle, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Check, ExternalLink, ShieldCheck, LoaderCircle, TriangleAlert } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import {
   ApiClientError,
+  fetchMe,
   getCardanoRegistryApi,
   getCardanoResalesApi,
   getCardanoTxStatusApi,
@@ -26,13 +27,14 @@ import {
 import { obtainPurchaseAuthorization } from "@/lib/cardano/purchase-authorization";
 import { requireStudentPurchaseSource } from "@/lib/cardano/student-purchase";
 import { buyPreprodResaleTx, mintPreprodTicketTx } from "@/lib/cardano/tx-builders";
-import { signCip30Data } from "@/lib/cardano/wallet";
+import { confirmedRegistry } from "@/lib/cardano/event-sales";
+import { requireOrganizerPayout, signCip30Data } from "@/lib/cardano/wallet";
 import { NETWORK_FEE_ADA, type Listing } from "@/lib/data";
 import { formatAda } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import {
   resolveStudentPurchasePermit,
-  saveCompanionPairing,
+  StudentCompanionActionError,
   StudentCompanionPairingRequiredError,
 } from "@/lib/student-companion-client";
 import { readStudentIdentity } from "@/lib/student-identity";
@@ -55,8 +57,10 @@ export type CheckoutItem = {
 const phaseLabels = {
   ready: "Ready to check your ticket purchase",
   checking: "Checking wallet and ticket availability",
-  proving: "Generating private eligibility proof",
-  confirming_permit: "Confirming Midnight permit",
+  device_approval: "Waiting for your approval on this computer",
+  device_paused: "Student verification paused",
+  proving: "Checking your student pass privately",
+  confirming_permit: "Confirming student eligibility on Midnight",
   permit_pending: "Purchase authorization is still pending",
   authorizing: "Awaiting wallet approval",
   signing: "Awaiting wallet approval",
@@ -86,10 +90,10 @@ async function withStudentEventClaimLock<T>(accountId: string, eventId: string, 
 }
 
 export function CheckoutModal({ item, onClose }: { item: CheckoutItem | null; onClose: () => void }) {
-  const { wallet, session } = useStore();
+  const { wallet, session, backendAccountId } = useStore();
   return item ? (
     <LiveCheckout
-      key={JSON.stringify([item.eventId, item.tierId, item.listingId, wallet?.pkh, session?.id])}
+      key={JSON.stringify([item.eventId, item.tierId, item.listingId, wallet?.pkh, session?.id, backendAccountId])}
       item={item}
       onClose={onClose}
     />
@@ -117,7 +121,9 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
   const [pending, setPending] = useState<PendingPurchase | null>(null);
   const [explorerUrl, setExplorerUrl] = useState<string | null>(null);
   const [companionPrompt, setCompanionPrompt] = useState<StudentCompanionPairingRequiredError | null>(null);
-  const [pairingTokenInput, setPairingTokenInput] = useState("");
+  const [approvalMatch, setApprovalMatch] = useState("");
+  const approval = useRef<AbortController | null>(null);
+  useEffect(() => () => approval.current?.abort(), []);
   const [needsKeyRestore, setNeedsKeyRestore] = useState(false);
   const running = useRef(false);
 
@@ -177,6 +183,8 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
   async function start() {
     if (running.current || phase === "confirmed") return;
     running.current = true;
+    const controller = new AbortController();
+    approval.current = controller;
     setBusy(true);
     setError(null);
     setCompanionPrompt(null);
@@ -225,7 +233,14 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
         return;
       }
 
+      // Resolve payout before requesting a single-use student permit.
+      const registry = confirmedRegistry(await getCardanoRegistryApi(eventId), eventId, policy);
+      if (!registry) {
+        throw new Error("The event registry could not be verified on Cardano Preprod. Check back after registration.");
+      }
+      const onChain = registry.onChain;
       const common = {
+        organizerAddressHex: requireOrganizerPayout(registry.local.organizerAddressHex, onChain.datum.organizerPkh),
         walletId: actualWallet.id,
         relayerPkh: cardanoConfig.relayerPkh,
         destinationGenesisHash: genesis,
@@ -282,17 +297,8 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
           }),
         );
       } else {
-        const registry = await getCardanoRegistryApi(eventId);
-        if (registry?.state !== "confirmed" || !registry.onChain) {
-          throw new Error(
-            "The event registry is not confirmed on Cardano Preprod. Check back after the organiser completes registration.",
-          );
-        }
-        const onChain = registry.onChain;
         const tier = onChain.datum.tiers.find((candidate) => candidate.tierId === tierId);
         if (
-          onChain.datum.eventId !== eventId ||
-          !onChain.beaconUnit.startsWith(policy) ||
           !tier ||
           tier.studentOnly !== item.studentOnly ||
           tier.priceLovelace !== item.unitLovelace
@@ -307,6 +313,10 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
           if (!backendAccountId) {
             throw new Error("Sign in to a live attendee account to buy student tickets.");
           }
+          // Verify the funding network before consuming a one-per-event student permit.
+          // The builder checks the freshly selected input again before asking for a signature.
+          if (!actualWallet.collateralTxHash) throw new Error("Reconnect your Preprod wallet to check collateral.");
+          await common.requirePreprodCollateral(actualWallet.collateralTxHash);
           const [readiness, registration, credential] = await Promise.all([
             getPurchaseReadinessApi(eventId, tierId),
             getEventChainRegistrationApi(eventId),
@@ -324,7 +334,7 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
           if (!localIdentity) {
             setNeedsKeyRestore(true);
             throw new Error(
-              "Your private student key is not on this browser. Restore your credential backup in Verify university status.",
+              "This browser doesn’t have your student pass. Use the browser where you verified or restore your backup.",
             );
           }
 
@@ -338,6 +348,27 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
               tierId,
               buyerPaymentKeyHash: actualWallet.pkh,
               storage: window.localStorage,
+              approval: {
+                sessionStorage: window.sessionStorage,
+                signal: controller.signal,
+                onPrompt: (match) => {
+                  setApprovalMatch(match);
+                  setPhase("device_approval");
+                },
+                onApproved: async () => {
+                  setPhase("checking");
+                  // The student may have switched accounts while the desktop prompt was open.
+                  const [current, me] = await Promise.all([refreshWallet(), fetchMe()]);
+                  if (me?.account.id !== backendAccountId) {
+                    throw new Error("Your sign-in changed. Sign in again before using your student pass.");
+                  }
+                  requireLivePurchase({ quantity: item.qty, apiOnline, configured: !!cardanoConfig.enabled, wallet: current });
+                  if (current?.pkh !== actualWallet.pkh || current.collateralTxHash !== actualWallet.collateralTxHash ||
+                      readStudentIdentity(window.localStorage, backendAccountId)?.commitmentHex !== localIdentity.commitmentHex) {
+                    throw new Error("Your wallet or student pass changed. Reopen checkout to check it again.");
+                  }
+                },
+              },
               probeRelayPermitFinalized: async (candidatePermitId) => {
                 const probe = await requestPurchaseChallengeApi(
                   eventId,
@@ -352,6 +383,7 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
               },
             });
 
+            controller.signal.throwIfAborted();
             setPhase("confirming_permit");
             const result = await obtainPurchaseAuthorization(
               {
@@ -409,38 +441,43 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
       }
       await checkSettlement(receipt);
     } catch (err) {
-      if (err instanceof StudentCompanionPairingRequiredError) {
-        setCompanionPrompt(err);
+      if (controller.signal.aborted) {
         setPhase("ready");
-        setError(null);
+      } else if (err instanceof StudentCompanionPairingRequiredError) {
+        setCompanionPrompt(err);
+        setPhase("device_paused");
+      } else if (err instanceof StudentCompanionActionError) {
+        const pendingPermit = err.code === "PERMIT_SUBMISSION_UNCERTAIN";
+        setPhase(pendingPermit ? "permit_pending" : "failed");
+        setNeedsKeyRestore(err.code === "CREDENTIAL_NOT_REGISTERED");
+        const messages: Partial<Record<typeof err.code, string>> = {
+          CREDENTIAL_NOT_REGISTERED: "We couldn’t verify this pass. Use the browser where you verified or restore the original backup.",
+          EVENT_ALREADY_CLAIMED: "You’ve already claimed a student ticket for this event. Check Passes or retry with the original wallet and tier.",
+          TIER_NOT_ELIGIBLE: "This tier isn’t available for student tickets. Refresh the event and try again.",
+          DEPLOYMENT_MISMATCH: "Your student pass and this event use different networks. Contact the event team.",
+          PERMIT_SUBMISSION_UNCERTAIN: "We’re waiting for your previous request. Check again shortly with the same wallet and ticket.",
+          PROOF_SERVER_UNAVAILABLE: "Student verification is unavailable on this computer. Ask the event team to check Portkey Student.",
+        };
+        setError(messages[err.code] ?? "We couldn’t check your student pass. Wait a moment and try again with the same wallet.");
       } else {
         setPhase(pending ? "uncertain" : err instanceof ApiClientError && err.status === 202 ? "permit_pending" : "failed");
         setError(err instanceof Error ? err.message : "Cardano purchase could not be completed.");
       }
     } finally {
+      approval.current = null;
       running.current = false;
       setBusy(false);
     }
   }
 
-  const handleCompanionPair = (event: FormEvent) => {
-    event.preventDefault();
-    if (!companionPrompt || busy) return;
-    try {
-      saveCompanionPairing(window.localStorage, {
-        url: companionPrompt.companionUrl,
-        token: pairingTokenInput,
-      });
-      setPairingTokenInput("");
-      setCompanionPrompt(null);
-      void start();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save local student companion pairing.");
-    }
+  const awaitingDevice = phase === "device_approval";
+  const close = () => {
+    if (awaitingDevice) approval.current?.abort();
+    if (!busy || awaitingDevice) onClose();
   };
 
   const studentStepIndex =
-    phase === "proving"
+    phase === "proving" || awaitingDevice || phase === "device_paused"
       ? 1
       : phase === "confirming_permit" || phase === "permit_pending"
         ? 2
@@ -451,7 +488,7 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
             : 0;
 
   return (
-    <Modal open onClose={busy ? () => {} : onClose} title={phase === "confirmed" ? "Purchase confirmed" : "Checking out"}>
+    <Modal open onClose={close} title={phase === "confirmed" ? "Purchase confirmed" : "Checking out"}>
       <div className="flex flex-col gap-5">
         <div className="flex items-start justify-between gap-4 border-b border-subtle pb-4">
           <div>
@@ -471,10 +508,10 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
         {item.studentOnly && !listingId && (
           <ol className="grid grid-cols-4 gap-1.5 rounded-control border border-subtle bg-canvas p-3 text-[11px]">
             {[
-              { n: 1, label: "Eligibility proof" },
-              { n: 2, label: "Midnight permit" },
+              { n: 1, label: "Student pass" },
+              { n: 2, label: "Eligibility" },
               { n: 3, label: "Wallet approval" },
-              { n: 4, label: "Ticket confirm" },
+              { n: 4, label: "Ticket" },
             ].map((step) => (
               <li
                 key={step.n}
@@ -512,48 +549,31 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
           </p>
         )}
 
+        {item.studentOnly && !listingId && phase === "ready" && (
+          <p className="type-body text-[13px] text-ink-secondary">
+            Continuing links your student discount to this wallet and ticket type for this event.
+            If Portkey Student opens, approve the check on this computer. You’ll review payment separately in your wallet.
+          </p>
+        )}
+
+        {awaitingDevice && (
+          <div className="flex items-start gap-2.5 rounded-control border border-subtle bg-canvas p-3.5" role="status">
+            <ShieldCheck size={17} className="mt-0.5 shrink-0 text-accent-blue" />
+            <div>
+              <p className="type-section text-[14px]">Check the Portkey Student window</p>
+              <p className="type-body mt-1 text-[13px] text-ink-secondary">
+                Select <strong>Allow</strong> only if the website matches and both windows show{" "}
+                <strong className="font-mono text-ink-primary">{approvalMatch}</strong>.
+                This lets Portkey check your pass for up to an hour. No typing is needed.
+              </p>
+            </div>
+          </div>
+        )}
+
         {companionPrompt && (
-          <form onSubmit={handleCompanionPair} className="flex flex-col gap-3 rounded-control border border-subtle bg-canvas p-3.5">
-            <div className="flex items-start gap-2.5">
-              <KeyRound size={16} className="mt-0.5 shrink-0 text-accent-blue" />
-              <div>
-                <p className="type-section text-[14px]">Connect local student prover</p>
-                <p className="type-body mt-1 text-[13px] text-ink-secondary">
-                  {companionPrompt.message}
-                </p>
-                <p className="mt-1.5 font-mono text-[11px] text-ink-secondary">
-                  npm --prefix apps/backend run student:companion
-                </p>
-              </div>
-            </div>
-            {companionPrompt.reason !== "offline" && (
-              <label className="type-body flex flex-col gap-1.5 text-[13px]">
-                <span>Pairing token</span>
-                <input
-                  type="password"
-                  required
-                  minLength={32}
-                  disabled={busy}
-                  spellCheck={false}
-                  autoComplete="off"
-                  value={pairingTokenInput}
-                  onChange={(event) => setPairingTokenInput(event.target.value)}
-                  className="h-10 min-w-0 rounded-control border border-field bg-surface px-3 font-mono text-ink-primary focus:border-strong"
-                />
-              </label>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {companionPrompt.reason === "offline" ? (
-                <Button type="button" disabled={busy} onClick={() => void start()}>
-                  Retry companion connection
-                </Button>
-              ) : (
-                <Button type="submit" disabled={busy || pairingTokenInput.trim().length < 32}>
-                  Pair and generate proof
-                </Button>
-              )}
-            </div>
-          </form>
+          <p role="alert" className="type-body rounded-control border border-subtle bg-canvas p-3.5 text-[13px] text-ink-secondary">
+            {companionPrompt.message}
+          </p>
         )}
 
         {explorerUrl && (
@@ -562,7 +582,9 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
           </a>
         )}
 
-        {phase === "confirmed" ? (
+        {awaitingDevice ? (
+          <Button variant="outline" block onClick={() => approval.current?.abort()}>Cancel approval</Button>
+        ) : phase === "confirmed" ? (
           <Button block onClick={onClose}>Done</Button>
         ) : (
           <div className="flex flex-col gap-2 min-[375px]:flex-row">
@@ -578,12 +600,12 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
                   openVerify();
                 }}
               >
-                {needsKeyRestore ? "Restore student key" : "Verify university status"}
+                {needsKeyRestore ? "Restore student pass" : "Verify university status"}
               </Button>
             )}
-            {!companionPrompt && (
+            {!needsKeyRestore && (
               <Button className="min-[375px]:flex-1" disabled={busy} onClick={() => void start()}>
-                {pending ? "Check confirmation" : "Continue purchase"}
+                {pending ? "Check confirmation" : companionPrompt ? "Try again" : "Continue purchase"}
               </Button>
             )}
           </div>

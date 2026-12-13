@@ -18,12 +18,13 @@ async function start() {
   if (config.databasePath !== ':memory:') mkdirSync(dirname(config.databasePath), { recursive: true, mode: 0o700 });
   const db = openDatabase(config.databasePath);
   let blockchain: Awaited<ReturnType<typeof prepareBlockchainServices>> | undefined;
+  let stopRegistrations: (() => Promise<void>) | undefined;
   let stopStudentWorker: (() => Promise<void>) | undefined;
   let stopRedemptionWorker: (() => Promise<void>) | undefined;
   let stoppingWorkers: Promise<PromiseSettledResult<void | undefined>[]> | undefined;
 
   function stopWorkers() {
-    return stoppingWorkers ??= Promise.allSettled([stopRedemptionWorker?.(), stopStudentWorker?.()]);
+    return stoppingWorkers ??= Promise.allSettled([stopRedemptionWorker?.(), stopStudentWorker?.(), stopRegistrations?.()]);
   }
 
   async function close() {
@@ -50,6 +51,9 @@ async function start() {
     }
     const server = app.listen(config.port, config.host, () => {
       console.info(JSON.stringify({ event: 'listening', port: config.port }));
+      if (!stoppingWorkers) {
+        stopRegistrations = app.locals.eventRegistration.start(() => log('event_registration_worker_failed'));
+      }
       if (gateRedemption && !stoppingWorkers) {
         stopRedemptionWorker = startGateRedemptionWorker(
           () => app.locals.gateRedemption.processOne(), () => log('gate_redemption_worker_failed'));

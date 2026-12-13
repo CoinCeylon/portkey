@@ -9,15 +9,15 @@ import { Badge, Button, Modal, EmptyState, MicroLabel, Price, RulesStrip, Select
 import {
   ApiClientError,
   getCardanoRegistryApi,
-  getEventChainRegistrationApi,
-  registerCardanoEventApi,
-  requestEventChainRegistrationApi,
+  getRegistrationProgressApi,
+  retryRegistrationApi,
   type CardanoRegistryView,
-  type ChainRegistrationStatus,
 } from "@/lib/api";
 import { GATE_OPTIONS, formatGateLabel, type StaffRole } from "@/lib/data";
 import { useStore } from "@/lib/store";
-import { organizerAddress } from "@/lib/cardano/wallet";
+import { eventSales } from "@/lib/cardano/event-sales";
+import { registrationLabels, requestRegistration } from "@/lib/cardano/event-registration";
+import type { EventRegistrationProgress } from "@shared/event-registration.ts";
 
 export function ManageEventClient() {
   const router = useRouter();
@@ -28,6 +28,7 @@ export function ManageEventClient() {
     apiOnline,
     cardanoConfig,
     wallet,
+    openWalletModal,
     getEvent,
     canManageEvent,
     refreshEventManagement,
@@ -50,7 +51,9 @@ export function ManageEventClient() {
   const [formError, setFormError] = useState<string | null>(null);
   const [justAdded, setJustAdded] = useState<{ name: string; code: string; email: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [midnightReg, setMidnightReg] = useState<ChainRegistrationStatus | null>(null);
+  const [registration, setRegistration] = useState<EventRegistrationProgress | null>(null);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [pollFailed, setPollFailed] = useState(false);
   const [cardanoReg, setCardanoReg] = useState<CardanoRegistryView | null>(null);
   const [chainBusy, setChainBusy] = useState(false);
   const [chainError, setChainError] = useState<string | null>(null);
@@ -65,13 +68,40 @@ export function ManageEventClient() {
   const ownerOnline = !!event?.fromApi && apiOnline && session?.role === "host" && backendAccountId === event.creatorId;
 
   useEffect(() => {
-    if (!ownerOnline) return;
-    let active = true;
-    void refreshEventManagement(id);
-    void getEventChainRegistrationApi(id).then((state) => { if (active) setMidnightReg(state); });
-    void getCardanoRegistryApi(id).then((state) => { if (active) setCardanoReg(state); });
-    return () => { active = false; };
+    if (ownerOnline) void refreshEventManagement(id);
   }, [id, ownerOnline, refreshEventManagement]);
+
+  useEffect(() => {
+    if (!ownerOnline || chainBusy) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const job = await getRegistrationProgressApi(id, AbortSignal.timeout(10_000));
+        if (!active) return;
+        setRegistration(job);
+        setPollFailed(false);
+        // The worker reads both chains. Poll local SQLite while it works, then
+        // independently require a live registry before displaying success.
+        if (job && job.phase !== "confirmed" && job.phase !== "conflict") {
+          timer = setTimeout(poll, 2_500);
+          return;
+        }
+        const registry = await getCardanoRegistryApi(id);
+        if (!active) return;
+        setCardanoReg(registry);
+        if (!registry || registry.state === "unavailable" || registry.state === "submitted" ||
+            registry.state === "uncertain") timer = setTimeout(poll, 10_000);
+        else if (registry.state === "confirmed") timer = setTimeout(poll, 60_000);
+      } catch {
+        if (!active) return;
+        setPollFailed(true);
+        timer = setTimeout(poll, 5_000);
+      }
+    };
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [id, ownerOnline, chainBusy, refreshCount]);
 
   if (!hydrated || eventsLoading || (!event && action === "delete")) {
     return (
@@ -152,10 +182,11 @@ export function ManageEventClient() {
     );
   }
 
-  const totalSold = event.tiers.reduce((s, t) => s + t.sold, 0);
+  const sales = eventSales(event, ownerOnline && !pollFailed ? cardanoReg : null, cardanoConfig?.policyId);
+  const totalSold = sales?.sold ?? "—";
   const registryStatus = cardanoReg?.eventId === event.id ? cardanoReg.state : "unavailable";
-  const frozen = event.settingsFrozen === true ||
-    (midnightReg?.eventId === id && midnightReg.state !== "unregistered" && midnightReg.state !== "unavailable") ||
+  const job = registration?.eventId === id ? registration : null;
+  const frozen = event.settingsFrozen === true || !!job ||
     (registryStatus !== "unregistered" && registryStatus !== "unavailable");
   const canEdit = ownerOnline && !lockUncertain && event.settingsFrozen === false && !frozen;
   const canDelete = canEdit && event.visibility === "draft";
@@ -215,16 +246,32 @@ export function ManageEventClient() {
     );
   }
 
-  const registryLabel = {
-    confirmed: "Preprod active",
-    submitted: "Awaiting Preprod confirmation",
-    uncertain: "Submission outcome uncertain",
-    conflict: "Registry conflict",
-    unregistered: "Unregistered",
-    unavailable: "Preprod status unavailable",
-  }[registryStatus];
+  const confirmed = registryStatus === "confirmed" && !!cardanoReg?.onChain && job?.phase !== "conflict";
+  const conflict = registryStatus === "conflict" || job?.phase === "conflict";
+  const processing = !!job && !confirmed && !conflict && job.phase !== "confirmed";
+  const legacyAttempt = !job && (registryStatus === "submitted" || registryStatus === "uncertain");
+  const registrationLabel = confirmed ? registrationLabels.confirmed : conflict ? registrationLabels.conflict :
+    processing ? registrationLabels[job.phase] :
+    registryStatus === "submitted" ? registrationLabels.cardano_finality :
+    registryStatus === "uncertain" ? "Checking the original submission" :
+    registryStatus === "unregistered" ? "Unregistered" : "Checking Cardano status";
+  const startRegistration = async (retry: boolean) => {
+    if (!ownerOnline || busy) return;
+    setChainBusy(true);
+    setChainError(null);
+    try {
+      const next = retry ? await retryRegistrationApi(id) : await requestRegistration(id, wallet, cardanoConfig);
+      setRegistration(next);
+      setCardanoReg(null);
+    } catch (error) {
+      setChainError(error instanceof Error ? error.message : "Wallet consent was cancelled or unavailable.");
+    } finally {
+      await refreshLock();
+      setChainBusy(false);
+    }
+  };
+
   const totalSupply = event.tiers.reduce((s, t) => s + t.supply, 0);
-  const primaryRevLkr = event.tiers.reduce((s, t) => s + t.sold * t.priceLkr, 0);
 
   const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -354,7 +401,7 @@ export function ManageEventClient() {
         <div className="border-b border-subtle px-4 py-3.5 sm:border-b-0 sm:border-r">
           <MicroLabel>Primary Revenue</MicroLabel>
           <div className="mt-1.5">
-            <Price lkr={primaryRevLkr} stacked primaryClassName="text-[18px] sm:text-[20px] font-bold" />
+            {sales ? <Price lkr={sales.revenueLkr} stacked primaryClassName="text-[18px] sm:text-[20px] font-bold" /> : "—"}
           </div>
         </div>
         <div className="border-r border-subtle px-4 py-3.5">
@@ -370,6 +417,18 @@ export function ManageEventClient() {
           </p>
         </div>
       </section>
+
+      {event.fromApi && (
+        <p className="type-body mt-2 text-ink-secondary">
+          {sales ? "Primary revenue shows gross ticket sales. Your wallet balance may differ." : "Waiting for confirmed sales on Cardano."}
+          {sales && sales.sold > 0 && cardanoReg?.onChain && cardanoConfig?.explorerBaseUrl && (
+            <a href={`${cardanoConfig.explorerBaseUrl}/tx/${cardanoReg.onChain.txHash}`} target="_blank" rel="noreferrer"
+              className="ml-2 inline-flex items-center gap-1 text-accent-blue hover:underline">
+              View latest ticket mint <ExternalLink size={13} />
+            </a>
+          )}
+        </p>
+      )}
 
       {/* Main grid: Gate Staff Access (left 7 cols) + Tiers & Rules (right 5 cols) */}
       <div className="mt-8 grid gap-6 lg:grid-cols-12">
@@ -582,7 +641,7 @@ export function ManageEventClient() {
             royaltyPct={event.rules.royaltyPct}
           />
           <ul className="flex flex-col gap-2">
-            {event.tiers.map((t) => (
+            {(sales?.tiers ?? event.tiers).map((t) => (
               <li key={t.id} className="flex items-center justify-between gap-3 rounded-control border border-subtle bg-canvas p-3">
                 <div>
                   <p className="type-section flex items-center gap-2 text-[14px]">
@@ -590,7 +649,7 @@ export function ManageEventClient() {
                     {t.studentOnly && <Badge tone="amber">Student</Badge>}
                   </p>
                   <p className="type-data mt-0.5 text-[12px] text-ink-muted">
-                    {t.sold} / {t.supply} sold
+                    {sales ? t.sold : "—"} / {t.supply} sold
                   </p>
                 </div>
                 <Price lkr={t.priceLkr} stacked className="items-end" />
@@ -600,77 +659,57 @@ export function ManageEventClient() {
 
           {apiOnline && event.fromApi && (
             <div className="flex flex-col gap-3 border-t border-subtle pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <MicroLabel className="text-ink-muted">On-chain registration</MicroLabel>
-                <Badge tone={registryStatus === "confirmed" ? "green" : "neutral"}>
-                  {registryLabel}
-                </Badge>
-              </div>
-              <p className="type-body text-[12px] text-ink-secondary">
-                {registryStatus === "confirmed"
-                  ? "The EventRegistry is confirmed on Cardano Preprod."
-                  : registryStatus === "submitted"
-                    ? "The registry is waiting for Cardano confirmation before purchases can begin."
-                    : "Verifiable CIP-68 minting requires a confirmed Cardano registry."}
+              <MicroLabel className="text-ink-muted">On-chain registration</MicroLabel>
+              <p role="status" aria-live="polite" className="type-section flex items-center gap-2 text-[14px]">
+                {confirmed && <Check size={16} className="shrink-0 text-status-green" />}
+                {(processing || chainBusy) && <LoaderCircle size={14} className="shrink-0 animate-spin" />}
+                {chainBusy && !job ? "Approve the payout wallet in your wallet app" : registrationLabel}
               </p>
-              {midnightReg && midnightReg.state !== "unregistered" && (
-                <p className="type-data text-[12px] text-ink-muted">Midnight: {midnightReg.state}</p>
+              <p className="type-body text-[12px] text-ink-secondary">
+                {confirmed ? "The Cardano registry is confirmed. Listing visibility is managed separately."
+                  : conflict ? "Stored registration details differ from the chain or configured route. Contact the operator."
+                  : job?.issue === "uncertain" ? "Checking the original submission. No replacement transaction will be sent."
+                  : job?.issue === "relayer_busy" ? "Waiting for another relayer transaction to settle."
+                  : job?.issue === "unavailable" ? "Registration is temporarily unavailable. Progress is saved and will be checked automatically."
+                  : processing ? "You can leave this page. Registration continues in the background."
+                  : legacyAttempt ? "Use the original payout wallet to resume this attempt. Any previous submission will be checked first."
+                  : !cardanoConfig?.enabled ? "Cardano Preprod registration is unavailable."
+                  : job || registryStatus !== "unregistered" ? "Checking the registry on Cardano Preprod."
+                  : "Confirm the payout wallet with a signature. Registration locks event settings and ticket tiers."}
+              </p>
+              {confirmed && !cardanoReg?.local?.organizerAddressHex && (
+                <p role="alert" className="type-body text-status-red">
+                  The verified payout address is unavailable. Contact the operator before selling more tickets.
+                </p>
               )}
-              {cardanoReg?.local && (
-                <a
-                  href={cardanoReg.local.explorerUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="type-data inline-flex items-center gap-1.5 text-[12px] text-accent-blue hover:underline"
-                >
-                  View EventRegistry tx <ExternalLink size={13} />
+              {cardanoReg?.eventId === id && cardanoReg.local && (
+                <a href={cardanoReg.local.explorerUrl} target="_blank" rel="noreferrer"
+                  className="type-data inline-flex items-center gap-1.5 text-[12px] text-accent-blue hover:underline">
+                  View registry transaction <ExternalLink size={13} />
                 </a>
               )}
-              {chainError && <p className="type-body text-[12px] text-status-red">{chainError}</p>}
-              {registryStatus === "conflict" && <p className="type-body text-[12px] text-status-red">Ask the operator to reconcile the registry before continuing.</p>}
-              {registryStatus === "unregistered" && cardanoConfig?.enabled && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy || !ownerOnline}
-                  onClick={async () => {
-                    setChainBusy(true);
-                    setChainError(null);
-                    try {
-                      const organizerAddressHex = await organizerAddress(wallet);
-                      if (event.tiers.some((tier) => tier.studentOnly)) {
-                        const mid = await requestEventChainRegistrationApi(event.id);
-                        setMidnightReg(mid);
-                        if (mid.state !== "registered") {
-                          setChainError("Finalize Midnight event registration with the operator before submitting to Cardano.");
-                          return;
-                        }
-                      }
-                      await registerCardanoEventApi(event.id, { organizerAddressHex });
-                      const updated = await getCardanoRegistryApi(event.id);
-                      setCardanoReg(updated);
-                    } catch (err) {
-                      setChainError(err instanceof Error ? err.message : "On-chain registration failed.");
-                    } finally {
-                      await refreshLock();
-                      setChainBusy(false);
-                    }
-                  }}
-                >
-                  {chainBusy && <LoaderCircle size={14} className="animate-spin" />}
-                  Register on-chain
+              {pollFailed && <p role="alert" className="type-body text-[12px] text-status-red">Unable to refresh progress. Reconnecting…</p>}
+              {chainError && !confirmed && <p role="alert" className="type-body text-[12px] text-status-red">{chainError}</p>}
+              {!job && !pollFailed && (registryStatus === "unregistered" || legacyAttempt) && cardanoConfig?.enabled && (
+                wallet?.isLive && !wallet.wrongNetwork ? (
+                  <Button type="button" variant="outline" disabled={busy || !ownerOnline} onClick={() => void startRegistration(false)}>
+                    {legacyAttempt ? "Resume registration" : "Register on-chain"}
+                  </Button>
+                ) : (
+                  <Button type="button" variant="outline" disabled={busy || !ownerOnline} onClick={() => openWalletModal()}>
+                    Connect Preprod wallet
+                  </Button>
+                )
+              )}
+              {processing && job.issue && (
+                <Button type="button" variant="outline" disabled={busy || !ownerOnline} onClick={() => void startRegistration(true)}>
+                  Check registration now
                 </Button>
               )}
-              {registryStatus !== "confirmed" && registryStatus !== "unregistered" && (
-                <Button type="button" variant="outline" disabled={busy || !ownerOnline} onClick={async () => {
-                  setChainBusy(true);
-                  setChainError(null);
-                  const [mid, registry] = await Promise.all([getEventChainRegistrationApi(event.id), getCardanoRegistryApi(event.id)]);
-                  setMidnightReg(mid);
-                  setCardanoReg(registry);
-                  await refreshLock();
-                  setChainBusy(false);
-                }}>Refresh chain status</Button>
+              {!confirmed && !processing && (registryStatus !== "unregistered" || pollFailed || !!job) && (
+                <Button type="button" variant="outline" disabled={busy || !ownerOnline} onClick={() => setRefreshCount(n => n + 1)}>
+                  Refresh chain status
+                </Button>
               )}
             </div>
           )}

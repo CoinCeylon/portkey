@@ -3,6 +3,8 @@
  * Uses same-origin proxy configured in next.config.ts so Strict session cookies and CSRF tokens work cleanly.
  */
 
+import type { EventRegistrationProgress } from "@shared/event-registration.ts";
+
 export type BackendPortal = "consumer" | "organiser" | "scanner";
 export type BackendStaffRole = "scanner" | "registration";
 export type BackendVisibility = "draft" | "listed";
@@ -335,16 +337,12 @@ export async function verifyStudentOtpApi(
   });
 }
 
-export async function getStudentCredentialApi(signal?: AbortSignal): Promise<StudentCredentialStatus | null> {
-  try {
-    const deadline = AbortSignal.timeout(5000);
-    return await apiFetch<StudentCredentialStatus>("/students/credential", {
-      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-      cache: "no-store",
-    });
-  } catch {
-    return null;
-  }
+export function getStudentCredentialApi(signal?: AbortSignal): Promise<StudentCredentialStatus> {
+  const deadline = AbortSignal.timeout(5000);
+  return apiFetch<StudentCredentialStatus>("/students/credential", {
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+    cache: "no-store",
+  });
 }
 
 export function retryStudentCredentialApi() {
@@ -372,11 +370,24 @@ export async function getEventChainRegistrationApi(eventId: string): Promise<Cha
   }
 }
 
-export async function requestEventChainRegistrationApi(eventId: string): Promise<ChainRegistrationStatus> {
-  return apiFetch<ChainRegistrationStatus>(`/events/${eventId}/chain-registration`, {
-    method: "POST",
-    body: JSON.stringify({}),
+const registrationPath = (id: string) => `/events/${encodeURIComponent(id)}/registration`;
+
+export function getRegistrationProgressApi(id: string, signal?: AbortSignal) {
+  return apiFetch<EventRegistrationProgress | null>(registrationPath(id), { cache: "no-store", signal });
+}
+
+export function requestRegistrationChallengeApi(id: string, addressHex: string) {
+  return apiFetch<CardanoWalletChallenge>(registrationPath(id) + "/challenge", {
+    method: "POST", body: JSON.stringify({ addressHex }),
   });
+}
+
+export function registerEventApi(id: string, proof: CardanoDataSignature & { challengeId: string }) {
+  return apiFetch<EventRegistrationProgress>(registrationPath(id), { method: "POST", body: JSON.stringify(proof) });
+}
+
+export function retryRegistrationApi(id: string) {
+  return apiFetch<EventRegistrationProgress>(registrationPath(id) + "/retry", { method: "POST", body: "{}" });
 }
 
 export type PurchaseReadiness = {
@@ -508,6 +519,7 @@ export type CardanoRegistryView = {
     policyId: string;
     scriptAddress: string;
     organizerPkh: string;
+    organizerAddressHex: string | null;
     txHash: string;
     explorerUrl: string;
     createdAt: number;
@@ -530,16 +542,6 @@ export async function getCardanoRegistryApi(eventId: string): Promise<CardanoReg
   } catch {
     return null;
   }
-}
-
-export async function registerCardanoEventApi(
-  eventId: string,
-  input: { organizerAddressHex: string },
-): Promise<CardanoRegistryView> {
-  return apiFetch(`/cardano/events/${eventId}/registry`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
 }
 
 export async function getCardanoTicketsApi(walletAddress: string): Promise<ChainTicketView[]> {

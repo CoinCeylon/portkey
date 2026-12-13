@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import type { DatabaseSync } from 'node:sqlite';
+import type { createRegistrationWorker } from '../../src/registration-worker.ts';
 import { createApp, type AppOptions } from '../../src/app.ts';
 import { openDatabase } from '../../src/db.ts';
 import type { createGateRedemption } from '../../src/gate-redemption.ts';
@@ -20,6 +21,7 @@ export async function purchaseFixture(options: {
   gateSessions?: AppOptions['gateSessions'] | ((db: DatabaseSync) => AppOptions['gateSessions']);
   gateRedemption?: AppOptions['gateRedemption'];
   studentEligibility?: StudentEligibilityOptions;
+  cardano?: AppOptions['cardano'];
 }) {
   const db = openDatabase(options.path ?? ':memory:');
   const sent = new Map<string, string>();
@@ -27,7 +29,7 @@ export async function purchaseFixture(options: {
   const purchases = await options.purchases(db);
   const gateSessions = typeof options.gateSessions === 'function' ? options.gateSessions(db) : options.gateSessions;
   const app = createApp({
-    db, purchases, gateSessions, gateRedemption: options.gateRedemption,
+    db, purchases, cardano: options.cardano, gateSessions, gateRedemption: options.gateRedemption,
     studentEligibility: options.studentEligibility, frontendOrigin: origin,
     secureCookies: false,
     authKey: options.authKey ?? randomBytes(32), now: options.now,
@@ -81,7 +83,7 @@ export async function purchaseFixture(options: {
     return result.data;
   }
 
-  return { db, request, signIn, createEvent, logs, gateRedemption: app.locals.gateRedemption as ReturnType<typeof createGateRedemption>, async close() {
+  return { jobs: app.locals.eventRegistration as ReturnType<typeof createRegistrationWorker>, db, request, signIn, createEvent, logs, gateRedemption: app.locals.gateRedemption as ReturnType<typeof createGateRedemption>, async close() {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     db.close();
   } };

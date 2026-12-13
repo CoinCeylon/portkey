@@ -2,8 +2,9 @@ import type { Router } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import type { createAuth } from './auth.ts';
-import { createEventRegistration, matchesPurchaseSource, registrationRow, type PurchaseSource } from './event-registration.ts';
-import { uuid } from './events.ts';
+import { createEventRegistration, matchesPurchaseSource, registrationIncomplete, registrationRow, type PurchaseSource } from './event-registration.ts';
+import type { OpenEventIssuer } from './registration-worker.ts';
+import { requireEventOwner, uuid } from './events.ts';
 import { ApiError, jsonRequired, parse } from './http.ts';
 import { PurchaseRelayError, type createPurchaseRelay, type PurchaseBinding } from './purchase-relay.ts';
 import { studentDeploymentMatches } from './purchase-route.ts';
@@ -22,7 +23,7 @@ const authorizationInput = z.strictObject({
 const purchasePurpose = 'purchase-authorization';
 const empty = z.strictObject({});
 
-export type PurchaseApiOptions = { source?: PurchaseSource; relay?: ReturnType<typeof createPurchaseRelay> };
+export type PurchaseApiOptions = { openEventIssuer?: OpenEventIssuer; source?: PurchaseSource; relay?: ReturnType<typeof createPurchaseRelay> };
 
 function walletBinding(addressHex: string, binding: PurchaseBinding, relayVerificationKey: string): WalletChallengeBinding {
   const { buyerPaymentKeyHash, destinationGenesisHash, ...context } = binding;
@@ -31,7 +32,7 @@ function walletBinding(addressHex: string, binding: PurchaseBinding, relayVerifi
 }
 
 export function mountPurchases(api: Router, db: DatabaseSync, auth: ReturnType<typeof createAuth>,
-  { source, relay }: PurchaseApiOptions, now: () => number) {
+  { source, relay, openEventIssuer }: PurchaseApiOptions, now: () => number) {
   const registrations = createEventRegistration(db, source);
   const challenges = createWalletChallenges(db, now);
   const visible = db.prepare("SELECT visibility FROM events WHERE id = ? AND (visibility = 'listed' OR owner_id = ?)");
@@ -50,7 +51,7 @@ export function mountPurchases(api: Router, db: DatabaseSync, auth: ReturnType<t
     const routeStatus = relay?.eventRouteStatus(eventId);
     const reason = !studentOnly ? 'TIER_NOT_STUDENT_ONLY' :
       event.visibility !== 'listed' ? 'EVENT_NOT_LISTED' :
-      state !== 'registered' || step?.student_only !== 1 ? 'REGISTRATION_NOT_READY' :
+      state !== 'registered' || step?.student_only !== 1 || registrationIncomplete(db, eventId) ? 'REGISTRATION_NOT_READY' :
       !source || !registration || !matchesPurchaseSource(registration, source) || routeStatus === 'conflict' ? 'ROUTE_MISMATCH' :
       !studentDeploymentMatches(db, source) ? 'CREDENTIAL_DEPLOYMENT_MISMATCH' :
       !relay ? 'PURCHASES_DISABLED' : routeStatus === 'missing' ? 'ROUTE_NOT_PINNED' : null;
@@ -66,7 +67,12 @@ export function mountPurchases(api: Router, db: DatabaseSync, auth: ReturnType<t
   api.post('/events/:eventId/chain-registration', jsonRequired, (req, res) => {
     const identity = auth.requireIdentity(req, true);
     parse(empty, req.body);
-    const status = registrations.request(parse(uuid, req.params.eventId), identity.id);
+    const id = parse(uuid, req.params.eventId);
+    requireEventOwner(db, id, identity.id);
+    if (openEventIssuer || db.prepare('SELECT 1 FROM event_registration_jobs WHERE event_id=?').get(id)) {
+      throw new ApiError(409, 'WALLET_REGISTRATION_REQUIRED', 'Request registration with a signed payout wallet challenge');
+    }
+    const status = registrations.request(id, identity.id);
     res.status(status.state === 'registered' ? 200 : 202).json(status);
   });
   api.get('/events/:eventId/tiers/:tierId/purchase-readiness', (req, res) => {

@@ -1482,6 +1482,327 @@
         }
       }
     },
+    "/events/{eventId}/registration/challenge": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        }
+      ],
+      "post": {
+        "summary": "Request organizer wallet consent",
+        "description": "Owner only. Sign the returned bytes with the selected payout wallet. The challenge binds the session, event settings and Preprod route.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationWallet"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Single-use wallet challenge.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletChallenge"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/events/{eventId}/registration": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        }
+      ],
+      "get": {
+        "summary": "Read registration progress",
+        "description": "Owner only. Reads the durable job without making a chain request.",
+        "security": [
+          {
+            "DevelopmentSession": []
+          },
+          {
+            "SecureSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The current job or null if none exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/EventRegistrationProgress"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      },
+      "post": {
+        "summary": "Register an event on-chain",
+        "description": "Owner only. Verify the wallet signature and queue one durable registration. The older Cardano registry write aliases require this same proof.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationSignature"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Already confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventRegistrationProgress"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Current registration job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventRegistrationProgress"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "description": "The wallet challenge expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/events/{eventId}/registration/retry": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PurchaseEventId"
+        }
+      ],
+      "post": {
+        "summary": "Resume registration checks",
+        "description": "Owner only. Wake the existing job without replacing a previous submission or clearing a conflict.",
+        "security": [
+          {
+            "DevelopmentSession": [],
+            "Csrf": []
+          },
+          {
+            "SecureSession": [],
+            "Csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured frontend origin. Required for writes."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Current job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventRegistrationProgress"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/JsonRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/events/{eventId}/chain-registration": {
       "parameters": [
         {
@@ -1551,7 +1872,7 @@
       },
       "post": {
         "summary": "Request Midnight registration",
-        "description": "Owner only. Queues an immutable event and tier snapshot on the same source as student issuance.",
+        "description": "Legacy Midnight snapshot only. Disabled when automatic registration is configured or the event already has a job. This endpoint cannot start the worker.",
         "security": [
           {
             "DevelopmentSession": [],
@@ -4012,6 +4333,87 @@
             "maxLength": 1024,
             "pattern": "^(?:[0-9A-Fa-f]{2})+$",
             "description": "Hex-encoded wallet COSE_Key."
+          }
+        }
+      },
+      "EventRegistrationProgress": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventId",
+          "phase",
+          "needsMidnight",
+          "issue",
+          "txHash"
+        ],
+        "properties": {
+          "eventId": {
+            "$ref": "#/components/schemas/EventChainRegistration/properties/eventId"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "midnight_event",
+              "midnight_tiers",
+              "midnight_finality",
+              "cardano_registry",
+              "cardano_finality",
+              "confirmed",
+              "conflict"
+            ]
+          },
+          "needsMidnight": {
+            "type": "boolean"
+          },
+          "issue": {
+            "enum": [
+              "unavailable",
+              "relayer_busy",
+              "uncertain",
+              "conflict",
+              null
+            ]
+          },
+          "txHash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Cardano registry transaction identifier, if known."
+          }
+        }
+      },
+      "RegistrationWallet": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "addressHex"
+        ],
+        "properties": {
+          "addressHex": {
+            "$ref": "#/components/schemas/WalletChallenge/properties/addressHex"
+          }
+        }
+      },
+      "RegistrationSignature": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "challengeId",
+          "signature",
+          "key"
+        ],
+        "properties": {
+          "challengeId": {
+            "$ref": "#/components/schemas/WalletChallenge/properties/challengeId"
+          },
+          "signature": {
+            "$ref": "#/components/schemas/PurchaseAuthorizationSubmission/properties/signature"
+          },
+          "key": {
+            "$ref": "#/components/schemas/PurchaseAuthorizationSubmission/properties/key"
           }
         }
       },

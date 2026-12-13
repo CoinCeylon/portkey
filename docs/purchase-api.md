@@ -4,21 +4,24 @@ Express queues owner registration requests, reports finalized Midnight registrat
 
 ## Registration lifecycle
 
-1. The organiser creates an event and its tiers through the existing event API. Listing controls the public catalog independently of Midnight registration.
-2. The owner posts `{}` to `/api/v1/events/{eventId}/chain-registration`. This pins the operator-configured Midnight source and snapshots the persisted UUIDs and student eligibility flags. All event and tier settings freeze at this point. Catalog visibility remains editable.
-3. The operator runs `npm --prefix apps/backend run event:register -- "$event_id"` with the same SQLite path as Express. The CLI verifies the source genesis, B5.1 contract version and issuer commitment. With the complete Cardano configuration, the operator first pins the source, destination genesis and policy, and relay verification key in the application database. The issuer registers the event and all snapshotted tiers, including the `false` eligibility flag for general tiers.
-4. The operator can repeat the command. It persists acknowledged transaction IDs and inspects canonical finalized state before every submission. An unknown submission can reconcile from state. If still absent, the operator waits out the transaction TTL and finality allowance before resubmission. An acknowledged ID may be absent after a lost response. A conflicting finalized tier flag moves the event to `conflict`.
-5. The event only becomes `registered` after all event and tier settings match at one finalized block. `chainStatus` mirrors `unregistered`, `pending`, `unavailable`, `conflict` or `registered`. A listed student tier with finalized registration, a matching credential deployment and a pre-existing, matching route pin is purchase-ready. Authorization also requires a live finalized read.
-
-Use one authoritative B5.1 deployment for student issuance, event registration, student claims and permit reads. The owner request checks the SQLite credential deployment pin. The operator and relay check it again before enabling or issuing purchases. A B4 database pinned to another deployment stays on B4. The relay checks the registration for managed events even if the operator invokes the relay CLI against the application DB. Cardano must pin the same source and destination. Keep one operator command active at a time when registrations share the same Midnight fee wallet.
+1. The event owner connects the Preprod payout wallet and selects **Register on-chain**. The server issues a five-minute, single-use, session-bound CIP-30 challenge covering the payment address, event, settings hash and route. The organizer signs the message. The relayer funds the registry.
+2. SQLite consumes the challenge and saves the payout address, payment key hash, frozen settings digest and registration job atomically. For student events, the same transaction snapshots the event and tier UUIDs, verifies the credential deployment and pins the source, destination and relay key.
+3. The backend registers the event and every ticket tier on Midnight, including general tiers on a mixed event. It checks the issuer commitment, source and protocol and verifies the complete snapshot at one canonical finalized block. General-only events skip this stage.
+4. The worker reconciles the exact Cardano beacon, script address and datum. A confirmed registry requires at least three canonical confirmations. The owner can refresh or leave the page while work continues. Listing remains independent. For automated registrations, both the managed relay and the HTTP API wait for the job to confirm. The Midnight-only `chainStatus` cannot establish Cardano confirmation.
+5. Jobs recover after restart. Retrying wakes the same job with all transaction markers intact. An ambiguous submission requires finality checks. Preserve the original database. A conflict requires operator review. The [recovery CLI](funded-demo.md#1-register-and-list-the-event) is reserved for operator use.
 
 ## Endpoints and curl
 
 All paths are under `/api/v1` and require the existing session cookie. POST requires JSON, the configured Origin and CSRF header. Use the [backend login example](../apps/backend/README.md#curl-examples) to obtain `jar`, `csrf`, `origin` and `api`.
 
+Both older Cardano registry write aliases require the signed registration proof. The legacy Midnight snapshot POST cannot start the worker and is disabled when automatic registration is configured or the event already has a job.
+
 | Method and path | Purpose |
 | --- | --- |
-| `POST /events/{eventId}/chain-registration` | Owner queues registration with `{}` |
+| `POST /events/{eventId}/registration/challenge` | Owner supplies `addressHex` for wallet consent |
+| `POST /events/{eventId}/registration` | Supply `challengeId`, `signature` and `key` to persist one job |
+| `GET /events/{eventId}/registration` | Owner reads durable progress or null |
+| `POST /events/{eventId}/registration/retry` | Owner wakes a paused job with `{}` |
 | `GET /events/{eventId}/chain-registration` | Read lifecycle, source and transaction evidence |
 | `GET /events/{eventId}/tiers/{tierId}/purchase-readiness` | Read student-tier purchase readiness |
 | `POST /events/{eventId}/tiers/{tierId}/purchase-authorizations/challenge` | Submit `{"permitId":"<64 lowercase hex>","addressHex":"<raw lowercase hex>"}` |
@@ -28,8 +31,7 @@ All paths are under `/api/v1` and require the existing session cookie. POST requ
 ```bash
 registration="$api/events/$event_id/chain-registration"
 tier="$api/events/$event_id/tiers/$tier_id"
-curl -fsS -b "$jar" -H "Origin: $origin" -H "X-CSRF-Token: $csrf" \
-  -H 'Content-Type: application/json' -d '{}' "$registration"
+curl -fsS -b "$jar" -H "Origin: $origin" "$api/events/$event_id/registration"
 curl -fsS -b "$jar" -H "Origin: $origin" "$registration"
 curl -fsS -b "$jar" -H "Origin: $origin" "$tier/purchase-readiness"
 jq -nc --arg permitId "$permit_id" --arg addressHex "$address_hex" '{permitId:$permitId,addressHex:$addressHex}' |
@@ -67,40 +69,15 @@ Registration POST also returns `REGISTRATION_DISABLED` (503) or `REGISTRATION_SO
 
 1. Sign in and read `GET /api/v1/students/credential`. Require `state: "confirmed"` and compare `deployment` to the network, genesis hash and address from the event registration endpoint. Existing B4 credential databases remain pinned to B4. Use an isolated B5.1 issuer and application database for this demonstration.
 2. Check the student tier's purchase readiness and get the buyer's 28-byte Cardano payment verification key hash from the wallet.
-3. Run the [separate student CLI](student-eligibility.md#student-client-and-http-api) with `claim-managed <private-file> <contract-address> <event-uuid> <tier-uuid> <buyer-hash>` and the dedicated loopback student prover. Export the three public `PORTKEY_RELAY_SOURCE_*` values from the event registration and set `PORTKEY_STUDENT_CREDENTIAL_DEPLOYMENT` to the confirmed credential status value. The CLI checks those values against the node before proving. The student secret and membership path stay outside Express. The demonstration uses the CLI for proving.
+3. Browser checkout uses the [local student companion](student-companion.md) with desktop consent for the private proof. The companion checks the source against the node, recovers finalized permits and uses the dedicated loopback student prover for a new claim. The private pass and membership path stay outside Express.
 4. Wait for finalized state. POST the permit ID and exact raw Cardano address to `/challenge`. A `202 PERMIT_NOT_FINALIZED` response has no challenge. Poll with backoff and respect `Retry-After`. The five-minute wallet challenge begins when issued. Purchase authorization expiry starts only when an authorization is saved.
 5. Present the purchase for consent in the wallet using `walletApi.signData(addressHex, payloadHex)` from the challenge response. Submit the original permit ID, challenge ID, and returned `signature` and `key` from the same authenticated session. The server rechecks the finalized permit, buyer and route.
 6. Receive the signed relay authorization. After a timeout or ambiguous response, GET by permit ID. A recovered envelope has the original expiry. If GET returns `AUTHORIZATION_NOT_ISSUED`, retry submission with the same valid challenge or request a fresh one if it expired. A consumed challenge returns `WALLET_CHALLENGE_REPLAYED`. Use GET to recover that authorization.
 7. Pass the signed envelope to the Cardano builder. Require the bound buyer to sign and receive the ownership output. The Cardano policy must verify destination, event, tier, one-ticket quantity and expiry, and atomically consume the replay identity. A failed mint can retry before expiry with the same authorization. An expired authorization is terminal for this release. Do not start a new Midnight claim to work around expiry.
 
-### CLI-assisted checkout
+### Student device and recovery
 
-Use the persistent B5.1 application instance, its configured Midnight deployment and its existing SQLite database. The B4 database and temporary regression deployments are separate. Run these commands from the repository root on the student's machine. Use the existing dedicated loopback student proof server and the local demo fee wallet configuration.
-
-```bash
-umask 077
-student_dir="$(mktemp -d)"
-npm --prefix apps/backend --silent run student:client -- generate "$student_dir/student.secret"
-```
-
-Keep `student.secret` as a private 32-byte file with mode `0600` outside the checkout. Paste only the command's public `commitment` into **Verify university status**, complete the actual email OTP, and wait for **University pass confirmed**. Connect the funded Preprod wallet and open a purchase-ready student tier. Checkout shows the event ID, tier ID, buyer payment key hash and the confirmed deployment.
-
-```bash
-# Fill these values from the real checkout and confirmed credential.
-export PORTKEY_STUDENT_CREDENTIAL_DEPLOYMENT='<network>:<genesis-hash>:<contract-address>'
-IFS=: read -r PORTKEY_RELAY_SOURCE_NETWORK PORTKEY_RELAY_SOURCE_GENESIS_HASH PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS \
-  <<< "$PORTKEY_STUDENT_CREDENTIAL_DEPLOYMENT"
-export PORTKEY_RELAY_SOURCE_NETWORK PORTKEY_RELAY_SOURCE_GENESIS_HASH PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS
-export PORTKEY_STUDENT_PROOF_SERVER_URL=http://127.0.0.1:16300
-curl -fsS --max-time 5 "$PORTKEY_STUDENT_PROOF_SERVER_URL/version"
-event_id='<event UUID>'
-tier_id='<student tier UUID>'
-buyer_key_hash='<connected wallet payment key hash>'
-npm --prefix apps/backend --silent run student:client -- claim-managed "$student_dir/student.secret" \
-  "$PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS" "$event_id" "$tier_id" "$buyer_key_hash"
-```
-
-Set `PORTKEY_MIDNIGHT_NODE_PORT` and `PORTKEY_MIDNIGHT_INDEXER_PORT` if this application uses ports other than `19944` and `18088`. Supply `PORTKEY_MIDNIGHT_LOCAL_WALLET_SEED` for the configured local Midnight development fee wallet in the CLI environment only. The CLI checks the specified source against the node before using the private file and dedicated prover. Paste the public `permitId` into checkout. If finalization takes longer than the checkout wait, retry with the same ID. The browser waits for the finalized permit, requests CIP-30 consent using the server's exact address and payload bytes, verifies the relay authorization, and prepares the Cardano mint. [CIP-30](https://cips.cardano.org/cip/CIP-0030)
+The browser derives the public commitment and permit ID automatically. For an existing credential, use the same browser profile or import the original backup in **Verify university status**. See the [funded runbook](funded-demo.md#optional-cli-recovery) for operator-assisted lookup with an existing private file. Keep the event, tier, wallet and deployment unchanged while reconciling an interrupted purchase.
 
 ## Limits and trust boundaries
 

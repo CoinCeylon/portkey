@@ -1,16 +1,19 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { encodeUuid } from '../../../packages/sdk/purchase-permit.ts';
 import {
   locatePurchasePermitHex,
   lowerHexToBytes,
 } from '../../../packages/sdk/student-identity.ts';
-import type {
-  StudentCompanionErrorCode,
-  StudentCompanionHealthResponse,
-  StudentPermitClaimResponse,
-  StudentPermitLocateRequest,
-  StudentPermitLocateResponse,
+import {
+  COMPANION_APPROVAL_MS,
+  COMPANION_GRANT_MS,
+  type CompanionGrant,
+  type StudentCompanionErrorCode,
+  type StudentCompanionHealthResponse,
+  type StudentPermitClaimResponse,
+  type StudentPermitLocateRequest,
+  type StudentPermitLocateResponse,
 } from '../../../packages/shared-types/student-companion.ts';
 
 const hex32 = /^[0-9a-f]{64}$/;
@@ -49,6 +52,7 @@ export type StudentCompanionServerOptions = {
   port?: number;
   host?: string;
   pairingToken: string;
+  approvePairing?: (origin: string, match: string, signal: AbortSignal) => Promise<boolean>;
   allowedOrigins?: readonly string[];
   prover: StudentPermitProver;
 };
@@ -169,6 +173,68 @@ export async function startStudentCompanionServer(options: StudentCompanionServe
   }
   const pairingToken = options.pairingToken.trim();
   const allowedOrigins = normalizeOrigins(options.allowedOrigins);
+  const instanceId = randomBytes(32).toString('hex');
+  const grants = new Map<string, { origin: string; expiresAt: number }>();
+  let approval: AbortController | undefined;
+  let prompts: number[] = [];
+
+  function authorized(origin: string, token: string | null): boolean {
+    if (tokensMatch(pairingToken, token)) return true;
+    if (!token || !hex32.test(token)) return false;
+    const grant = grants.get(createHash('sha256').update(token).digest('hex'));
+    return grant?.origin === origin && Date.now() < grant.expiresAt;
+  }
+
+  async function pair(req: IncomingMessage, res: ServerResponse, origin: string): Promise<CompanionGrant> {
+    if (!options.approvePairing || !options.prover.configured) {
+      throw new StudentCompanionError(503, 'APPROVAL_UNAVAILABLE', 'Device approval is unavailable.');
+    }
+    if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
+      throw new StudentCompanionError(415, 'INVALID_REQUEST', 'Expected a JSON approval request.');
+    }
+    const body = await readJsonBody(req);
+    const challenge = requireHash32(body.challenge, 'challenge');
+    if (Object.keys(body).length !== 2 || body.instanceId !== instanceId || /^0+$/.test(challenge)) {
+      throw new StudentCompanionError(400, 'INVALID_REQUEST', 'Invalid device approval request.');
+    }
+    const now = Date.now();
+    prompts = prompts.filter((time) => now - time < 60_000);
+    if (approval || prompts.length >= 4) {
+      throw new StudentCompanionError(429, 'APPROVAL_BUSY', 'Device approval is busy.');
+    }
+    for (const [id, grant] of grants) {
+      if (grant.expiresAt <= now) grants.delete(id);
+    }
+    if (grants.has(challenge)) {
+      throw new StudentCompanionError(409, 'INVALID_REQUEST', 'This approval request was already used.');
+    }
+    // A browser Origin alone cannot grant access. Only the local desktop can approve
+    // this browser's random challenge. Never return the persistent operator token.
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (res.destroyed) cancel();
+    res.once('close', cancel);
+    approval = controller;
+    prompts.push(now);
+    const timer = setTimeout(cancel, COMPANION_APPROVAL_MS);
+    try {
+      const accepted = await options.approvePairing(origin, challenge.slice(0, 6).toUpperCase(), controller.signal);
+      if (!accepted || controller.signal.aborted || res.destroyed) {
+        throw new StudentCompanionError(403, 'APPROVAL_DECLINED', 'Device approval was cancelled or timed out.');
+      }
+      const expiresAt = Date.now() + COMPANION_GRANT_MS;
+      grants.set(challenge, { origin, expiresAt });
+      return { instanceId, challenge, validForMs: COMPANION_GRANT_MS };
+    } catch (error) {
+      if (error instanceof StudentCompanionError) throw error;
+      throw new StudentCompanionError(503, 'APPROVAL_UNAVAILABLE', 'Could not open the device approval window.');
+    } finally {
+      clearTimeout(timer);
+      res.off('close', cancel);
+      approval = undefined;
+    }
+  }
+
   const inFlightClaims = new Map<string, Promise<StudentPermitClaimResponse>>();
   let claimQueue: Promise<unknown> = Promise.resolve();
 
@@ -215,6 +281,7 @@ export async function startStudentCompanionServer(options: StudentCompanionServe
           originAllowed: originHeader === null ? true : originAllowed,
           configured: options.prover.configured,
           proofServerUrl: options.prover.proofServerUrl,
+          approvalInstanceId: options.approvePairing ? instanceId : undefined,
         };
         writeJson(res, 200, body, corsOrigin);
         return;
@@ -224,7 +291,12 @@ export async function startStudentCompanionServer(options: StudentCompanionServe
         throw new StudentCompanionError(403, 'FORBIDDEN_ORIGIN', 'Browser origin header is required for companion actions.');
       }
 
-      if (!tokensMatch(pairingToken, parseBearerOrHeaderToken(req))) {
+      if (method === 'POST' && path === '/v1/pair') {
+        writeJson(res, 200, await pair(req, res, originHeader), corsOrigin);
+        return;
+      }
+
+      if (!authorized(originHeader, parseBearerOrHeaderToken(req))) {
         throw new StudentCompanionError(401, 'UNAUTHORIZED_COMPANION', 'Invalid or missing student companion pairing token.');
       }
 
@@ -304,8 +376,7 @@ export async function startStudentCompanionServer(options: StudentCompanionServe
         writeJson(res, error.statusCode, { error: { code: error.code, message: error.message } }, corsOrigin);
         return;
       }
-      const message = error instanceof Error ? error.message : 'Student companion request failed.';
-      writeJson(res, 500, { error: { code: 'MIDNIGHT_UNAVAILABLE', message } }, corsOrigin);
+      writeJson(res, 500, { error: { code: 'MIDNIGHT_UNAVAILABLE', message: 'Student verification is unavailable.' } }, corsOrigin);
     }
   });
 
@@ -328,6 +399,8 @@ export async function startStudentCompanionServer(options: StudentCompanionServe
     pairingToken,
     close: () =>
       new Promise<void>((resolve, reject) => {
+        approval?.abort();
+        grants.clear();
         server.close((err) => (err ? reject(err) : resolve()));
       }),
   };

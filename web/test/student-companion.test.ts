@@ -6,7 +6,7 @@ import { StudentCompanionError, startStudentCompanionServer } from "../../contra
 import {
   assertLoopbackCompanionUrl,
   resolveStudentPurchasePermit,
-  saveCompanionPairing,
+  clearCompanionPairing,
   StudentCompanionActionError,
   StudentCompanionPairingRequiredError,
 } from "../src/lib/student-companion-client.ts";
@@ -61,10 +61,27 @@ test("companion client rejects non-loopback hosts, automates proving, recovers a
   const permits = new Map<string, PurchasePermitV1>();
   const claimedKeys = new Set<string>();
   let claimCalls = 0;
+  let accepted = false;
+  let prompt = "";
+  let promptCount = 0;
+  const sessionStorage = new MemoryStorage();
+  const approval = {
+    sessionStorage,
+    signal: new AbortController().signal,
+    onPrompt: (match: string) => { prompt = match; },
+    onApproved: async () => { assert.equal(accepted, true); },
+  };
   const companion = await startStudentCompanionServer({
     port: 0,
     pairingToken: "t0k3n-secret-pairing-value-with-32-chars",
     allowedOrigins: ["http://localhost:3000"],
+    async approvePairing(origin, match) {
+      assert.equal(origin, "http://localhost:3000");
+      assert.match(match, /^[A-F0-9]{6}$/);
+      assert.equal(match, prompt);
+      promptCount++;
+      return accepted;
+    },
     prover: {
       proofServerUrl: "http://127.0.0.1:16300",
       configured: true,
@@ -111,7 +128,13 @@ test("companion client rejects non-loopback hosts, automates proving, recovers a
   t.after(() => companion.close());
 
   const originFetch: typeof fetch = (input, init) => {
+    assert.equal(init?.redirect, "error");
+    assert.equal(init?.credentials, "omit");
     const headers = new Headers(init?.headers);
+    if (String(input).endsWith("/v1/pair")) {
+      assert.deepEqual(Object.keys(JSON.parse(String(init?.body))).sort(), ["challenge", "instanceId"]);
+      assert.equal(headers.has("X-Portkey-Companion-Token"), false);
+    }
     headers.set("Origin", "http://localhost:3000");
     return fetch(input, { ...init, headers });
   };
@@ -122,7 +145,8 @@ test("companion client rejects non-loopback hosts, automates proving, recovers a
     credential: { state: "unverified" },
   });
 
-  // 1. Unpaired checkout raises explicit pairing requirement.
+  const localConnection = { approval, fetchFn: originFetch, companionUrlOverride: companion.url };
+  // 1. Denial must not persist a grant, write a pending permit, or send a secret.
   await assert.rejects(
     resolveStudentPurchasePermit({
       accountId: "student-1",
@@ -134,14 +158,17 @@ test("companion client rejects non-loopback hosts, automates proving, recovers a
       buyerPaymentKeyHash: buyerPkh,
       storage,
       probeRelayPermitFinalized: async () => false,
-      fetchFn: originFetch,
-      companionUrlOverride: companion.url,
+      ...localConnection,
     }),
-    (err: unknown) => err instanceof StudentCompanionPairingRequiredError && err.reason === "unpaired",
+    (err: unknown) => err instanceof StudentCompanionPairingRequiredError && err.reason === "declined",
   );
 
-  // 2. Pair and resolve automatically through generating_proof -> confirming_permit.
-  saveCompanionPairing(storage, { url: companion.url, token: "t0k3n-secret-pairing-value-with-32-chars" });
+  assert.equal(claimCalls, 0);
+  assert.equal(sessionStorage.length, 0);
+  assert.equal(storage.length, 1);
+
+  // 2. The same checkout action requests approval and then proves, without a pasted secret.
+  accepted = true;
   const phases: string[] = [];
   const first = await resolveStudentPurchasePermit({
     accountId: "student-1",
@@ -153,7 +180,7 @@ test("companion client rejects non-loopback hosts, automates proving, recovers a
     buyerPaymentKeyHash: buyerPkh,
     storage,
     probeRelayPermitFinalized: async () => false,
-    fetchFn: originFetch,
+    ...localConnection,
     onPhase: (phase) => phases.push(phase),
   });
   assert.deepEqual(phases, ["generating_proof", "confirming_permit"]);
@@ -171,7 +198,7 @@ test("companion client rejects non-loopback hosts, automates proving, recovers a
     buyerPaymentKeyHash: buyerPkh,
     storage,
     probeRelayPermitFinalized: async (id) => id === first.permitId,
-    fetchFn: originFetch,
+    ...localConnection,
   });
   assert.equal(recoveredFromRelay.recovered, true);
   assert.equal(recoveredFromRelay.permitId, first.permitId);
@@ -189,14 +216,16 @@ test("companion client rejects non-loopback hosts, automates proving, recovers a
       buyerPaymentKeyHash: otherBuyerPkh,
       storage,
       probeRelayPermitFinalized: async () => false,
-      fetchFn: originFetch,
+      ...localConnection,
     }),
     /already bound to wallet/,
   );
 
   // 5. Even with cleared browser permit cache, companion/nullifier rejects repeated student claim on same event.
   const freshBrowserStorage = new MemoryStorage();
-  saveCompanionPairing(freshBrowserStorage, { url: companion.url, token: "t0k3n-secret-pairing-value-with-32-chars" });
+  assert.equal(promptCount, 2);
+  assert.equal(sessionStorage.length, 1);
+  assert.equal(storage.getItem("portkey:student-companion:v1"), null);
   await assert.rejects(
     resolveStudentPurchasePermit({
       accountId: "student-1",
@@ -208,8 +237,108 @@ test("companion client rejects non-loopback hosts, automates proving, recovers a
       buyerPaymentKeyHash: otherBuyerPkh,
       storage: freshBrowserStorage,
       probeRelayPermitFinalized: async () => false,
-      fetchFn: originFetch,
+      ...localConnection,
     }),
     (err: unknown) => err instanceof StudentCompanionActionError && err.code === "EVENT_ALREADY_CLAIMED",
   );
+  assert.equal(promptCount, 2, "same tab can reuse approval");
+  clearCompanionPairing(sessionStorage);
+  assert.equal(sessionStorage.length, 0);
+});
+
+test("approval fails closed for offline, outdated, mismatched and cancelled companion responses", async () => {
+  const storage = new MemoryStorage();
+  const sessionStorage = new MemoryStorage();
+  const identity = getOrCreateStudentIdentityForVerification(storage, {
+    accountId: "student", credential: { state: "unverified" },
+  });
+  const instanceId = "a1".repeat(32);
+  const health = {
+    status: "ok", service: "portkey-student-companion", version: 1, configured: true, originAllowed: true,
+    approvalInstanceId: instanceId,
+  };
+  let requests = 0;
+  for (const scenario of ["offline", "legacy", "unconfigured", "mismatch", "too long", "aborted", "wallet changed"]) {
+    const controller = new AbortController();
+    const fetchFn: typeof fetch = async (url, init) => {
+      if (String(url).endsWith("/health")) {
+        if (scenario === "offline") throw new Error("offline");
+        if (scenario === "legacy") return Response.json({ ...health, approvalInstanceId: undefined });
+        return Response.json({ ...health, configured: scenario !== "unconfigured" });
+      }
+      if (!String(url).endsWith("/v1/pair")) {
+        requests++;
+        throw new Error("must not send credentials");
+      }
+      const { challenge } = JSON.parse(String(init?.body));
+      if (scenario === "aborted") controller.abort();
+      return Response.json({
+        challenge, instanceId: scenario === "mismatch" ? "ff".repeat(32) : instanceId,
+        validForMs: scenario === "too long" ? 3_600_001 : 3_600_000,
+      });
+    };
+    const operation = resolveStudentPurchasePermit({
+      accountId: "student", identity, source, registry: emptyRegistry(), eventId, tierId,
+      buyerPaymentKeyHash: buyerPkh, storage, probeRelayPermitFinalized: async () => false, fetchFn,
+      approval: {
+        sessionStorage, signal: controller.signal, onPrompt() {},
+        async onApproved() { throw new Error("Wallet changed"); },
+      },
+    });
+    await assert.rejects(operation, (error: unknown) => {
+      if (scenario === "aborted") return error instanceof Error && error.name === "AbortError";
+      if (scenario === "wallet changed") return error instanceof Error && error.message === "Wallet changed";
+      return error instanceof StudentCompanionPairingRequiredError &&
+        error.reason === (scenario === "offline" ? "offline" : "unavailable");
+    });
+    assert.equal(sessionStorage.length, 0);
+    assert.equal(storage.length, 1);
+  }
+  assert.equal(requests, 0);
+});
+
+test("changing account, expiration, and companion restart each require fresh approval before proving", async (t) => {
+  const storage = new MemoryStorage();
+  const sessionStorage = new MemoryStorage();
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  let instanceId = "a1".repeat(32);
+  let prompts = 0;
+  let claims = 0;
+  const fetchFn: typeof fetch = async (url, init) => {
+    if (String(url).endsWith("/health")) {
+      return Response.json({ status: "ok", service: "portkey-student-companion", version: 1,
+        configured: true, originAllowed: true, approvalInstanceId: instanceId });
+    }
+    if (String(url).endsWith("/v1/pair")) {
+      prompts++;
+      return Response.json({ ...JSON.parse(String(init?.body)), validForMs: 3_600_000 });
+    }
+    claims++;
+    return Response.json({ error: { code: "PROOF_SERVER_UNAVAILABLE" } }, { status: 503 });
+  };
+  const attempt = async (accountId: string) => {
+    const identity = getOrCreateStudentIdentityForVerification(storage, {
+      accountId, credential: { state: "unverified" },
+    });
+    await assert.rejects(resolveStudentPurchasePermit({
+      accountId, identity, source, registry: emptyRegistry(), eventId: randomUUID(), tierId,
+      buyerPaymentKeyHash: buyerPkh, storage, probeRelayPermitFinalized: async () => false, fetchFn,
+      approval: {
+        sessionStorage, signal: new AbortController().signal, onPrompt() {}, async onApproved() {},
+      },
+    }), (err) => err instanceof StudentCompanionActionError && err.code === "PROOF_SERVER_UNAVAILABLE");
+  };
+  await attempt("one");
+  await attempt("one");
+  assert.equal(prompts, 1);
+  await attempt("two");
+  assert.equal(prompts, 2);
+  now += 3_600_000;
+  await attempt("two");
+  assert.equal(prompts, 3);
+  instanceId = "ab".repeat(32);
+  await attempt("two");
+  assert.equal(prompts, 4);
+  assert.equal(claims, 5);
 });

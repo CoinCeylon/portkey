@@ -1,9 +1,21 @@
 import type { PurchasePermitV1 } from './purchase-permit.ts';
 
 export const DEFAULT_STUDENT_COMPANION_URL = 'http://127.0.0.1:16301';
+export const COMPANION_GRANT_MS = 60 * 60_000;
+export const COMPANION_APPROVAL_MS = 60_000;
+
+export type CompanionApproval = {
+  instanceId: string;
+  challenge: string;
+};
+
+export type CompanionGrant = CompanionApproval & { validForMs: number };
 
 export type StudentCompanionErrorCode =
   | 'UNAUTHORIZED_COMPANION'
+  | 'APPROVAL_BUSY'
+  | 'APPROVAL_UNAVAILABLE'
+  | 'APPROVAL_DECLINED'
   | 'FORBIDDEN_ORIGIN'
   | 'INVALID_REQUEST'
   | 'CREDENTIAL_NOT_REGISTERED'
@@ -21,6 +33,8 @@ export type StudentCompanionHealthResponse = {
   originAllowed: boolean;
   configured: boolean;
   proofServerUrl: string;
+  /** Ephemeral process ID. Present only when local interactive approval is available. */
+  approvalInstanceId?: string;
 };
 
 export type StudentPermitLocateRequest = {

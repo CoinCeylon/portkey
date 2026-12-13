@@ -4,7 +4,7 @@ import { decodeGateQr, encodeGateQrSigningBytes, GATE_QR_SLOT_MS } from "../../p
 import type { CardanoPublicConfig } from "../../packages/shared-types/cardano.ts";
 import type { GateSessionInfo } from "../../packages/shared-types/gate-session.ts";
 import { revokeGateSessionApi, setCsrfToken } from "../src/lib/api.ts";
-import { activateGateSession, admissionTicket, clearLegacyGateKeys, renderGateQr, verifyActiveGateSession } from "../src/lib/cardano/gate-session.ts";
+import { activateGateSession, admissionTicket, clearLegacyGateKeys, gateAdmissionNotice, renderGateQr, verifyActiveGateSession } from "../src/lib/cardano/gate-session.ts";
 import type { ConnectedCardanoWallet } from "../src/lib/cardano/wallet.ts";
 import type { Pass } from "../src/lib/data.ts";
 
@@ -183,4 +183,16 @@ test("removes old persisted gate private keys without reading them or touching o
   };
   clearLegacyGateKeys(storage);
   assert.deepEqual(keys, ["portkey:v3"]);
+});
+
+test("QR admission guidance uses the event time zone and the server's inclusive start and exclusive end", () => {
+  const event = { startsAt: "2027-03-20T13:30:00Z", endsAt: "2027-03-20T16:30:00Z", timeZone: "Asia/Colombo" };
+  const start = Date.parse(event.startsAt);
+  const end = Date.parse(event.endsAt);
+  assert.match(gateAdmissionNotice(event, start - 1)!, /opens on 20 Mar 2027.*19:00.*GMT\+5:30/);
+  assert.equal(gateAdmissionNotice(event, start), null);
+  assert.equal(gateAdmissionNotice(event, end - 1), null);
+  assert.match(gateAdmissionNotice(event, end)!, /ended on 20 Mar 2027.*22:00/);
+  assert.equal(gateAdmissionNotice({ ...event, startsAt: undefined }, start - 1), null);
+  assert.match(gateAdmissionNotice({ ...event, timeZone: "invalid" }, start - 1)!, /13:30:00 GMT/);
 });

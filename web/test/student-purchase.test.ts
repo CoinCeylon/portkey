@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EventRegistryData } from "../../packages/shared-types/cardano.ts";
-import type { ChainRegistrationStatus, PurchaseReadiness, StudentCredentialStatus } from "../src/lib/api.ts";
+import { ApiClientError, getStudentCredentialApi, type ChainRegistrationStatus, type PurchaseReadiness, type StudentCredentialStatus } from "../src/lib/api.ts";
 import { obtainPurchaseAuthorization } from "../src/lib/cardano/purchase-authorization.ts";
 import { confirmedStudentCredential, publicStudentValue, requireStudentPurchaseSource, waitForStudentCredential } from "../src/lib/cardano/student-purchase.ts";
 
@@ -19,6 +19,23 @@ const registry: EventRegistryData = {
 const registration: ChainRegistrationStatus = { state: "registered", eventId, source, finalizedBlock: block };
 const readiness: PurchaseReadiness = { eventId, tierId, studentOnly: true, registrationState: "registered", purchaseReady: true, reason: null };
 const handoff = { eventId, tierId, readiness, registration, credential, registry };
+
+test("student status preserves session expiry and service errors separately from an unverified account", async t => {
+  let status = 401;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "/api/v1/students/credential");
+    assert.equal(init.credentials, "same-origin");
+    assert.equal(init.cache, "no-store");
+    return Response.json(status === 200 ? { state: "unverified" } : {
+      error: { code: status === 401 ? "UNAUTHENTICATED" : "UNAVAILABLE" },
+    }, { status });
+  });
+  for (status of [401, 503]) {
+    await assert.rejects(getStudentCredentialApi(), err => err instanceof ApiClientError && err.status === status);
+  }
+  status = 200;
+  assert.deepEqual(await getStudentCredentialApi(), { state: "unverified" });
+});
 
 test("CLI handoff uses the public commitment and permit ID for the registered tier and credential deployment", () => {
   assert.equal(publicStudentValue(` ${"43".repeat(32)} `, "commitment"), "43".repeat(32));

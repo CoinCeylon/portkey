@@ -154,6 +154,7 @@ test('migration 012 preserves a version 11 registry database and creates an empt
   const path = f.app.db.prepare("SELECT file FROM pragma_database_list WHERE name = 'main'").get()?.file;
   assert.ok(typeof path === 'string');
   f.app.db.exec(`
+    DROP TABLE event_registration_jobs;
     ALTER TABLE events DROP COLUMN poster;
     ALTER TABLE events DROP COLUMN doors_note;
     DROP TABLE cardano_redemption_transactions;
@@ -164,6 +165,7 @@ test('migration 012 preserves a version 11 registry database and creates an empt
   try {
     assert.equal(db.prepare('SELECT name FROM schema_migrations WHERE version = 12').get()?.name, '012_cardano_redemption_transactions.sql');
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM cardano_redemption_transactions').get()?.n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM event_registration_jobs').get()?.n, 0);
     assert.ok(Number(db.prepare('SELECT COUNT(*) AS n FROM events').get()?.n) > 0);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   } finally { db.close(); }

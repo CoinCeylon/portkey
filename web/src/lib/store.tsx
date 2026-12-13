@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  ApiClientError,
   acceptApiInvitation,
   checkBackendHealth,
   createApiEvent,
@@ -41,6 +42,7 @@ import {
   type StudentCredentialStatus,
 } from "./api";
 import { clearLegacyGateKeys } from "./cardano/gate-session";
+import { clearCompanionPairing } from "./student-companion-client";
 import { confirmedStudentCredential } from "./cardano/student-purchase";
 import { walletPendingPurchases } from "./cardano/live-purchase";
 import {
@@ -102,6 +104,7 @@ type Store = Persisted & {
   verifyOpen: boolean;
   verified: boolean;
   studentAccountAvailable: boolean;
+  studentCredentialUnavailable: boolean;
   studentCredential: StudentCredentialStatus | null;
   refreshStudentCredential: (signal?: AbortSignal) => Promise<StudentCredentialStatus | null>;
   setTheme: (t: ThemeMode) => void;
@@ -246,20 +249,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const studentScope = useRef({ accountId: null as string | null, read: 0 });
   const [studentAccountId, setStudentAccountId] = useState<string | null>(null);
   const [studentCredential, setStudentCredential] = useState<StudentCredentialStatus | null>(null);
+  const [studentCredentialUnavailable, setStudentCredentialUnavailable] = useState(false);
   const bindStudentAccount = useCallback((accountId: string | null) => {
+    if (!accountId || (studentScope.current.accountId && accountId !== studentScope.current.accountId)) {
+      try { clearCompanionPairing(window.sessionStorage); } catch { /* Sign-out still works without storage. */ }
+    }
     studentScope.current = { accountId, read: 0 };
     setStudentAccountId(accountId);
     setStudentCredential(null);
+    setStudentCredentialUnavailable(false);
   }, []);
   const refreshStudentCredential = useCallback(async (signal?: AbortSignal) => {
     const scope = studentScope.current;
     if (!scope.accountId || signal?.aborted) return null;
     const read = ++scope.read;
-    const status = await getStudentCredentialApi(signal);
-    if (scope !== studentScope.current || scope.read !== read || signal?.aborted) return null;
-    setStudentCredential(status);
-    return status;
-  }, []);
+    const current = () => scope === studentScope.current && scope.read === read && !signal?.aborted;
+    try {
+      const status = await getStudentCredentialApi(signal);
+      if (!current()) return null;
+      setStudentCredentialUnavailable(false);
+      setStudentCredential(status);
+      return status;
+    } catch (error) {
+      if (!current()) return null;
+      if (error instanceof ApiClientError && error.status === 401) {
+        bindStudentAccount(null);
+      } else {
+        setStudentCredential(null);
+        setStudentCredentialUnavailable(true);
+      }
+      return null;
+    }
+  }, [bindStudentAccount]);
 
   useEffect(() => {
     let active = true;
@@ -391,7 +412,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!cur || !cur.isLive) {
       throw new Error("Connect a live CIP-30 Preprod wallet first");
     }
-    const txHash = await setupPreprodCollateral(cur.id);
+    const txHash = await setupPreprodCollateral(cur.id, cur.pkh);
     await refreshWallet();
     return txHash;
   }, [refreshWallet]);
@@ -482,17 +503,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, [apiOnline, cardanoConfig]);
 
+  const applySession = useCallback(
+    (session: UserSession, walletId?: WalletId) => {
+      patch((s) => ({
+        session,
+        guestBrowsing: false,
+        wallet: walletId ? walletFromId(walletId) : session.role === "scan" ? null : s.wallet,
+      }));
+    },
+    [patch],
+  );
+
   const loginAs = useCallback(
     (session: UserSession, opts?: { walletId?: WalletId }) => {
       bindStudentAccount(null);
       setVerifyOpen(false);
-      patch((s) => ({
-        session,
-        guestBrowsing: false,
-        wallet: opts?.walletId ? walletFromId(opts.walletId) : session.role === "scan" ? null : s.wallet,
-      }));
+      applySession(session, opts?.walletId);
     },
-    [bindStudentAccount, patch],
+    [applySession, bindStudentAccount],
   );
 
   const requestEmailOtp = useCallback(async (email: string, role: Role) => {
@@ -524,14 +552,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
       }
 
-      loginAs(
-        { id: account.id, role: input.role, name, email: account.email },
-        { walletId: input.walletId },
-      );
+      // In-drawer sign-in keeps the event, current wallet and verification dialog open.
+      applySession({ id: account.id, role: input.role, name, email: account.email }, input.walletId);
       bindStudentAccount(account.id);
       void refreshStudentCredential();
     },
-    [bindStudentAccount, loginAs, refreshStudentCredential],
+    [applySession, bindStudentAccount, refreshStudentCredential],
   );
 
   const logout = useCallback(async () => {
@@ -772,6 +798,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       walletModalOpen,
       verifyOpen,
       studentAccountAvailable,
+      studentCredentialUnavailable,
       studentCredential: studentAccountAvailable ? studentCredential : null,
       verified: studentAccountAvailable && confirmedStudentCredential(studentCredential),
       refreshStudentCredential,
@@ -831,6 +858,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       verifyOpen,
       closeVerification,
       studentAccountAvailable,
+      studentCredentialUnavailable,
       backendAccountId,
       studentCredential,
       refreshStudentCredential,

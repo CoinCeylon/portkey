@@ -51,12 +51,12 @@ Use [Verify and start](funded-demo.md#verify-and-start) to load the same six iso
 ## 4. End-to-End Demo Verification Flow
 
 1. **Host Registers Event (`/host` -> `/host/new` -> `/host/events/[id]`)**:
-   - For a student-enabled event, queue Midnight registration in Manage Event and use the operator registration command to finalize the exact tiers and pin the relay route. Once finalized, click **Register on-chain** to submit the Cardano registry. General-only events can register directly on Cardano.
+   - Connect the organizer payout wallet on Preprod, click **Register on-chain** once, and approve the wallet message. The worker pins the route and finalizes student events and their tiers on Midnight before registering on Cardano. General-only events skip Midnight. Wait for the canonical registry confirmation before selling tickets.
 2. **Verify University Email (`VerifyDrawer`)**:
-   - Generate the private file with the student CLI. Paste the public commitment into Verify University Status, complete the actual email OTP, and wait for credential confirmation.
+   - Open **Verify university status**, complete the email challenge and wait for confirmation. Save an encrypted backup of the pass created in this browser.
 3. **Mint Student Ticket (`/events/[id]`)**:
    - Connect `Lace`, `Eternl`, or `1AM` on **Preprod** (`networkId = 0`; ensure 5 tADA collateral is set).
-   - Select the registered student tier, use the public checkout values with `claim-managed`, then paste the permit ID. Finish wallet consent after the permit finalizes and sign the Cardano mint. [CLI-assisted checkout](purchase-api.md#cli-assisted-checkout)
+   - Select the registered student tier and continue checkout. Approve the [local student pass check](student-companion.md) if prompted. After the permit finalizes, review the wallet challenge and sign the Cardano mint.
    - A second student permit for the same credential and event is blocked across tiers.
 4. **Capped Resale (`/passes` -> `Resell` -> `/events/[id]` Resale tab)**:
    - Slider enforces `max_resale_bps` cap (e.g., 105%). List on Preprod -> `(100)+(222)` lock into escrow.
@@ -77,4 +77,6 @@ Student registries require a confirmed Midnight event and exact tier flags, the 
 
 The service reserves the event in SQLite, which freezes its settings. It signs the registry transaction locally, then stores its hash and exact signed bytes before creating the submission marker. Protect the database and its backups. Registry creation and redemption share the in-process relayer queue. SQLite serializes unresolved relayer transactions across connections and restarts. Resolve an uncertain registry before attempting another relayer transaction.
 
-Check the registry status endpoint before trying again. A repeated authenticated registry POST with the same organizer can resume an attempt that was prepared but never started submission. The service checks the current beacon again before sending those bytes. If the submission outcome is uncertain, use the recorded transaction ID and authoritative chain evidence to reconcile. The API stays uncertain when evidence is unavailable and never creates an independent replacement. Escalate persistent uncertainty or a conflicting beacon to the operator while retaining the attempt and all previous records.
+Upgrading leaves earlier attempts in place. For an older pending registration without a job, choose **Resume registration** and sign with the original organizer wallet. The worker checks the existing attempt and reuses any prepared transaction. It only observes a transaction that might already have been submitted.
+
+Check the registry status endpoint before trying again. The registration worker resumes prepared transactions after lease expiry. An authenticated owner can wake reconciliation using **Check registration now**. The service checks the current beacon again before sending those bytes. If the submission outcome is uncertain, use the recorded transaction ID and authoritative chain evidence to reconcile. The API stays uncertain when evidence is unavailable and never creates an independent replacement. Escalate persistent uncertainty or a conflicting beacon to the operator while retaining the attempt and all previous records.

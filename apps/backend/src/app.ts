@@ -163,7 +163,7 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
   });
 
   mountPurchases(api, db, auth, purchases, now);
-  mountCardanoRoutes(api, db, auth, staff, cardano, purchases, now);
+  app.locals.eventRegistration = mountCardanoRoutes(api, db, auth, staff, cardano, purchases, now);
   const sessions = createGateSessions(db, now, gateSessions);
   mountGateSessions(api, auth, sessions);
   const gateQr = createGateQrValidator(sessions, staff, now);

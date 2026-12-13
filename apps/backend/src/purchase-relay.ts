@@ -6,7 +6,7 @@ import type {
 } from '../../../packages/shared-types/purchase-permit.ts';
 import { PURCHASE_PERMIT_VERSION } from '../../../packages/shared-types/purchase-permit.ts';
 import { transaction } from './db.ts';
-import { registrationRow } from './event-registration.ts';
+import { registrationIncomplete, registrationRow } from './event-registration.ts';
 import { relayVerificationKey } from './purchase-relay-key.ts';
 import {
   insertRoutePin, routePinStatus, studentDeploymentMatches, usesFixtureBuyer, usesFixtureRoute, type PurchaseRelayRoute,
@@ -157,7 +157,8 @@ export function createPurchaseRelay(options: {
     const event = managedEvent.get(eventId);
     if (managed || event) {
       const registration = registrationRow(db, eventId);
-      if (event?.visibility !== 'listed' || registration?.state !== 'registered' || !managedTier.get(eventId, tierId)) {
+      if (event?.visibility !== 'listed' || registration?.state !== 'registered' ||
+          registrationIncomplete(db, eventId) || !managedTier.get(eventId, tierId)) {
         throw new PurchaseRelayError('event_not_ready');
       }
       if (registration.source_network !== 'undeployed1' || registration.source_genesis_hash !== sourceGenesisHash ||

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { locatePurchasePermitHex } from '../../../packages/sdk/student-identity.ts';
 import type { PurchasePermitV1 } from '../../../packages/shared-types/purchase-permit.ts';
@@ -187,4 +187,95 @@ test('companion enforces origin, PNA CORS, pairing token, single-flight dedup, d
   for (const marker of [secretHex, secretBase64, secretBytesJson]) {
     assert.equal(combinedLogs.includes(marker), false);
   }
+});
+
+test('desktop grants require approval, expire, and are bound to the origin, token and companion process', async (t) => {
+  const other = 'http://127.0.0.1:3000';
+  const state = statefulProver();
+  const token = randomBytes(32).toString('hex');
+  const challenge = createHash('sha256').update(token).digest('hex');
+  const now = Date.now();
+  let approved = false;
+  let promptCount = 0;
+  const server = await startStudentCompanionServer({
+    port: 0, pairingToken, prover: state.prover,
+    async approvePairing(site, match) {
+      assert.equal(site, origin);
+      assert.equal(match, challenge.slice(0, 6).toUpperCase());
+      promptCount++;
+      return approved;
+    },
+  });
+  t.after(() => server.close());
+  const health = await (await fetch(server.url + '/health', { headers: { origin } })).json();
+  const instanceId = health.approvalInstanceId;
+  assert.match(instanceId, /^[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify(health).includes(pairingToken), false);
+  const pair = (site: string, payload: unknown = { instanceId, challenge }) => fetch(server.url + '/v1/pair', {
+    method: 'POST', headers: { origin: site, 'content-type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  const locate = (site: string, provided = token) => fetch(server.url + '/v1/permits/locate', {
+    method: 'POST',
+    headers: { origin: site, 'content-type': 'application/json', 'x-portkey-companion-token': provided },
+    body: JSON.stringify({ sourceNetwork: 'undeployed1', sourceGenesisHash, sourceContractAddress, permitId: 'aa'.repeat(32) }),
+  });
+  assert.equal((await pair('https://untrusted.example')).status, 403);
+  assert.equal((await pair('')).status, 403);
+  assert.equal((await pair(origin, { instanceId: 'other', challenge })).status, 400);
+  assert.equal((await pair(origin, { instanceId, challenge, studentSecretHex: token })).status, 400);
+  assert.equal((await pair(origin, { instanceId, challenge: 'bad' })).status, 400);
+  assert.equal(promptCount, 0);
+  assert.equal((await pair(origin)).status, 403);
+  assert.equal((await locate(origin)).status, 401);
+  approved = true;
+  const response = await pair(origin);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const receipt = await response.json();
+  assert.deepEqual(Object.keys(receipt).sort(), ['challenge', 'instanceId', 'validForMs']);
+  assert.equal(receipt.challenge, challenge);
+  assert.equal(receipt.instanceId, instanceId);
+  assert.equal(receipt.validForMs, 60 * 60_000);
+  assert.equal((await locate(origin)).status, 200);
+  assert.equal((await locate(other)).status, 401);
+  assert.equal((await locate(origin, challenge)).status, 401);
+  assert.equal((await pair(origin)).status, 409);
+  assert.equal(promptCount, 2);
+  t.mock.method(Date, 'now', () => now + receipt.validForMs + 10_000);
+  assert.equal((await locate(origin)).status, 401);
+  assert.equal(state.getClaimInvocations(), 0);
+});
+
+test('only one desktop prompt may run and disconnect cancels approval even if the dialog later accepts', async (t) => {
+  let onPrompt!: () => void;
+  let onAbort!: () => void;
+  const pending = new Promise<void>((resolve) => { onPrompt = resolve; });
+  const aborted = new Promise<void>((resolve) => { onAbort = resolve; });
+  const token = randomBytes(32).toString('hex');
+  const server = await startStudentCompanionServer({
+    port: 0, pairingToken, prover: statefulProver().prover,
+    async approvePairing(_origin, _match, signal) {
+      onPrompt();
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+      onAbort();
+      return true;
+    },
+  });
+  t.after(() => server.close());
+  const { approvalInstanceId: instanceId } = await (await fetch(server.url + '/health')).json();
+  const pair = (signal?: AbortSignal) => fetch(server.url + '/v1/pair', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' }, signal,
+    body: JSON.stringify({ instanceId, challenge: createHash('sha256').update(token).digest('hex') }),
+  });
+  const controller = new AbortController();
+  const first = pair(controller.signal);
+  await pending;
+  assert.equal((await pair()).status, 429);
+  controller.abort();
+  await assert.rejects(first, { name: 'AbortError' });
+  await aborted;
+  const blocked = await fetch(server.url + '/v1/permits/claim', {
+    method: 'POST', headers: { origin, 'x-portkey-companion-token': token }, body: '{}',
+  });
+  assert.equal(blocked.status, 401);
 });

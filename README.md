@@ -14,8 +14,8 @@ Portkey separates the evidence needed at each step. An issuer verifies control o
 
 | Role | Journey |
 | --- | --- |
-| Attendee | Sign in by email, browse listed events and connect a Cardano wallet. For a student tier, verify a university mailbox and claim a permit with the student CLI. Approve checkout in the browser, then activate a rotating QR from **Passes** during the event. |
-| Organizer | Create an event with general or student tiers, prices, capacity and resale terms. Request registration, coordinate finalization with the operator, confirm the Cardano registry and assign staff to gates. Listing controls discovery separately from purchase readiness. |
+| Attendee | Sign in by email, browse listed events and connect a Cardano wallet. For a student tier, verify a university mailbox and approve the local student pass check when prompted. Review payment in the wallet, then activate a rotating QR from **Passes** during the event. |
+| Organizer | Create an event with general or student tiers, prices, capacity and resale terms. Select **Register on-chain** and approve the payout wallet signature. Follow registration in Manage Event and assign staff to gates. Listing controls discovery separately from purchase readiness. |
 | Scanner | Sign in with an assigned account, select the event and gate, then scan with the camera or paste the exact QR. Follow the saved check-in through redemption. A previous reservation is shown as history. |
 
 ## How it works
@@ -29,11 +29,14 @@ flowchart LR
     Web <-->|"Same-origin API"| API["Express API"]
     API <--> DB[("SQLite")]
     API -->|"Email codes"| SMTP["SMTP"]
-    Buyer --> CLI["Student CLI"]
-    CLI -->|"Private proof"| Student["Student prover"]
-    CLI -->|"Claim permit"| MN["Midnight Ledger 9"]
-    CLI -.->|"Public permit ID"| Web
-    API -->|"Credential issuance"| Issuer["Issuer and registration CLI"]
+    Web -->|"Device approval"| Companion["Local student companion"]
+    Companion -->|"Private proof"| Student["Student prover"]
+    Companion -->|"Claim permit"| MN["Midnight Ledger 9"]
+    Companion -.->|"Public permit ID"| Web
+    API -->|"Credential issuance"| Issuer["Midnight issuer"]
+    API --> Registration["Durable event registration worker"]
+    Registration -->|"Student events and tiers"| Issuer
+    Registration -->|"Registry and confirmation"| ADA
     Issuer --> Prover["Issuer prover"]
     Issuer --> MN
     MN -->|"Finalized state"| Relay["Purchase relay in Express"]
@@ -46,13 +49,13 @@ flowchart LR
 
 ### Midnight proves eligibility
 
-The student CLI creates a private secret and a public commitment. The backend checks a separate university email code against an approved domain and uses a keyed digest to prevent duplicate enrollment. The issuer registers the commitment in a Midnight Merkle tree.
+During university verification the browser creates a private student pass and derives its public commitment. The student can export an encrypted backup or restore an existing pass. The backend checks a separate university email code against an approved domain and uses a keyed digest to prevent duplicate enrollment. The issuer registers the commitment in a Midnight Merkle tree.
 
-At checkout the **student CLI** uses a dedicated local prover to prove membership and derive an event-specific nullifier. The contract consumes that nullifier once across all student tiers for the event. It records a permit for one ticket, bound to the event, tier and buyer’s Cardano payment key hash. The private secret and membership path stay with the student and their prover.
+At checkout the [student companion](docs/student-companion.md) on the same computer uses a dedicated local prover to prove membership and derive an event-specific nullifier. The contract consumes that nullifier once across all student tiers for the event. It records a permit for one ticket, bound to the event, tier and buyer’s Cardano payment key hash. The private secret and membership path stay with the student and their prover.
 
 ### The relay connects the two ledgers
 
-The student pastes the public permit ID into **browser checkout** and approves a wallet challenge. The relay checks the finalized Midnight permit and the event’s pinned route, then signs a 258-byte message with Ed25519. The message binds the source, destination, buyer, ticket terms and expiry. Retries recover the same authorization with its original expiry.
+Checkout obtains the public permit ID automatically and the student approves a wallet challenge. The relay checks the finalized Midnight permit and the event’s pinned route, then signs a 258-byte message with Ed25519. The message binds the source, destination, buyer, ticket terms and expiry. Retries recover the same authorization with its original expiry.
 
 The Cardano validator trusts the registered relay key. It checks the signature and consumes the permit identity during minting. This design lets Midnight handle private eligibility while Cardano wallets hold and transfer the ticket. The browser builds the purchase and asks the wallet to sign it. A signed authorization still needs a successful, confirmed transaction.
 
@@ -130,7 +133,7 @@ curl -fsS http://localhost:3000/api/v1/health
 curl -fsS http://127.0.0.1:4000/api/v1/cardano/config
 ```
 
-A healthy API can still have blockchain services disabled. Before selling a student ticket, check the confirmed registry, the tier’s purchase readiness and the attendee’s confirmed credential on the same Midnight deployment.
+Student purchases require a prepared Linux or WSLg desktop running the trusted local companion and student prover. See the [device setup](docs/student-companion.md). A healthy API can still have blockchain services disabled. Before selling a student ticket, check the confirmed registry, the tier’s purchase readiness and the attendee’s confirmed credential on the same Midnight deployment.
 
 ### Run local checks
 

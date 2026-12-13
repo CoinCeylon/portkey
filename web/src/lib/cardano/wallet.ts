@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import type { BrowserWallet, UTxO } from "@meshsdk/core";
 import type { WalletId } from "../data";
 import { usesFixtureBuyer } from "../../../../packages/sdk/cardano/preview.ts";
 
@@ -33,7 +34,8 @@ export interface ConnectedCardanoWallet {
   isLive: boolean;
   networkId: number;
   wrongNetwork: boolean;
-  hasCollateral: boolean;
+  hasCollateral: boolean | null;
+  collateralTxHash?: string;
   addressHex: string;
   bech32Address: string;
   pkh: string;
@@ -79,9 +81,61 @@ export function extractPkhFromAddressHex(addressHex: string): string {
   return clean.slice(2, 58);
 }
 
+export function requireOrganizerPayout(addressHex: unknown, organizerPkh: string): string {
+  if (typeof addressHex !== "string" || !organizerPkh || /^0+$/.test(organizerPkh) ||
+      usesFixtureBuyer(organizerPkh) || extractPkhFromAddressHex(addressHex) !== organizerPkh) {
+    throw new Error("The organiser’s verified payout address is unavailable or does not match the registry. Contact the organiser.");
+  }
+  return addressHex.toLowerCase();
+}
+
 export function shortBech32(bech32: string): string {
   if (bech32.length <= 16) return bech32;
   return `${bech32.slice(0, 12)}…${bech32.slice(-4)}`;
+}
+
+const collateralAmount = "5000000";
+
+function isCollateral({ input, output }: UTxO) {
+  return /^[0-9a-f]{64}$/.test(input.txHash) && Number.isSafeInteger(input.outputIndex) && input.outputIndex >= 0 &&
+    output.amount.length === 1 && output.amount[0].unit === "lovelace" && output.amount[0].quantity === collateralAmount &&
+    !output.dataHash && !output.plutusData && !output.scriptRef && !output.scriptHash;
+}
+
+// Some wallets reserve collateral outside getUtxos(). Others expose only ordinary spendable outputs.
+// Use the same fresh wallet snapshot for checkout, setup and transaction construction.
+export async function readPreprodInputs(wallet: BrowserWallet, expectedPkh?: string) {
+  if (await wallet.getNetworkId() !== 0) throw new Error("Switch your wallet to Cardano Preprod.");
+  const { cst } = await import("@meshsdk/core");
+  const changeAddress = await wallet.getChangeAddress();
+  const paymentKey = (address: string) => {
+    const key = extractPkhFromAddressHex(cst.Address.fromBech32(address).toBytes());
+    return key && !/^0+$/.test(key) && !usesFixtureBuyer(key) ? key : "";
+  };
+  const pkh = paymentKey(changeAddress);
+  if (!pkh || (expectedPkh !== undefined && expectedPkh !== pkh)) {
+    throw new Error("The wallet account changed. Reconnect your Preprod payment wallet.");
+  }
+  const available = await wallet.getUtxos();
+  const ordinary = available.filter(isCollateral);
+  let reserved: UTxO[] = [];
+  try {
+    reserved = (await wallet.getCollateral()).filter(isCollateral);
+  } catch {
+    // The optional collateral API can be unsupported. Never infer missing funds from a read error.
+    if (!ordinary.length) throw new Error("Could not check wallet collateral. Reconnect and try again.");
+  }
+  const candidates = [...reserved, ...ordinary];
+  let collateral = candidates.find(u => u.output.address === changeAddress);
+  if (!collateral && candidates.length) {
+    // Multi-address wallets may receive the funding split on a different key from the change address.
+    const owned = new Set(await wallet.getUsedAddresses());
+    collateral = candidates.find(u => owned.has(u.output.address) && paymentKey(u.output.address));
+    if (!collateral) throw new Error("Reconnect the Preprod wallet that owns the collateral.");
+  }
+  const utxos = collateral ? available.filter(u =>
+    u.input.txHash !== collateral.input.txHash || u.input.outputIndex !== collateral.input.outputIndex) : available;
+  return { collateral, utxos, pkh, changeAddress };
 }
 
 export async function connectCip30Wallet(id: WalletId): Promise<ConnectedCardanoWallet> {
@@ -125,21 +179,19 @@ export async function connectCip30Wallet(id: WalletId): Promise<ConnectedCardano
   }
 
   let lovelace = "0";
-  let hasCollateral = false;
-  try {
-    const browserWallet = await BrowserWallet.enable(id);
-    if (!bech32Address) {
-      bech32Address = await browserWallet.getChangeAddress();
-    }
-    lovelace = await browserWallet.getLovelace();
-    const col = await browserWallet.getCollateral();
-    hasCollateral = Array.isArray(col) && col.length > 0;
-  } catch {
+  let hasCollateral: boolean | null = null;
+  let collateralTxHash: string | undefined;
+  if (!wrongNetwork && pkh) {
     try {
-      const colRaw = (await rawApi.getCollateral?.()) ?? (await rawApi.experimental?.getCollateral?.());
-      hasCollateral = Boolean(colRaw && colRaw.length > 0);
+      const browserWallet = await BrowserWallet.enable(id);
+      lovelace = await browserWallet.getLovelace();
+      const inputs = await readPreprodInputs(browserWallet, pkh);
+      bech32Address = inputs.changeAddress;
+      hasCollateral = !!inputs.collateral;
+      collateralTxHash = inputs.collateral?.input.txHash;
     } catch {
-      hasCollateral = false;
+      // A failed balance or UTxO read must never prompt another paid collateral split.
+      hasCollateral = null;
     }
   }
 
@@ -151,6 +203,7 @@ export async function connectCip30Wallet(id: WalletId): Promise<ConnectedCardano
     networkId,
     wrongNetwork,
     hasCollateral,
+    collateralTxHash,
     addressHex: changeAddrHex,
     bech32Address,
     pkh,
@@ -182,18 +235,15 @@ export async function signCip30Data(id: WalletId, addressHex: string, payloadHex
   return (await openCip30Wallet(id)).signData(addressHex, payloadHex);
 }
 
-export async function setupPreprodCollateral(id: WalletId): Promise<string> {
+export async function setupPreprodCollateral(id: WalletId, expectedPkh: string): Promise<string> {
   const { BrowserWallet, MeshTxBuilder } = await import("@meshsdk/core");
   const wallet = await BrowserWallet.enable(id);
-  const netId = await wallet.getNetworkId();
-  if (netId !== 0) {
-    throw new Error("Switch wallet to Cardano Preprod before creating collateral");
-  }
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
+  const { collateral, changeAddress, utxos } = await readPreprodInputs(wallet, expectedPkh);
+  if (collateral) throw new Error("This wallet already has 5 tADA collateral. Reconnect and continue checkout.");
+  if (!utxos.length) throw new Error("No spendable Preprod funds found. Check your wallet and network.");
   const txBuilder = new MeshTxBuilder({ network: "preprod" });
   const unsignedTx = await txBuilder
-    .txOut(changeAddress, [{ unit: "lovelace", quantity: "5000000" }])
+    .txOut(changeAddress, [{ unit: "lovelace", quantity: collateralAmount }])
     .changeAddress(changeAddress)
     .selectUtxosFrom(utxos)
     .complete();

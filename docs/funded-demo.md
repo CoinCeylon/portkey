@@ -287,45 +287,47 @@ Check HTTP liveness, SQLite readiness and proxy reachability. Require `enabled: 
 
 1. Confirm approval for the funded run. The existing Preprod relayer needs a dedicated pure-ADA collateral output of 5 tADA for this test and other pure-ADA inputs for the registry, fees and subsequent redemption. Ensure the buyer has separate confirmed collateral and funding. For a 5 tADA tier, a separate 25 tADA funding input gives room for fees and locked output value. Verify actual wallet estimates.
 2. Sign in as organizer and connect the real Preprod organizer wallet. Create a new event with a student tier priced at least 2 tADA. Verify the server saved its UUID and the exact tier ID. Set the event times so purchase can finish before the gate test and redemption can complete while admission is open. Check capacity, price, resale and royalty terms. Invite a separate scanner account and have it accept the correct gate assignment.
-3. In **Manage Event**, select **Register on-chain**. For a student tier the first request freezes the event and tiers and queues Midnight registration. Visibility remains editable. Use the saved event UUID in a second operator terminal configured with the same `demo_node` array.
+3. In **Manage Event**, select **Register on-chain** once. Check the payout wallet and approve its CIP-30 data signature. The relayer pays for the Cardano registry. Approval freezes the event and tiers. The owner can still change listing visibility.
+4. Keep the backend running. The worker uses the configured credential issuer to register a student event and all of its tiers, verifies finality, then builds the Cardano registry. General-only events go directly to Cardano. Reopening the page resumes the progress display. Wait for **Event registered successfully** and check the registry transaction link. List the event separately when ready.
+5. If services are unavailable, restore connectivity. **Check registration now** wakes the existing request. An uncertain submission remains under reconciliation. Preserve its transaction ID, SQLite file and route. See [registry recovery](cardano-preprod.md#registry-operation-and-recovery).
+
+Run the issuer, paired student companion and recovery CLI under the same WSL account and home directory. They share a local fee-wallet lease in `~/.portkey/midnight-fees.sqlite`. Restart older companion processes when upgrading. The lease cannot coordinate a second machine using the same fee wallet.
+
+**Operator recovery only.** After reviewing the original registration and receiving approval for any missing steps, use the same six-file environment and database. The CLI can submit missing Midnight steps. Existing uncertain steps are checked without replacement. Use `--retry-expired` only after independently confirming expiry, canonical absence and approval for a replacement. The worker never uses that flag.
 
 ```bash
 IFS= read -r -p 'Saved event UUID: ' event_id
-"${demo_node[@]}" --input-type=module - "$event_id" <<'JS'
-process.env.PORTKEY_EVENT_ISSUER_SECRET_HEX = process.env.PORTKEY_MIDNIGHT_ISSUER_SECRET_HEX
-await import('./apps/backend/scripts/register-event.ts')
-JS
-```
-
-The contract uses the same sealed issuer commitment for credentials, events and tiers. The wrapper sets the event variable only in the operator process. The command checks the owner request, pins the complete source, destination and relay key and reconciles registration against finalized ledger state. Wait for `registered`. For pending results allow time for finality and rerun the same command with the same event ID. Stop on conflict. See the [registration lifecycle](purchase-api.md#registration-lifecycle).
-
-4. Refresh **Manage Event**. Reconnect the same organizer wallet and verify the payout key before registration. The owner session authorizes the relayer to pay for the registry. The server does not require an organizer wallet signature. Select **Register on-chain** again to submit the Cardano registry. Record the transaction ID. Wait for the exact registry beacon and immutable parameters to be confirmed. List the event if it is still a draft.
-
-```bash
+"${demo_node[@]}" apps/backend/scripts/register-event.ts "$event_id"
 curl -fsS "http://127.0.0.1:4000/api/v1/cardano/events/$event_id/registry"
 ```
 
 Check the signed-in tier’s `GET /api/v1/events/{eventId}/tiers/{tierId}/purchase-readiness` for `purchaseReady: true`. This checks relay eligibility. Separately require a confirmed Cardano registry with the expected organizer, price, student flag and remaining tier supply before consuming a student nullifier. A permit does not reserve inventory. If registration is uncertain, preserve its transaction ID and follow [registry recovery](cardano-preprod.md#registry-operation-and-recovery).
 
-### 2. Enroll the student
+### 2. Prepare the student device and verify the university email
 
-Use a separate student shell at the repository root. Do not load backend environment files. Reuse the original private file for an existing credential. For a new attendee, generate it once in a persistent private directory on the student's machine.
+Use the same trusted Linux or WSLg desktop as the browser. The operator starts the existing companion in its own terminal. If an older instance is listening on port 16301, wait for any active proof to settle and stop just that instance before upgrading. Check that the dedicated loopback proof server reports 9.0.2.
 
 ```bash
-umask 077
-student_dir="$HOME/.local/share/portkey-student"
-mkdir -p -m 700 "$student_dir"
-student_file="$student_dir/unihack-2026.secret"
-node apps/backend/scripts/credential-client.ts generate "$student_file"
+curl -fsS --max-time 5 http://127.0.0.1:16300/version
+bash apps/backend/scripts/start-demo-student.sh
 ```
 
-Keep the file private and backed up. Paste only the public commitment into **Verify university status**. Complete the real university email challenge and wait for **University pass confirmed**. Compare the deployment from `GET /api/v1/students/credential` with the event’s registered source. Wait for issuance to finish before the student uses the shared local fee wallet.
+The launcher takes only the local fee wallet and network ports from the protected candidate. Check for **Device approval** enabled and **Midnight fee wallet configured** yes. Leave the terminal open. See [student companion setup](student-companion.md) for device requirements and troubleshooting.
+
+In the attendee browser, use the original profile and URL. Sign in, select **Verify university status** and complete the separate university email code. The browser manages the private pass and sends the public commitment automatically. Wait for **Student status verified** and save an encrypted backup. An existing student should use the original browser or restore the original backup. Compare the deployment from `GET /api/v1/students/credential` with the event’s registered source.
 
 ### 3. Claim a single permit
 
-Connect the actual buyer’s Preprod wallet and open the student tier in checkout. Use its event UUID, tier UUID and 56-hex payment key hash. Use the exact confirmed credential deployment in `network:genesis:contract` form. The browser does not perform the private proof. Run this in the student shell with its own trusted loopback prover.
+With approval for the funded run, connect the buyer’s Preprod wallet, choose the student tier and select **Continue purchase**. If Portkey Student asks, check the site and matching label in both windows and select **Allow**. This can start a Midnight transaction that binds the student to one wallet and tier for this event. The companion checks for an existing permit and returns its ID to checkout after finality. Continue to step 4. If interrupted, reopen the same checkout with the same wallet, tier and browser profile.
+
+#### Optional CLI recovery
+
+Skip this section for normal checkout. Only use the original private file, on the student’s device, with the same event, tier, account, deployment and wallet. Use `locate` first for an uncertain submission. Never use a new credential or submit another claim to work around uncertainty.
+
+In a separate student shell, supply the original raw file path and the confirmed public inputs. Keep the student environment separate from the backend configuration.
 
 ```bash
+IFS= read -r -p 'Existing private .secret file path: ' student_file
 IFS= read -r -p 'Confirmed credential deployment: ' PORTKEY_STUDENT_CREDENTIAL_DEPLOYMENT
 export PORTKEY_STUDENT_CREDENTIAL_DEPLOYMENT
 IFS=: read -r PORTKEY_RELAY_SOURCE_NETWORK PORTKEY_RELAY_SOURCE_GENESIS_HASH PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS \
@@ -336,6 +338,12 @@ IFS= read -r -p 'Checkout event UUID: ' event_id
 IFS= read -r -p 'Checkout student tier UUID: ' tier_id
 IFS= read -r -p 'Buyer payment key hash: ' buyer_key_hash
 student_args=("$student_file" "$PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS" "$event_id" "$tier_id" "$buyer_key_hash")
+node apps/backend/scripts/credential-client.ts locate "${student_args[@]}"
+```
+
+Absence at one snapshot can mean the transaction is still pending. Only for a separately approved first manual claim, after ruling out any previous submission, use the following command. Recover the result with the same read-only `locate` command.
+
+```bash
 (
   set +x
   IFS= read -rs -p 'Existing local Midnight fee-wallet seed: ' PORTKEY_MIDNIGHT_LOCAL_WALLET_SEED
@@ -345,15 +353,9 @@ student_args=("$student_file" "$PORTKEY_RELAY_SOURCE_CONTRACT_ADDRESS" "$event_i
 )
 ```
 
-If the result is ambiguous, keep the same student file and arguments. Recover the original permit from finalized state with this read-only command. Absence at one snapshot can mean the transaction is still pending.
-
-```bash
-node apps/backend/scripts/credential-client.ts locate "${student_args[@]}"
-```
-
 ### 4. Authorize, mint and confirm
 
-Paste the public `permitId` into checkout. Approve the exact CIP-30 challenge and sign the one-ticket mint with the same wallet. The relay verifies the finalized permit and the wallet proof. Avoid operator `authorize` during browser checkout because it can start expiry without the browser challenge. Use the same authorization on a retry before expiry. An expired authorization is terminal. Never consume another nullifier to bypass it.
+Checkout derives the public `permitId` from the same student pass and purchase details. Approve the exact CIP-30 challenge and sign the one-ticket mint with the same wallet. The relay verifies the finalized permit and the wallet proof. Avoid operator `authorize` during browser checkout because it can start expiry without the browser challenge. Use the same authorization on a retry before expiry. An expired authorization is terminal. Never consume another nullifier to bypass it.
 
 ```bash
 IFS= read -r -p 'Original mint transaction ID: ' mint_tx_id

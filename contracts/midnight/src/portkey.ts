@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { ContractAddress, SigningKey } from '@midnight-ntwrk/compact-runtime';
 import { deployContract, submitCallTx, submitCallTxAsync } from '@midnightntwrk/midnight-js/contracts';
 import { CompiledContract } from '@midnightntwrk/midnight-js/protocol/v9';
-import { SucceedEntirely, type BlockHashConfig, type PublicDataProvider } from '@midnightntwrk/midnight-js/types';
+import { SucceedEntirely, type BlockHashConfig, type MidnightProvider, type PublicDataProvider } from '@midnightntwrk/midnight-js/types';
 import type { LocalTestConfiguration, MidnightWalletProvider } from '@midnightntwrk/testkit-js';
 import { decodeBuyerPaymentKeyHash, decodePermitId, decodeUuid } from '../../../packages/sdk/purchase-permit.ts';
 import { PURCHASE_PERMIT_VERSION, type PurchasePermitV1 } from '../../../packages/shared-types/purchase-permit.ts';
@@ -20,6 +20,8 @@ import {
   type IssuerState,
   type PortkeyPrivateState,
 } from './credential-witnesses.ts';
+import { setTimeout as delay } from 'node:timers/promises';
+import { MidnightNotSubmitted, withFeeWallet } from './fee-wallet.ts';
 import { hash32, indexedFinalizedBlock } from './finality.ts';
 import { createLocalProviders, localNodeRpc, readLocalContractState } from './local-network.ts';
 
@@ -115,6 +117,40 @@ function createIdentityProviders(wallet: MidnightWalletProvider, config: LocalTe
   return createLocalProviders<CircuitId, PortkeyPrivateState>(wallet, config, artifacts);
 }
 
+// Serialize proving and spending across the issuer, recovery CLI and paired companion.
+// Fence the real wallet send, then hold the reservation until canonical inclusion.
+// A lost confirmation must not erase the ID already acknowledged by the node.
+function guardedCall(providers: ReturnType<typeof createIdentityProviders>, config: LocalTestConfiguration,
+  send: (provider: MidnightProvider) => Promise<{ txId: string }>, onSubmitted?: (txId: string) => void) {
+  return withFeeWallet(async (beforeSend, finalized) => {
+    const wallet = providers.midnightProvider;
+    const { txId } = await send({
+      supportedEras: wallet.supportedEras,
+      submitTx(tx) {
+        beforeSend();
+        return wallet.submitTx(tx);
+      },
+    });
+    try {
+      onSubmitted?.(txId);
+      const indexer = providers.publicDataProvider;
+      const receipt = await indexer.watchForTxData(txId, { maxWaitMs: 120_000 });
+      for (let i = 0; i < 30; i++) {
+        const block = await indexedFinalizedBlock(config.node, indexer);
+        if (block.height >= receipt.blockHeight) {
+          const canonical = hash32(await localNodeRpc(config.node, 'chain_getBlockHash', [receipt.blockHeight]));
+          if (canonical === hash32(receipt.blockHash)) finalized();
+          break;
+        }
+        await delay(1_000);
+      }
+      return { txId, receipt };
+    } catch {
+      return { txId, receipt: undefined };
+    }
+  });
+}
+
 function copySecret(secret: Uint8Array): Uint8Array {
   if (secret.length !== 32) throw new Error('Expected a 32-byte secret');
   return new Uint8Array(secret);
@@ -163,7 +199,8 @@ export function createPortkeyIssuer(wallet: MidnightWalletProvider, config: Loca
     async submitCredential(address: ContractAddress, commitment: Uint8Array) {
       // This circuit has no private-state updates to commit after confirmation.
       await providers.privateStateProvider.forContract(address).set(privateStateId, state);
-      const { txId } = await submitCallTxAsync(providers, registerOptions(address, commitment));
+      const { txId } = await guardedCall(providers, config, (midnightProvider) =>
+        submitCallTxAsync({ ...providers, midnightProvider }, registerOptions(address, commitment)));
       return txId;
     },
     async registerEvent(address: ContractAddress, eventId: bigint) {
@@ -176,13 +213,16 @@ export function createPortkeyIssuer(wallet: MidnightWalletProvider, config: Loca
       const result = await submitCallTx(providers, tierOptions(address, eventId, tierId, studentEligible));
       return result.public;
     },
-    async submitEvent(address: ContractAddress, eventId: bigint) {
+    async submitEvent(address: ContractAddress, eventId: bigint, onSubmitted?: (txId: string) => void) {
       await providers.privateStateProvider.forContract(address).set(privateStateId, state);
-      return (await submitCallTxAsync(providers, eventOptions(address, eventId))).txId;
+      return (await guardedCall(providers, config, (midnightProvider) =>
+        submitCallTxAsync({ ...providers, midnightProvider }, eventOptions(address, eventId)), onSubmitted)).txId;
     },
-    async submitTier(address: ContractAddress, eventId: bigint, tierId: bigint, studentEligible: boolean) {
+    async submitTier(address: ContractAddress, eventId: bigint, tierId: bigint, studentEligible: boolean,
+      onSubmitted?: (txId: string) => void) {
       await providers.privateStateProvider.forContract(address).set(privateStateId, state);
-      return (await submitCallTxAsync(providers, tierOptions(address, eventId, tierId, studentEligible))).txId;
+      return (await guardedCall(providers, config, (midnightProvider) =>
+        submitCallTxAsync({ ...providers, midnightProvider }, tierOptions(address, eventId, tierId, studentEligible)), onSubmitted)).txId;
     },
   };
 }
@@ -213,12 +253,14 @@ export function createPortkeyStudent(wallet: MidnightWalletProvider, config: Loc
       let receipt;
       try {
         // Claims make no private-state updates. Preserve the acknowledged ID if the watch fails.
-        ({ txId } = await submitCallTxAsync(providers, {
-          compiledContract: compiledPortkey, contractAddress: address, privateStateId: claimStateId,
-          circuitId: 'claimPurchasePermit', args: [eventId, tierId, buyer],
-        }));
-        receipt = await providers.publicDataProvider.watchForTxData(txId, { maxWaitMs: 120_000 });
-      } catch {
+        ({ txId, receipt } = await guardedCall(providers, config, (midnightProvider) =>
+          submitCallTxAsync({ ...providers, midnightProvider }, {
+            compiledContract: compiledPortkey, contractAddress: address, privateStateId: claimStateId,
+            circuitId: 'claimPurchasePermit', args: [eventId, tierId, buyer],
+          })));
+        if (!receipt) throw new Error('Confirmation unavailable');
+      } catch (error) {
+        if (error instanceof MidnightNotSubmitted) throw error;
         throw new PurchasePermitSubmissionError(
           permitId, 'Purchase permit outcome is uncertain. Check finalized state for the same permit before retrying.', txId,
         );

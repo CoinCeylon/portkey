@@ -86,6 +86,18 @@ export async function prepareBlockchainServices(db: DatabaseSync, config: {
       purchases.relay = createPurchaseRelay({
         db, route, ttlMs, signingKey, readFinalizedPermit: createLocalRelayPermitReader(source),
       });
+      if (student && studentIssuer && student.address === source.sourceContractAddress) {
+        // Share the verified credential issuer. Never accept a second HTTP-supplied authority.
+        const { issuerSecret } = student;
+        purchases.openEventIssuer = async () => {
+          const url = new URL('../../../contracts/midnight/src/event-issuer.ts', import.meta.url);
+          const { openEventIssuer }: {
+            openEventIssuer(source: PurchaseSource, secret: Uint8Array):
+              ReturnType<NonNullable<PurchaseApiOptions['openEventIssuer']>>;
+          } = await import(url.href);
+          return openEventIssuer(source, issuerSecret);
+        };
+      }
     } catch {
       log('purchase_relay_unavailable');
     }

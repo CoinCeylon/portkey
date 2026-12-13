@@ -13,6 +13,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { StudentBackupPassphraseRequiredError } from "../../../packages/sdk/student-identity.ts";
 import {
+  ApiClientError,
   requestStudentVerificationApi,
   retryStudentCredentialApi,
   verifyStudentOtpApi,
@@ -39,10 +40,10 @@ const fieldClass =
   "h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-ink-primary focus:border-strong md:h-10";
 
 const issuanceMessages: Record<Exclude<StudentCredentialStatus["state"], "unverified" | "confirmed">, string> = {
-  pending_registration: "Issuing student credential on Midnight. Keep this window open or check back shortly.",
-  submitted: "Issuing student credential. Waiting for canonical Midnight finality.",
-  retryable_failure: "Issuance paused on chain confirmation. Retry with the same local credential.",
-  terminal_failure: "Midnight could not issue this credential. Contact the event organiser.",
+  pending_registration: "Creating your student pass. Keep this window open or check back shortly.",
+  submitted: "Waiting for your student pass to be confirmed.",
+  retryable_failure: "Your pass hasn’t been confirmed yet. Try again on this device.",
+  terminal_failure: "We couldn’t issue your student pass. Contact the event organiser.",
 };
 
 function readLocalIdentitySafe(accountId: string | null): {
@@ -69,11 +70,96 @@ export function VerifyDrawer() {
   ) : null;
 }
 
+function StudentSignIn() {
+  const { apiOnline, eventsLoading, session, requestEmailOtp, verifyEmailOtp } = useStore();
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (eventsLoading) {
+    return <p role="status" className="type-body text-ink-secondary">Checking your sign-in…</p>;
+  }
+  if (!apiOnline) {
+    return (
+      <div className="flex flex-col gap-4">
+        <p role="alert" className="type-body text-ink-secondary">
+          Portkey can’t reach the sign-in service. Reconnect and reload the page to verify your university email.
+        </p>
+        <Button variant="outline" onClick={() => window.location.reload()}>Reload page</Button>
+      </div>
+    );
+  }
+
+  const signIn = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (!sent) {
+        await requestEmailOtp(email, "attendee");
+        setSent(true);
+      } else {
+        await verifyEmailOtp({ email, code, role: "attendee" });
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not reach Portkey. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={signIn} className="flex flex-col gap-4">
+      <div>
+        <h3 className="type-section">Sign in to Portkey</h3>
+        <p className="type-body mt-2 text-ink-secondary">
+          {sent ? <>Enter the login code sent to <strong>{email.trim()}</strong>.</> :
+            <>Use your attendee account email. Once signed in, you can verify your university email here.</>}
+        </p>
+        {session && !sent && (
+          <p className="type-body mt-2 text-[13px] text-ink-secondary">
+            A saved profile or preview account can’t verify student status.
+          </p>
+        )}
+      </div>
+      {sent ? (
+        <label className="flex flex-col gap-2">
+          <span className="type-body font-medium">6-digit login code</span>
+          <input required inputMode="numeric" autoComplete="one-time-code" maxLength={6} disabled={busy}
+            className={fieldClass + " font-mono tracking-[0.2em]"} value={code}
+            onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} />
+        </label>
+      ) : (
+        <label className="flex flex-col gap-2">
+          <span className="type-body font-medium">Attendee email</span>
+          <input required type="email" autoComplete="email" disabled={busy} className={fieldClass}
+            value={email} onChange={(event) => setEmail(event.target.value)} />
+        </label>
+      )}
+      {error && <p role="alert" className="type-body text-status-red">{error}</p>}
+      <Button type="submit" block disabled={busy || (sent && code.length !== 6)}>
+        {busy && <LoaderCircle size={15} className="animate-spin" />}
+        {sent ? "Sign in and continue" : "Send login code"}
+      </Button>
+      {sent && (
+        <Button type="button" variant="outline" disabled={busy}
+          onClick={() => { setSent(false); setCode(""); setError(null); }}>
+          Change email or resend
+        </Button>
+      )}
+    </form>
+  );
+}
+
 function VerificationForm({ initialEmail }: { initialEmail: string }) {
   const {
     closeVerify,
     verified,
     studentAccountAvailable,
+    studentCredentialUnavailable,
     backendAccountId,
     studentCredential,
     refreshStudentCredential,
@@ -158,6 +244,15 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
     return createdOrExisting;
   };
 
+  const handleVerificationError = (err: unknown, fallback: string) => {
+    // An invalid university code also returns 401. Only a lost session needs sign-in.
+    if (err instanceof ApiClientError && err.code === "UNAUTHENTICATED") {
+      void refreshStudentCredential(lifecycle.current?.signal);
+    }
+    if (err instanceof StudentIdentityMissingOnDeviceError) setRestoreOpen(true);
+    setError(err instanceof Error ? err.message : fallback);
+  };
+
   const sendCode = async (event: FormEvent) => {
     event.preventDefault();
     if (!studentAccountAvailable || waiting) return;
@@ -169,10 +264,7 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
       await requestStudentVerificationApi(email.trim().toLowerCase(), identity.commitmentHex);
       setStep("otp");
     } catch (err) {
-      if (err instanceof StudentIdentityMissingOnDeviceError) {
-        setRestoreOpen(true);
-      }
-      setError(err instanceof Error ? err.message : "Could not send a verification code.");
+      handleVerificationError(err, "Could not send a verification code.");
     } finally {
       setWaiting(false);
     }
@@ -202,10 +294,7 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
       const initial = await verifyStudentOtpApi(email.trim().toLowerCase(), identity.commitmentHex, otp);
       await followIssuance(initial);
     } catch (err) {
-      if (err instanceof StudentIdentityMissingOnDeviceError) {
-        setRestoreOpen(true);
-      }
-      setError(err instanceof Error ? err.message : "The student code could not be verified.");
+      handleVerificationError(err, "The student code could not be verified.");
     } finally {
       setWaiting(false);
     }
@@ -224,7 +313,7 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
         syncLocalIdentity();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not refresh credential status.");
+      handleVerificationError(err, "Could not refresh credential status.");
     } finally {
       setWaiting(false);
     }
@@ -269,7 +358,7 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
         effectiveCredential?.deployment,
       );
       setLocalIdentity(updated);
-      setBackupNotice(`CLI-compatible 32-byte key saved as ${file.filename}. Keep this file private.`);
+      setBackupNotice(`Unencrypted student pass saved as ${file.filename}. Keep this file private.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not export CLI student key.");
     }
@@ -316,11 +405,7 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
         if (recovered.universityEmail && !email) {
           setEmail(recovered.universityEmail);
         }
-        setRestoreNotice(
-          recovered.format === "cli-raw-32"
-            ? `Imported 32-byte CLI credential (${imported.commitmentHex.slice(0, 12)}…).`
-            : `Restored encrypted credential (${imported.commitmentHex.slice(0, 12)}…).`,
-        );
+        setRestoreNotice("Student pass restored in this browser.");
       } finally {
         recovered.secret.fill(0);
       }
@@ -353,11 +438,11 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
   const activeProgressLabel = !studentAccountAvailable
     ? "Sign in with your account first"
     : missingLocalKeyForRegistered
-      ? "Restore your student credential backup"
+      ? "Restore your student pass"
       : verified && localIdentity
         ? "Student status verified"
         : status === "pending_registration" || status === "submitted"
-          ? "Issuing student credential"
+          ? "Creating your student pass"
           : effectiveStep === "otp" || waiting
             ? "Verifying university email"
             : "Verifying university email";
@@ -376,7 +461,7 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
     <form onSubmit={submitRestoreForm} className="flex flex-col gap-3 rounded-control border border-subtle bg-canvas p-3.5">
       <div className="flex items-center justify-between gap-2">
         <p className="type-section flex items-center gap-2 text-[14px]">
-          <Upload size={15} className="text-accent-blue" /> Restore credential backup
+          <Upload size={15} className="text-accent-blue" /> Restore student pass
         </p>
         {!missingLocalKeyForRegistered && (
           <button
@@ -393,11 +478,11 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
         )}
       </div>
       <p className="type-body text-[13px] text-ink-secondary">
-        Import a Portkey encrypted JSON backup or an existing 32-byte CLI <code className="font-mono">.secret</code> file. Secrets stay on this device.
+        Choose your encrypted Portkey backup or an original .secret file. The file stays on this device.
       </p>
       <label className="type-body flex cursor-pointer items-center justify-center gap-2 rounded-control border border-field bg-surface px-3 py-2 text-[13px] font-medium hover:border-strong">
         <Upload size={14} />
-        <span>{restoreFilename ?? "Choose backup or .secret file"}</span>
+        <span>{restoreFilename ?? "Choose backup file"}</span>
         <input
           type="file"
           accept=".json,.secret,.txt,*/*"
@@ -442,6 +527,16 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
     </form>
   );
 
+  const restoreOption = restoreOpen ? restorePanel : (
+    <button
+      type="button"
+      onClick={() => setRestoreOpen(true)}
+      className="type-micro text-left text-ink-secondary underline hover:text-ink-primary"
+    >
+      Restore from a backup
+    </button>
+  );
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-scrim" onClick={closeVerify}>
       <aside
@@ -465,7 +560,7 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
         </div>
 
         <div className="mt-5 flex flex-1 flex-col gap-5">
-          {studentAccountAvailable && (
+          {studentAccountAvailable && !studentCredentialUnavailable && (
             <div className="rounded-control border border-subtle bg-canvas p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <p role="status" className="type-body flex items-center gap-2 text-[13px] font-medium text-ink-primary">
@@ -492,7 +587,7 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
                     progressStageIndex >= 2 ? "border-accent-blue text-ink-primary" : "border-subtle text-ink-secondary",
                   )}
                 >
-                  2. Issue key
+                  2. Create pass
                 </li>
                 <li
                   className={cx(
@@ -517,17 +612,25 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
             </p>
           )}
 
-          {verified && localIdentity ? (
+          {!studentAccountAvailable ? (
+            <StudentSignIn />
+          ) : studentCredentialUnavailable ? (
+            <div className="flex flex-col gap-4">
+              <p role="alert" className="type-body text-ink-secondary">
+                You’re signed in, but Portkey couldn’t check your student status. Try again in a moment.
+              </p>
+              <Button variant="outline" disabled={waiting} onClick={() => void refresh(false)}>
+                {waiting && <LoaderCircle size={15} className="animate-spin" />} Retry status check
+              </Button>
+            </div>
+          ) : verified && localIdentity ? (
             <>
               <div className="flex items-start gap-3 rounded-control border border-status-green bg-canvas p-4">
                 <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-status-green" />
                 <div>
                   <p className="type-section">Student status verified</p>
                   <p className="type-body mt-1 text-ink-secondary">
-                    Your private student pass is saved on this device and binds automatically when you purchase student tickets.
-                  </p>
-                  <p className="mt-2 font-mono text-[11px] text-ink-secondary">
-                    Commitment {localIdentity.commitmentHex.slice(0, 12)}…{localIdentity.commitmentHex.slice(-8)}
+                    Your student pass is saved in this browser. At checkout, allow Portkey Student to check it on this computer if prompted.
                   </p>
                 </div>
               </div>
@@ -536,7 +639,7 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="type-section flex items-center gap-2 text-[14px]">
-                      <KeyRound size={15} className="text-accent-blue" /> Back up your student key
+                      <KeyRound size={15} className="text-accent-blue" /> Back up your student pass
                     </p>
                     <p className="type-body mt-1 text-[13px] text-ink-secondary">
                       {localIdentity.backedUpAt
@@ -578,12 +681,13 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
                       onClick={handleRawCliBackup}
                       className="type-micro text-left text-ink-secondary underline hover:text-ink-primary"
                     >
-                      Export raw 32-byte CLI .secret file instead
+                      Advanced · Export an unencrypted .secret file
                     </button>
                   </form>
                 )}
               </div>
 
+              {restoreOption}
               {formError}
               <Button block onClick={closeVerify}>Continue</Button>
             </>
@@ -592,9 +696,9 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
               <div className="flex items-start gap-3 rounded-control border border-status-red bg-canvas p-4">
                 <TriangleAlert size={20} className="mt-0.5 shrink-0 text-status-red" />
                 <div>
-                  <p className="type-section">Student key missing on this browser</p>
+                  <p className="type-section">Use your original browser or restore a backup</p>
                   <p className="type-body mt-1 text-[13px] text-ink-secondary">
-                    This account already holds a {effectiveCredential?.state === "confirmed" ? "confirmed" : "registered"} student credential. Restore your backup file rather than creating a replacement key.
+                    You’ve already verified your email. Your pass is in the browser you used then. If you still have access, you can back it up there and restore it here.
                   </p>
                 </div>
               </div>
@@ -605,47 +709,32 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
               </Button>
             </div>
           ) : canEnterEmail ? (
-            <form onSubmit={sendCode} className="flex flex-col gap-4">
-              <div className="flex items-start gap-3 rounded-control border border-subtle bg-canvas p-4">
-                <ShieldCheck size={20} className="mt-0.5 shrink-0 text-accent-blue" />
-                <div className="flex flex-col gap-1">
+            <>
+              <form onSubmit={sendCode} className="flex flex-col gap-4">
+                <div className="flex items-start gap-3 rounded-control border border-subtle bg-canvas p-4">
+                  <ShieldCheck size={20} className="mt-0.5 shrink-0 text-accent-blue" />
                   <p className="type-body text-ink-secondary">
-                    Enter your university email. Your private 32-byte student pass is generated automatically on this device and never leaves it.
+                    We’ll send a code to your university email. Portkey saves your student pass in this browser for checkout.
                   </p>
-                  {localIdentity && (
-                    <p className="font-mono text-[11px] text-ink-secondary">
-                      Local key ready ({localIdentity.commitmentHex.slice(0, 12)}…)
-                    </p>
-                  )}
                 </div>
-              </div>
-              <label className="flex flex-col gap-2">
-                <span className="type-body font-medium">University email</span>
-                <input
-                  required
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  className={fieldClass}
-                  autoComplete="email"
-                />
-              </label>
-              {formError}
-              <Button type="submit" block disabled={waiting}>
-                {waiting && <LoaderCircle size={15} className="animate-spin" />} Send verification code
-              </Button>
-              {!restoreOpen ? (
-                <button
-                  type="button"
-                  onClick={() => setRestoreOpen(true)}
-                  className="type-micro text-left text-ink-secondary underline hover:text-ink-primary"
-                >
-                  Restore an existing student backup or CLI .secret file
-                </button>
-              ) : (
-                restorePanel
-              )}
-            </form>
+                <label className="flex flex-col gap-2">
+                  <span className="type-body font-medium">University email</span>
+                  <input
+                    required
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    className={fieldClass}
+                    autoComplete="email"
+                  />
+                </label>
+                {formError}
+                <Button type="submit" block disabled={waiting}>
+                  {waiting && <LoaderCircle size={15} className="animate-spin" />} Send verification code
+                </Button>
+              </form>
+              {restoreOption}
+            </>
           ) : showOtp ? (
             <form onSubmit={verifyCode} className="flex flex-col gap-4">
               <p className="type-body text-ink-secondary">Enter the 6-digit code sent to {email}.</p>
@@ -674,28 +763,19 @@ function VerificationForm({ initialEmail }: { initialEmail: string }) {
           ) : (
             <div className="flex flex-col gap-4">
               <p role="status" className="type-body text-ink-secondary">
-                {!studentAccountAvailable
-                  ? "Sign in to the live backend to verify your student credential."
-                  : statusMessage ?? "Checking student credential status."}
+                {statusMessage ?? "Checking student credential status."}
               </p>
-              {localIdentity && studentAccountAvailable && status !== "unverified" && (
-                <p className="font-mono text-[11px] text-ink-secondary">
-                  Local pass commitment {localIdentity.commitmentHex.slice(0, 12)}…
-                </p>
-              )}
               {formError}
-              {studentAccountAvailable && (
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" disabled={waiting} onClick={() => void refresh(false)}>
-                    {waiting && <LoaderCircle size={15} className="animate-spin" />} Refresh status
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" disabled={waiting} onClick={() => void refresh(false)}>
+                  {waiting && <LoaderCircle size={15} className="animate-spin" />} Refresh status
+                </Button>
+                {status === "retryable_failure" && (
+                  <Button disabled={waiting} onClick={() => void refresh(true)}>
+                    Retry issuance
                   </Button>
-                  {status === "retryable_failure" && (
-                    <Button disabled={waiting} onClick={() => void refresh(true)}>
-                      Retry issuance
-                    </Button>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
         </div>

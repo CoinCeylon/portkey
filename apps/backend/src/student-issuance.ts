@@ -1,3 +1,4 @@
+import { MidnightNotSubmitted } from '../../../contracts/midnight/src/fee-wallet.ts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { transaction } from './db.ts';
@@ -107,8 +108,8 @@ export function createStudentIssuance(db: DatabaseSync, issuer: StudentIssuer, n
       const submittedAt = now();
       guardQuery.run(submittedAt + uncertaintyWindow, job.credential_id, token);
       finish({ state: 'submitted', due: submittedAt + pollDelay, submitted: { id, time: submittedAt } });
-    } catch {
-      guardQuery.run(now() + uncertaintyWindow, job.credential_id, token);
+    } catch (error) {
+      guardQuery.run(error instanceof MidnightNotSubmitted ? 0 : now() + uncertaintyWindow, job.credential_id, token);
       finish({ state: 'retryable_failure', failure: 'submission_unavailable', due: now() + pollDelay });
     }
     return true;

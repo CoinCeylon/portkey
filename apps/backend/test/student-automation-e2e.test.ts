@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { test, type TestContext } from 'node:test';
@@ -190,10 +190,15 @@ test('automated student credential issuance + paired companion permit claim + re
 
   // 2. Start local student companion server bound to loopback 127.0.0.1.
   const pairingToken = 'companion-e2e-pairing-token-0001';
+  const browserToken = randomBytes(32).toString('hex');
+  const challenge = createHash('sha256').update(browserToken).digest('hex');
   const companion = await startStudentCompanionServer({
     port: 0,
     pairingToken,
     allowedOrigins: [origin],
+    async approvePairing(site, match) {
+      return site === origin && match === challenge.slice(0, 6).toUpperCase();
+    },
     prover: {
       proofServerUrl: 'http://127.0.0.1:16300',
       configured: true,
@@ -295,13 +300,20 @@ test('automated student credential issuance + paired companion permit claim + re
   assert.equal(credentialStatus.data.deployment, deployment);
 
   // 4. Companion generates permit automatically and backend relay issues verifiable 258-byte authorization.
+  const health = await (await fetch(`${companion.url}/health`, { headers: { origin } })).json();
+  const approval = await fetch(`${companion.url}/v1/pair`, {
+    method: 'POST', headers: { origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ instanceId: health.approvalInstanceId, challenge }),
+  });
+  assert.equal(approval.status, 200);
+  assert.equal((await approval.json()).challenge, challenge);
   const buyerWallet = syntheticWallet('Automated Student Buyer');
   const claimRes = await fetch(`${companion.url}/v1/permits/claim`, {
     method: 'POST',
     headers: {
       Origin: origin,
       'Content-Type': 'application/json',
-      'X-Portkey-Companion-Token': pairingToken,
+      'X-Portkey-Companion-Token': browserToken,
     },
     body: JSON.stringify({
       studentSecretHex: secretHex,
@@ -372,7 +384,7 @@ test('automated student credential issuance + paired companion permit claim + re
     headers: {
       Origin: origin,
       'Content-Type': 'application/json',
-      'X-Portkey-Companion-Token': pairingToken,
+      'X-Portkey-Companion-Token': browserToken,
     },
     body: JSON.stringify({
       studentSecretHex: secretHex,
@@ -391,8 +403,8 @@ test('automated student credential issuance + paired companion permit claim + re
   // 6. Strict audit: private student secret never appeared in backend network requests or logs.
   const allBackendTraffic = backendTraffic.join('\n');
   const allBackendLogs = JSON.stringify(backendLogs);
-  for (const marker of secretMarkers) {
-    assert.equal(allBackendTraffic.includes(marker), false, 'Student secret leaked in backend HTTP request');
-    assert.equal(allBackendLogs.includes(marker), false, 'Student secret leaked in backend logs');
+  for (const marker of [...secretMarkers, pairingToken, browserToken, challenge]) {
+    assert.equal(allBackendTraffic.includes(marker), false, 'Private student data leaked in backend HTTP request');
+    assert.equal(allBackendLogs.includes(marker), false, 'Private student data leaked in backend logs');
   }
 });

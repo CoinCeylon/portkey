@@ -93,10 +93,11 @@ export function requireEventOwner(db: DatabaseSync, id: string, userId: string) 
 export function createEvents(db: DatabaseSync, now: () => number) {
   const registration = db.prepare('SELECT state FROM event_midnight_registrations WHERE event_id = ?');
   const cardanoRegistration = db.prepare(`
-    SELECT 1 FROM event_cardano_registry_attempts WHERE event_id = ?
+    SELECT 1 FROM event_registration_jobs WHERE event_id = ?
+    UNION ALL SELECT 1 FROM event_cardano_registry_attempts WHERE event_id = ?
     UNION ALL SELECT 1 FROM event_cardano_registries WHERE event_id = ? LIMIT 1
   `);
-  const settingsFrozen = (id: string) => Boolean(registration.get(id) || cardanoRegistration.get(id, id));
+  const settingsFrozen = (id: string) => Boolean(registration.get(id) || cardanoRegistration.get(id, id, id));
   const serialize = (row: EventRow) => ({
     id: row.id,
     title: row.title,
@@ -193,7 +194,13 @@ export function createEvents(db: DatabaseSync, now: () => number) {
             }))) {
           throw new ApiError(409, 'EVENT_SETTINGS_FROZEN', 'Event and tier settings are frozen after a registration request');
         }
-        if (patch.tiers && !frozen) {
+        if (frozen) {
+          // A visibility change must not rewrite a nullable poster with its presentation default.
+          db.prepare('UPDATE events SET visibility=?, updated_at=? WHERE id=? AND owner_id=?')
+            .run(data.visibility, now(), id, userId);
+          return serialize(requireEventOwner(db, id, userId));
+        }
+        if (patch.tiers) {
           const existingIds = new Set(previous.tiers.map((tier) => tier.id));
           if (data.tiers.some(({ id }) => id && !existingIds.has(id))) {
             throw new ApiError(400, 'INVALID_TIER', 'Tier ID is unavailable for this event');

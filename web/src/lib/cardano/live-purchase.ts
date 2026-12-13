@@ -21,7 +21,7 @@ export function requireLivePurchase(input: {
   quantity: number;
   apiOnline: boolean;
   configured: boolean;
-  wallet: { isLive: boolean; networkId: number; wrongNetwork: boolean; hasCollateral: boolean; pkh: string } | null;
+  wallet: { isLive: boolean; networkId: number; wrongNetwork: boolean; hasCollateral: boolean | null; pkh: string } | null;
 }) {
   if (input.quantity !== 1) throw new Error("Cardano checkout supports exactly one ticket per transaction.");
   if (!input.wallet?.isLive) throw new Error("Connect a live Cardano Preprod wallet to buy a ticket.");
@@ -29,7 +29,8 @@ export function requireLivePurchase(input: {
   if (!assetPattern.test(input.wallet.pkh) || /^0+$/.test(input.wallet.pkh) || usesFixtureBuyer(input.wallet.pkh)) {
     throw new Error("Reconnect a Cardano Preprod payment-key wallet.");
   }
-  if (!input.wallet.hasCollateral) throw new Error("Set up 5 tADA collateral in your Preprod wallet.");
+  if (input.wallet.hasCollateral == null) throw new Error("Could not read wallet collateral. Reconnect your Preprod wallet and try again.");
+  if (!input.wallet.hasCollateral) throw new Error("No separate 5 tADA collateral found. Check your Preprod account and wallet sync.");
   if (!input.apiOnline || !input.configured) throw new Error("The Cardano Preprod purchase service is unavailable. Try again later.");
 }
 

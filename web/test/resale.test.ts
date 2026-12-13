@@ -9,6 +9,7 @@ test("Mesh funds escrow, preserves real reference values and pays royalties with
   const holderPkh = "51".repeat(28);
   const buyerPkh = "61".repeat(28);
   const organizerPkh = "32".repeat(28);
+  const organizerAddressHex = "00" + organizerPkh + "63".repeat(28);
   const relayerPkh = "45".repeat(28);
   const assetId = "74".repeat(28);
   const destinationGenesisHash = CARDANO_PREPROD_GENESIS_HASH;
@@ -64,10 +65,11 @@ test("Mesh funds escrow, preserves real reference values and pays royalties with
   assert.equal(inspect(1).coin(), locked.coin());
   pkh = buyerPkh;
   await assert.rejects(delistPreprodTicketTx(args), /holder/);
-  await assert.rejects(buyPreprodResaleTx({ ...args, buyerPkh, sellerPkh: holderPkh, requirePreprodCollateral: async () => {},
+  await assert.rejects(buyPreprodResaleTx({ ...args, organizerAddressHex, buyerPkh, sellerPkh: holderPkh, requirePreprodCollateral: async () => {},
     onSignatureRequested: () => {}, beforeSubmit: () => assert.fail("no submission") }), /stop before signing/);
   assert.equal(inspect(2).coin(), locked.coin());
   const payout = (recipient: string) => built[2].body().outputs().find(out => out.address().toBech32() === address(recipient))?.amount().coin();
-  assert.equal(payout(organizerPkh), 1_000_000n);
+  assert.equal(payout(organizerPkh), undefined);
+  assert.equal(built[2].body().outputs().find(out => out.address().toBytes() === organizerAddressHex)?.amount().coin(), 1_000_000n);
   assert.equal(payout(holderPkh), 4_100_000n);
 });

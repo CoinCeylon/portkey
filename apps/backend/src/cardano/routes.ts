@@ -6,8 +6,7 @@ import type { Request, Response, Router } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import type { createAuth } from '../auth.ts';
-import { parseCardanoPaymentAddress } from '../cardano-address.ts';
-import { usesFixtureBuyer } from '../purchase-route.ts';
+import { createRegistrationWorker } from '../registration-worker.ts';
 import { requireEventOwner, uuid } from '../events.ts';
 import type { PurchaseApiOptions } from '../purchases.ts';
 import { ApiError, jsonRequired, parse } from '../http.ts';
@@ -41,9 +40,11 @@ import { prepareEventRegistryOnPreprod } from './tx-builders.ts';
 import type { EventRegistryData } from '../../../../packages/shared-types/cardano.ts';
 
 
-const registerCardanoInput = z.strictObject({
-  organizerAddressHex: z.string().regex(/^(?:[0-9a-f]{58}|[0-9a-f]{114})$/i).optional(),
-  organizerPkh: z.string().length(56).regex(/^[0-9a-f]+$/i).optional(),
+const organizerWallet = z.strictObject({ addressHex: z.string().regex(/^(?:[0-9a-f]{58}|[0-9a-f]{114})$/) });
+const registrationProof = z.strictObject({
+  challengeId: z.string().regex(/^[0-9a-f]{64}$/),
+  signature: z.string().max(10_240).regex(/^(?:[0-9a-f]{2})+$/i),
+  key: z.string().max(1_024).regex(/^(?:[0-9a-f]{2})+$/i),
 });
 
 const submitTxInput = z.strictObject({
@@ -141,30 +142,34 @@ export function mountCardanoRoutes(
   api.get('/cardano/events/:eventId/registry', async (req, res) =>
     res.json(await registry.status(parse(uuid, req.params.eventId))));
 
-  async function handleRegisterEvent(req: Request, res: Response) {
+  const jobs = createRegistrationWorker(db, cfg, purchases, registry, now);
+  const path = '/events/:eventId/registration';
+  api.get(path, (req, res) => {
+    res.json(jobs.status(parse(uuid, req.params.eventId), auth.requireIdentity(req).id));
+  });
+  function owner(req: Request) {
     const identity = auth.requireIdentity(req, true);
-    const eventId = parse(uuid, req.params.eventId);
-    requireEventOwner(db, eventId, identity.id);
-    const body = parse(registerCardanoInput, req.body);
-    let organizer = body.organizerPkh?.toLowerCase();
-    if (body.organizerAddressHex) {
-      const address = parseCardanoPaymentAddress(body.organizerAddressHex.toLowerCase());
-      if (!address) throw new ApiError(400, 'INVALID_CARDANO_ADDRESS', 'Use a Cardano Preprod payment key address');
-      if (organizer && organizer !== address.paymentKeyHash) {
-        throw new ApiError(400, 'PKH_MISMATCH', 'Organizer key hash does not match the supplied address');
-      }
-      organizer = address.paymentKeyHash;
-    }
-    if (!organizer || /^0+$/.test(organizer) || usesFixtureBuyer(organizer)) {
-      throw new ApiError(400, 'ORGANIZER_WALLET_REQUIRED', 'Use a real organizer payment key hash');
-    }
-    const result = await registry.register(eventId, identity.id, organizer);
-    if (result.state === 'conflict') throw new ApiError(409, 'REGISTRY_CONFLICT', 'Registry beacon or on-chain parameters conflict');
-    return res.status(result.registered ? 200 : 202).json(result);
+    const id = parse(uuid, req.params.eventId);
+    requireEventOwner(db, id, identity.id);
+    auth.limitRequests('event-registration', identity, req.socket.remoteAddress ?? 'unknown', 40, 240);
+    return { id, identity };
   }
-
-  api.post('/cardano/events/:eventId/registry', jsonRequired, handleRegisterEvent);
-  api.post('/events/:eventId/cardano-registry', jsonRequired, handleRegisterEvent);
+  api.post(path + '/challenge', jsonRequired, (req, res) => {
+    const { id, identity } = owner(req);
+    res.json(jobs.challenge(id, identity, parse(organizerWallet, req.body).addressHex));
+  });
+  api.post(path + '/retry', jsonRequired, (req, res) => {
+    const { id, identity } = owner(req);
+    parse(z.strictObject({}), req.body);
+    res.status(202).json(jobs.retry(id, identity.id));
+  });
+  function handleRegisterEvent(req: Request, res: Response) {
+    const { id, identity } = owner(req);
+    const job = jobs.request(id, identity, parse(registrationProof, req.body));
+    res.status(job.phase === 'confirmed' ? 200 : 202).json(job);
+  }
+  // Both older write aliases require the same proof. Only the worker can call register().
+  api.post([path, '/cardano/events/:eventId/registry', '/events/:eventId/cardano-registry'], jsonRequired, handleRegisterEvent);
 
   api.get('/cardano/tickets', async (req, res) => {
     const { walletAddress } = parse(walletQuery, req.query);
@@ -229,4 +234,5 @@ export function mountCardanoRoutes(
     const { eventId } = parse(gateScansQuery, req.query);
     res.json({ scans: listLegacyGateHistory(identity.id, eventId.toLowerCase()) });
   });
+  return jobs;
 }

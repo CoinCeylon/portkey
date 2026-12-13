@@ -5,13 +5,34 @@ import { CIP68_USER_PREFIX } from "../../../../packages/sdk/cardano/blueprint.ts
 import { signGateQr } from "../../../../packages/sdk/gate-qr.ts";
 import type { CardanoPublicConfig } from "../../../../packages/shared-types/cardano.ts";
 import type { CardanoTicketIdentity, GateSessionInfo } from "../../../../packages/shared-types/gate-session.ts";
-import type { Pass } from "../data.ts";
+import type { EventItem, Pass } from "../data.ts";
 import { activateGateSessionApi, getGateSessionApi, requestGateSessionChallengeApi } from "../api.ts";
 import { extractPkhFromAddressHex, type Cip30RawApi, type ConnectedCardanoWallet } from "./wallet.ts";
 
 const identifier = /^[0-9a-f]{64}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const legacyPrefix = "portkey.gate.session.v1:";
+
+// Only a hint for the attendee. The server checks admission again on each request.
+export function gateAdmissionNotice(event: Pick<EventItem, "startsAt" | "endsAt" | "timeZone">, now: number) {
+  const start = Date.parse(event.startsAt ?? "");
+  const end = Date.parse(event.endsAt ?? "");
+  if (!(start < end) || (now >= start && now < end)) return null;
+  const opening = now < start;
+  const boundary = new Date(opening ? start : end);
+  let label: string;
+  try {
+    label = new Intl.DateTimeFormat("en-GB", {
+      day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+      timeZone: event.timeZone || "UTC", timeZoneName: "shortOffset",
+    }).format(boundary);
+  } catch {
+    label = boundary.toUTCString();
+  }
+  return opening
+    ? `You can activate your entry QR when admission opens on ${label}.`
+    : `Admission ended on ${label}. This ticket can no longer be used for entry.`;
+}
 
 type GateWallet = Pick<Cip30RawApi, "getChangeAddress" | "getNetworkId" | "signData">;
 type GateSessionBinding = { ticket: CardanoTicketIdentity; eventId: string; tierId: string; temporaryPublicKey: string };

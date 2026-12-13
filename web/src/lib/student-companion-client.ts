@@ -1,10 +1,14 @@
 import {
+  bytesToLowerHex,
   locatePurchasePermitHex,
   lowerHexToBytes,
 } from "../../../packages/sdk/student-identity.ts";
 import type { EventRegistryData } from "../../../packages/shared-types/cardano.ts";
 import {
+  COMPANION_APPROVAL_MS,
+  COMPANION_GRANT_MS,
   DEFAULT_STUDENT_COMPANION_URL,
+  type CompanionGrant,
   type StudentCompanionErrorCode,
   type StudentCompanionErrorResponse,
   type StudentCompanionHealthResponse,
@@ -14,16 +18,20 @@ import {
 import type { MidnightSource } from "./api.ts";
 import type { StoredStudentIdentityV1 } from "./student-identity.ts";
 
-const PAIRING_STORAGE_KEY = "portkey:student-companion:v1";
+const PAIRING_STORAGE_KEY = "portkey:student-companion:v2";
+const localRequest = { cache: "no-store", redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" } as const;
 const PERMIT_STORAGE_PREFIX = "portkey:student-permit:v1:";
 const hex32Pattern = /^[0-9a-f]{64}$/;
 const hex28Pattern = /^[0-9a-f]{56}$/;
 
 export type CompanionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export type StudentCompanionPairing = {
+type StudentCompanionPairing = {
   url: string;
   token: string;
+  accountId: string;
+  instanceId: string;
+  expiresAt: number;
 };
 
 export type SavedStudentPermit = {
@@ -36,12 +44,14 @@ export type SavedStudentPermit = {
   updatedAt: number;
 };
 
+type PairingProblem = "offline" | "unavailable" | "declined" | "busy" | "unauthorized";
+
 export class StudentCompanionPairingRequiredError extends Error {
-  readonly reason: "offline" | "unpaired" | "unauthorized";
+  readonly reason: PairingProblem;
   readonly companionUrl: string;
 
   constructor(
-    reason: "offline" | "unpaired" | "unauthorized",
+    reason: PairingProblem,
     companionUrl: string,
     message: string,
   ) {
@@ -80,32 +90,98 @@ export function assertLoopbackCompanionUrl(rawUrl: string): string {
   return parsed.origin;
 }
 
-export function readCompanionPairing(storage: Pick<Storage, "getItem">): StudentCompanionPairing | null {
+export function clearCompanionPairing(storage: Pick<Storage, "removeItem">) {
+  storage.removeItem(PAIRING_STORAGE_KEY);
+}
+
+function savedPairing(
+  storage: CompanionStorage, accountId: string, url: string, instanceId: string,
+): StudentCompanionPairing | null {
   const raw = storage.getItem(PAIRING_STORAGE_KEY);
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Partial<StudentCompanionPairing> | null;
-    if (!parsed || typeof parsed.url !== "string" || typeof parsed.token !== "string") return null;
-    const url = assertLoopbackCompanionUrl(parsed.url);
-    const token = parsed.token.trim();
-    if (token.length < 32) return null;
-    return { url, token };
+    const record = JSON.parse(raw) as StudentCompanionPairing;
+    if (record?.accountId === accountId && record.url === url && record.instanceId === instanceId &&
+        typeof record.token === "string" && hex32Pattern.test(record.token) &&
+        Number.isSafeInteger(record.expiresAt) && record.expiresAt > Date.now()) return record;
   } catch {
-    return null;
+    // An invalid browser grant must go through desktop approval again.
   }
+  clearCompanionPairing(storage);
+  return null;
 }
 
-export function saveCompanionPairing(
-  storage: Pick<Storage, "setItem">,
-  input: { url?: string; token: string },
-): StudentCompanionPairing {
-  const url = assertLoopbackCompanionUrl(input.url ?? DEFAULT_STUDENT_COMPANION_URL);
-  const token = input.token.trim();
-  if (token.length < 32) {
-    throw new Error("Enter the pairing token shown by your local student companion.");
+type DeviceApproval = {
+  sessionStorage: CompanionStorage;
+  signal: AbortSignal;
+  onPrompt: (match: string) => void;
+  onApproved: () => Promise<void>;
+};
+
+async function connectStudentCompanion(
+  accountId: string, url: string, approval: DeviceApproval, fetchFn: typeof fetch,
+): Promise<StudentCompanionPairing> {
+  const { signal, sessionStorage, onPrompt, onApproved } = approval;
+  signal.throwIfAborted();
+  const health = await checkStudentCompanionHealth(url, fetchFn);
+  signal.throwIfAborted();
+  if (!health) {
+    throw new StudentCompanionPairingRequiredError("offline", url,
+      "Open Portkey Student on this computer and allow local network access if your browser asks. If you’re at the demo, ask the event team for help.");
   }
-  const pairing: StudentCompanionPairing = { url, token };
-  storage.setItem(PAIRING_STORAGE_KEY, JSON.stringify(pairing));
+  const instanceId = health.approvalInstanceId;
+  if (!health.configured || !health.originAllowed || !instanceId || !hex32Pattern.test(instanceId)) {
+    throw new StudentCompanionPairingRequiredError("unavailable", url,
+      "This device isn’t set up for student tickets. Ask the event team to update or start Portkey Student here.");
+  }
+  const saved = savedPairing(sessionStorage, accountId, url, instanceId);
+  if (saved) return saved;
+
+  // The request contains a digest of a fresh random token, never a student key,
+  // wallet address or long-lived companion credential.
+  const token = bytesToLowerHex(crypto.getRandomValues(new Uint8Array(32)));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const challenge = bytesToLowerHex(new Uint8Array(digest));
+  signal.throwIfAborted();
+  onPrompt(challenge.slice(0, 6).toUpperCase());
+  // Windows and WSL can disagree on wall time. Start the browser timer before
+  // sending the request so it cannot extend the companion's authoritative TTL.
+  const requestedAt = Date.now();
+  let response: Response;
+  let grant: Partial<CompanionGrant> | null;
+  try {
+    response = await fetchFn(`${url}/v1/pair`, {
+      ...localRequest,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ instanceId, challenge }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(COMPANION_APPROVAL_MS + 5_000)]),
+    });
+    grant = await response.json();
+  } catch {
+    signal.throwIfAborted();
+    throw new StudentCompanionPairingRequiredError("offline", url,
+      "Portkey Student didn’t respond. Check that it’s running on this computer and try again.");
+  }
+  signal.throwIfAborted();
+  if (response.status === 403) {
+    throw new StudentCompanionPairingRequiredError("declined", url,
+      "Device approval was cancelled or timed out. Try again when you’re ready.");
+  }
+  if (response.status === 429) {
+    throw new StudentCompanionPairingRequiredError("busy", url,
+      "Check for an open Portkey Student window. Close it and try again in a minute.");
+  }
+  if (!response.ok || grant?.instanceId !== instanceId || grant.challenge !== challenge ||
+      typeof grant.validForMs !== "number" || !Number.isSafeInteger(grant.validForMs) ||
+      grant.validForMs <= 0 || grant.validForMs > COMPANION_GRANT_MS) {
+    throw new StudentCompanionPairingRequiredError("unavailable", url,
+      "Portkey Student couldn’t confirm approval. Ask the event team to check this device.");
+  }
+  await onApproved();
+  signal.throwIfAborted();
+  const pairing = { url, token, accountId, instanceId, expiresAt: requestedAt + grant.validForMs };
+  sessionStorage.setItem(PAIRING_STORAGE_KEY, JSON.stringify(pairing));
   return pairing;
 }
 
@@ -160,7 +236,7 @@ export async function checkStudentCompanionHealth(
     const res = await fetchFn(`${base}/health`, {
       method: "GET",
       signal: AbortSignal.timeout(2_500),
-      cache: "no-store",
+      ...localRequest,
     });
     if (!res.ok) return null;
     const data = (await res.json()) as Partial<StudentCompanionHealthResponse> | null;
@@ -175,30 +251,35 @@ export async function checkStudentCompanionHealth(
 
 async function companionPost<T>(
   baseUrl: string,
-  token: string,
+  pairing: StudentCompanionPairing,
+  approval: DeviceApproval,
   path: "/v1/permits/locate" | "/v1/permits/claim",
   payload: unknown,
   fetchFn: typeof fetch,
   timeoutMs: number,
 ): Promise<T> {
   const url = assertLoopbackCompanionUrl(baseUrl);
+  approval.signal.throwIfAborted();
+  if (pairing.expiresAt <= Date.now()) {
+    throw new StudentCompanionPairingRequiredError("unauthorized", url, "Device approval expired. Try again to reconnect.");
+  }
   let res: Response;
   try {
     res = await fetchFn(`${url}${path}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Portkey-Companion-Token": token,
+        "X-Portkey-Companion-Token": pairing.token,
       },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(timeoutMs),
-      cache: "no-store",
+      ...localRequest,
     });
   } catch {
     throw new StudentCompanionPairingRequiredError(
       "offline",
       url,
-      "Local student companion stopped responding while proving your eligibility.",
+      "Portkey Student stopped responding. Reconnect on this computer to check your previous request.",
     );
   }
 
@@ -214,7 +295,8 @@ async function companionPost<T>(
     const code = err?.code ?? "MIDNIGHT_UNAVAILABLE";
     const message = err?.message ?? `Local student companion returned HTTP ${res.status}.`;
     if (res.status === 401 || code === "UNAUTHORIZED_COMPANION") {
-      throw new StudentCompanionPairingRequiredError("unauthorized", url, message);
+      clearCompanionPairing(approval.sessionStorage);
+      throw new StudentCompanionPairingRequiredError("unauthorized", url, "Device approval expired. Try again to reconnect.");
     }
     throw new StudentCompanionActionError(res.status, code, message);
   }
@@ -231,6 +313,7 @@ export type ResolveStudentPermitInput = {
   tierId: string;
   buyerPaymentKeyHash: string;
   storage: CompanionStorage;
+  approval: DeviceApproval;
   probeRelayPermitFinalized: (permitId: string) => Promise<boolean>;
   fetchFn?: typeof fetch;
   companionUrlOverride?: string;
@@ -302,30 +385,9 @@ export async function resolveStudentPurchasePermit(
     }
   }
 
-  const pairing = readCompanionPairing(storage);
-  const companionUrl = assertLoopbackCompanionUrl(
-    companionUrlOverride ?? pairing?.url ?? DEFAULT_STUDENT_COMPANION_URL,
-  );
-  const health = await checkStudentCompanionHealth(companionUrl, fetchFn);
-  if (!health) {
-    throw new StudentCompanionPairingRequiredError(
-      "offline",
-      companionUrl,
-      `Start the Portkey local student companion at ${companionUrl} to generate your private Midnight proof automatically.`,
-    );
-  }
-  if (!pairing?.token) {
-    throw new StudentCompanionPairingRequiredError(
-      "unpaired",
-      companionUrl,
-      `Enter the pairing token shown by your local student companion (${companionUrl}).`,
-    );
-  }
-  if (!health.configured) {
-    throw new Error(
-      "Your local student companion does not have a Midnight wallet seed configured yet.",
-    );
-  }
+  const companionUrl = assertLoopbackCompanionUrl(companionUrlOverride ?? DEFAULT_STUDENT_COMPANION_URL);
+  const pairing = await connectStudentCompanion(accountId, companionUrl, input.approval, fetchFn);
+  input.approval.signal.throwIfAborted();
 
   saveStudentPermitState(storage, permitScope, {
     permitId: expectedPermitId,
@@ -340,7 +402,8 @@ export async function resolveStudentPurchasePermit(
   if (saved && saved.permitId === expectedPermitId) {
     const located = await companionPost<StudentPermitLocateResponse>(
       companionUrl,
-      pairing.token,
+      pairing,
+      input.approval,
       "/v1/permits/locate",
       {
         sourceNetwork: source.sourceNetwork,
@@ -369,7 +432,8 @@ export async function resolveStudentPurchasePermit(
   onPhase?.("generating_proof");
   const claimed = await companionPost<StudentPermitClaimResponse>(
     companionUrl,
-    pairing.token,
+    pairing,
+    input.approval,
     "/v1/permits/claim",
     {
       studentSecretHex: identity.secretHex,
