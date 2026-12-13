@@ -12,12 +12,13 @@ import { registrationRow } from '../event-registration.ts';
 import { requireEventOwner, uuid } from '../events.ts';
 import { ApiError, jsonRequired, parse } from '../http.ts';
 import { withCardanoDeadline } from '../ticket-ownership.ts';
-import { insertRoutePin, routePinStatus, usesFixtureRoute } from '../purchase-route.ts';
+import { cardanoRouteConflict, insertRoutePin, routePinStatus, usesFixtureRoute } from '../purchase-route.ts';
 import type { createStaff } from '../staff.ts';
 import {
   buildExplorerTxUrl,
-  derivePortkeyScript,
   loadCardanoConfig,
+  requireMatchingRelayer,
+  requirePreprodNetwork,
   toPublicCardanoConfig,
   type CardanoConfig,
 } from './config.ts';
@@ -87,69 +88,31 @@ export async function prepareCardanoService(
   env: NodeJS.ProcessEnv,
   log: (event: string) => void,
 ): Promise<CardanoServiceOptions> {
-  let config = loadCardanoConfig(env);
-  let provider: BlockfrostLikeProvider | null = null;
-  let client: CardanoChainClient | null = null;
-  let relayer: RelayerWalletHandle | null = null;
-
-  if (config.blockfrostProjectId || config.blockfrostUrl) {
-    try {
-      const bf = createPreprodBlockfrostProvider({
-        projectId: config.blockfrostProjectId,
-        url: config.blockfrostUrl,
-      });
-      provider = bf;
-      let preprod: Promise<void> | undefined;
-      function assertPreprod() {
-        preprod ??= withCardanoDeadline(async () => {
-          const genesis: unknown = await bf.get('genesis');
-          if (!genesis || typeof genesis !== 'object' || !('network_magic' in genesis) || genesis.network_magic !== 1) {
-            throw new Error('Cardano provider must serve Preprod');
-          }
-        }).catch((error) => {
-          preprod = undefined;
-          throw error;
-        });
-        return preprod;
-      }
-      client = {
-        assertPreprod,
-        async fetchScriptUtxos(addr) { await assertPreprod(); return bf.fetchAddressUTxOs(addr); },
-        async fetchAddressUtxos(addr) { await assertPreprod(); return bf.fetchAddressUTxOs(addr); },
-        async fetchTxInfo(hash) { await assertPreprod(); return readCardanoTransaction(bf, hash); },
-        async submitTx(txHex) { await assertPreprod(); return bf.submitTx(txHex); },
-      };
-    } catch {
-      log('cardano_provider_unavailable');
-    }
+  let config: CardanoConfig;
+  try {
+    config = loadCardanoConfig(env);
+  } catch {
+    log('cardano_route_configuration_invalid');
+    return { config: loadCardanoConfig({}) };
   }
+  if (!config.blockfrostProjectId || !config.relayerMnemonicWords) return { config };
 
-  if (config.relayerMnemonicWords) {
-    try {
-      relayer = await createRelayerWallet(config.relayerMnemonicWords, provider ?? undefined);
-      if (config.relayerPkh && config.relayerPkh !== relayer.pkh) {
-        log('cardano_relayer_pkh_override_mismatch');
-      }
-      const derived = derivePortkeyScript(relayer.pkh, config.destinationGenesisHash);
-      config = {
-        ...config,
-        relayerPkh: relayer.pkh,
-        scriptCbor: derived.scriptCbor,
-        policyId: derived.policyId,
-        scriptAddress: derived.scriptAddress,
-      };
-    } catch {
-      log('cardano_relayer_unavailable');
-    }
+  try {
+    const provider = createPreprodBlockfrostProvider({ projectId: config.blockfrostProjectId, url: config.blockfrostUrl });
+    const relayer = await createRelayerWallet(config.relayerMnemonicWords, provider);
+    requireMatchingRelayer(config.relayerPkh, relayer.pkh);
+    await withCardanoDeadline(async () => requirePreprodNetwork(await provider.get('genesis')));
+    const client: CardanoChainClient = {
+      fetchScriptUtxos: (address) => provider.fetchAddressUTxOs(address),
+      fetchAddressUtxos: (address) => provider.fetchAddressUTxOs(address),
+      fetchTxInfo: (hash) => readCardanoTransaction(provider, hash),
+      submitTx: (txHex) => provider.submitTx(txHex),
+    };
+    return { config, provider, client, relayer, queue: createSerialQueue() };
+  } catch {
+    log('cardano_provider_or_relayer_unavailable');
+    return { config };
   }
-
-  return {
-    config,
-    provider,
-    client,
-    relayer,
-    queue: createSerialQueue(),
-  };
 }
 
 export function mountCardanoRoutes(
@@ -161,7 +124,7 @@ export function mountCardanoRoutes(
   env: NodeJS.ProcessEnv,
   now: () => number,
 ) {
-  const cfg = options?.config ?? loadCardanoConfig(env);
+  const cfg = options?.config ?? loadCardanoConfig({});
   const queue = options?.queue ?? createSerialQueue();
   const client = options?.client ?? null;
   const provider = options?.provider ?? null;
@@ -182,7 +145,7 @@ export function mountCardanoRoutes(
   }
 
   api.get('/cardano/config', (_req, res) => {
-    res.json(toPublicCardanoConfig(cfg));
+    res.json(toPublicCardanoConfig(cfg, !!client));
   });
 
   api.get('/cardano/events/:eventId/registry', async (req, res) => {
@@ -203,6 +166,10 @@ export function mountCardanoRoutes(
     } : null;
     const unavailable = { eventId, state: 'unavailable', registered: false, local, onChain: null };
     const { policyId, scriptAddress } = cfg;
+    if (policyId && scriptAddress && ((local && (local.policyId !== policyId || local.scriptAddress !== scriptAddress)) ||
+        cardanoRouteConflict(db, eventId, cfg))) {
+      return res.json({ ...unavailable, state: 'conflict' });
+    }
     if (!client || !policyId || !scriptAddress) return res.json(unavailable);
 
     try {
@@ -238,6 +205,10 @@ export function mountCardanoRoutes(
       .get(eventId) as
       | { event_id: string; policy_id: string; script_address: string; organizer_pkh: string; tx_hash: string; created_at: number }
       | undefined;
+
+    if (cardanoRouteConflict(db, eventId, cfg) || (existing && (existing.policy_id !== policyId || existing.script_address !== scriptAddress))) {
+      throw new ApiError(409, 'ROUTE_CONFLICT', 'Stored Cardano route requires operator reconciliation');
+    }
 
     if (existing) {
       return res.status(200).json({

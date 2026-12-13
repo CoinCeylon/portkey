@@ -32,12 +32,21 @@ Portkey uses **Cardano Preprod (`networkId = 0`)** with a unified Plutus V3 CIP-
    BLOCKFROST_PROJECT_ID=preprod_your_project_id
    CARDANO_RELAYER_MNEMONIC="your twenty four words..."
    CARDANO_RELAYER_PKH=<56-hex-relayer-pkh>
-   PORTKEY_RELAY_DESTINATION_GENESIS_HASH=d4b8de7a11d929a323373cbab6c1a9bdc931beffff11db111cf9d57356ee1937
+   CARDANO_SCRIPT_ADDRESS=<derived-script-address>
+   PORTKEY_RELAY_DESTINATION_GENESIS_HASH=162d29c4e1cf6b8a84f2d692e67a3ac6bc7851bc3e6e4afe64d15778bed8bd86
    PORTKEY_RELAY_DESTINATION_POLICY_ID=<56-hex-policy-id>
    CARDANO_EXPLORER_BASE_URL=https://preprod.cexplorer.io
    CARDANO_REFERENCE_LKR_PER_ADA=200
    ```
-   *(If using Demeter Blockfrost-compatible URL, set `BLOCKFROST_URL=...` instead of `BLOCKFROST_PROJECT_ID`.)*
+   Use a hosted Blockfrost Preprod key. If `BLOCKFROST_URL` is provided, it must be `https://cardano-preprod.blockfrost.io/api/v0`. The service checks network magic 1 and derives the policy and address from the configured Shelley genesis and actual relayer key. [Official Preprod configuration](https://book.world.dev.cardano.org/environments/preprod/config.json) · [Blockfrost API](https://docs.blockfrost.io/)
+
+### Reconcile a previous destination route
+
+1. Pause on-chain operations for the affected event. Keep its database, authorizations, credential configuration and registry receipts.
+2. Compare the event's `purchase_relay_events` destination genesis, policy and verification key with the approved values. Compare the `event_cardano_registries` policy, script address and transaction ID with the actual Preprod registry. Include outstanding authorizations and ticket and redemption records in the reconciliation.
+3. If the event was pinned using the earlier Byron genesis value, its previous policy and script address belong to a different route. Use the recorded transaction IDs and both policy IDs to account for existing mints and uncertain submissions before deciding how to handle affected tickets. Obtain agreement from the event owner and Cardano teammate on the disposition of old tickets and permits. For an approved fresh sale, use a new event UUID and register and pin it through the normal flow. Keep the earlier event and records for audit.
+
+Existing route conflicts block registry operations and relay authorization. Updates to environment variables do not rewrite those records.
 
 ## 2. Verification Commands
 

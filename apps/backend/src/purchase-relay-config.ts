@@ -2,6 +2,11 @@ import { z } from 'zod';
 import { resolve } from 'node:path';
 import { encodeUuid } from '../../../packages/sdk/purchase-permit.ts';
 import { defaultDatabasePath } from './config.ts';
+import { loadCardanoConfig, requireLivePurchaseRoute } from './cardano/config.ts';
+
+export function requireManagedRelayRoute(input: NodeJS.ProcessEnv, relay: NonNullable<ReturnType<typeof loadPurchaseApiConfig>['relay']>) {
+  requireLivePurchaseRoute(loadCardanoConfig(input), { ...relay.route, verificationKey: relay.verificationKey });
+}
 
 const hex32 = z.string().length(64).regex(/^[0-9a-f]+$/);
 const hex28 = z.string().length(56).regex(/^[0-9a-f]+$/);

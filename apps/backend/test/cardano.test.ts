@@ -26,7 +26,9 @@ import {
   type PlutusDataJson,
 } from '../../../packages/sdk/cardano/datum.ts';
 import { createApp } from '../src/app.ts';
-import { CARDANO_PREPROD_GENESIS_HASH, derivePortkeyScript, loadCardanoConfig } from '../src/cardano/config.ts';
+import { CARDANO_PREPROD_GENESIS_HASH, derivePortkeyScript, loadCardanoConfig, requireLivePurchaseRoute,
+  requireMatchingRelayer, requirePreprodNetwork } from '../src/cardano/config.ts';
+import { cardanoRouteConflict, insertRoutePin } from '../src/purchase-route.ts';
 import type { CardanoChainClient } from '../src/cardano/queries.ts';
 import { createSerialQueue } from '../src/cardano/relayer.ts';
 import type { CardanoServiceOptions } from '../src/cardano/routes.ts';
@@ -37,6 +39,7 @@ import type { EventRegistryData } from '../../../packages/shared-types/cardano.t
 
 const origin = 'http://localhost:3000';
 const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
+const byronGenesis = 'd4b8de7a11d929a323373cbab6c1a9bdc931beffff11db111cf9d57356ee1937';
 
 function signCip8Delegation(
   keyPair: ReturnType<typeof generateKeyPairSync>,
@@ -124,6 +127,47 @@ test('a signed legacy QR for a fabricated ticket cannot grant admission without 
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM cardano_gate_redemptions').get()?.n, 0);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM gate_checkins').get()?.n, 0);
   assert.equal((await f.request('GET', `/cardano/tx/${'78'.repeat(32)}`)).status, 503);
+});
+
+test('Preprod configuration requires Shelley genesis, network magic and the exact derived relayer route', () => {
+  const relayerPkh = '42'.repeat(28);
+  const script = derivePortkeyScript(relayerPkh, CARDANO_PREPROD_GENESIS_HASH);
+  const verificationKey = Buffer.from(generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' }).x!, 'base64url').toString('hex');
+  const env = {
+    BLOCKFROST_PROJECT_ID: 'preprod' + 'a'.repeat(32),
+    CARDANO_RELAYER_PKH: relayerPkh, CARDANO_SCRIPT_ADDRESS: script.scriptAddress,
+    PORTKEY_RELAY_DESTINATION_POLICY_ID: script.policyId, PORTKEY_PURCHASE_VERIFICATION_KEY: verificationKey,
+  };
+  const config = loadCardanoConfig(env);
+  assert.equal(config.destinationGenesisHash, '162d29c4e1cf6b8a84f2d692e67a3ac6bc7851bc3e6e4afe64d15778bed8bd86');
+  assert.notEqual(derivePortkeyScript(relayerPkh, byronGenesis).policyId, config.policyId);
+  assert.doesNotThrow(() => requirePreprodNetwork({ network_magic: 1 }));
+  assert.throws(() => requirePreprodNetwork({ network_magic: 2 }), /network magic/);
+  assert.throws(() => requireMatchingRelayer(relayerPkh, '24'.repeat(28)), /mnemonic/);
+  assert.throws(() => loadCardanoConfig({ ...env, CARDANO_PREPROD_GENESIS_HASH: byronGenesis }), /Shelley/);
+  assert.throws(() => loadCardanoConfig({ ...env, PORTKEY_RELAY_DESTINATION_GENESIS_HASH: byronGenesis }), /Shelley/);
+  assert.throws(() => loadCardanoConfig({ ...env, PORTKEY_RELAY_DESTINATION_POLICY_ID: '34'.repeat(28) }), /derived/);
+  assert.throws(() => loadCardanoConfig({ ...env, BLOCKFROST_PROJECT_ID: 'preview' + 'a'.repeat(32) }), /Preprod/);
+  assert.throws(() => loadCardanoConfig({ ...env, BLOCKFROST_URL: 'https://unapproved.example.test/api/v0' }), /approved/);
+  assert.throws(() => loadCardanoConfig({ ...env, PORTKEY_PURCHASE_VERIFICATION_KEY: '00'.repeat(32) }), /verification key/);
+  const pin = { sourceGenesisHash: 'a1'.repeat(32), sourceContractAddress: 'b1'.repeat(32),
+    destinationGenesisHash: CARDANO_PREPROD_GENESIS_HASH, destinationPolicyId: script.policyId, verificationKey };
+  assert.doesNotThrow(() => requireLivePurchaseRoute(config, pin));
+  assert.throws(() => requireLivePurchaseRoute(config, { ...pin, verificationKey: '13'.repeat(32) }), /inconsistent/);
+});
+
+test('an existing Byron route pin stays unchanged and conflicts with the canonical direction', async (t) => {
+  const f = await purchaseFixture({ purchases: () => ({}) });
+  t.after(() => f.close());
+  const owner = await f.signIn('old-route@example.test');
+  const event = await f.createEvent(owner);
+  const old = { sourceGenesisHash: '01'.repeat(32), sourceContractAddress: '05'.repeat(32),
+    destinationGenesisHash: byronGenesis, destinationPolicyId: '12'.repeat(28), verificationKey: '99'.repeat(32) };
+  insertRoutePin(f.db, event.id, old);
+  assert.equal(cardanoRouteConflict(f.db, event.id, { destinationGenesisHash: CARDANO_PREPROD_GENESIS_HASH,
+    policyId: '23'.repeat(28), relayVerificationKey: old.verificationKey }), true);
+  assert.equal(f.db.prepare('SELECT destination_genesis_hash FROM purchase_relay_events WHERE event_id = ?')
+    .get(event.id)?.destination_genesis_hash, byronGenesis);
 });
 
 test('datum codecs round-trip TicketRef and EventRegistry through Mesh serializeData/deserializeDatum', () => {

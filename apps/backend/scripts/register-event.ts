@@ -4,7 +4,7 @@ import { openDatabase } from '../src/db.ts';
 import { createEventRegistration, matchesPurchaseSource, registrationRow } from '../src/event-registration.ts';
 import { uuid } from '../src/events.ts';
 import { readConfiguredRelaySigningKey } from '../src/purchase-relay-key.ts';
-import { loadPurchaseApiConfig, managedPurchaseDatabasePath } from '../src/purchase-relay-config.ts';
+import { loadPurchaseApiConfig, managedPurchaseDatabasePath, requireManagedRelayRoute } from '../src/purchase-relay-config.ts';
 
 async function main() {
   const [eventId, ...extra] = process.argv.slice(2);
@@ -24,6 +24,7 @@ async function main() {
     if (!row || !matchesPurchaseSource(row, source)) throw new Error('Owner registration request or configured source is unavailable');
     const registration = createEventRegistration(db, source);
     if (relay) {
+      requireManagedRelayRoute(process.env, relay);
       readConfiguredRelaySigningKey(relay.keyFile, relay.verificationKey);
       registration.pinRoute(eventId, { ...relay.route, verificationKey: relay.verificationKey });
     }

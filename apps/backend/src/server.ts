@@ -28,8 +28,8 @@ async function start() {
 
   try {
     const log = (event: string) => console.error(JSON.stringify({ event }));
-    blockchain = await prepareBlockchainServices(db, config, process.env, log);
     const cardano = await prepareCardanoService(process.env, log);
+    blockchain = await prepareBlockchainServices(db, config, process.env, log, cardano.client ? cardano.config : undefined);
     const app = createApp({
       ...config, db, mailer, studentEligibility: blockchain.studentEligibility, purchases: blockchain.purchases, cardano,
     });

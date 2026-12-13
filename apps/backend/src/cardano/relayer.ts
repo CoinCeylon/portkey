@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { BlockfrostProvider, MeshWallet, deserializeAddress, type IFetcher, type IEvaluator, type ISubmitter, type UTxO } from '@meshsdk/core';
+import { requireApprovedPreprodProvider } from './config.ts';
 
 export interface SerialTaskQueue {
   enqueue<T>(fn: () => Promise<T>): Promise<T>;
@@ -29,16 +30,8 @@ export function createPreprodBlockfrostProvider(options: {
   projectId: string | null;
   url: string | null;
 }): BlockfrostProvider {
-  if (options.url) {
-    return new BlockfrostProvider(options.url);
-  }
-  if (!options.projectId) {
-    throw new Error('BLOCKFROST_PROJECT_ID or BLOCKFROST_URL is required for live Cardano Preprod operations');
-  }
-  if (options.projectId.startsWith('mainnet')) {
-    throw new Error('Mainnet Blockfrost project IDs are rejected; Portkey targets Preprod only');
-  }
-  return new BlockfrostProvider(options.projectId);
+  requireApprovedPreprodProvider(options.projectId, options.url);
+  return new BlockfrostProvider(options.projectId!);
 }
 
 export interface RelayerWalletHandle {
