@@ -107,11 +107,11 @@ For a new local instance, create a private file once. Keep existing configuratio
 
 Edit [the backend settings](apps/backend/.env.example) in your private `apps/backend/.env` copy. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM` for a verified sender. Startup verifies SMTP over TLS. Use `FRONTEND_ORIGIN=http://localhost:3000` and one persistent `DATABASE_PATH` for both HTTP and operator commands. Startup applies SQLite migrations. Keep the auth key stable and back up existing data first.
 
-For a funded run, follow the **[demonstration runbook](docs/funded-demo.md)**. It covers the isolated configuration, issuer and prover separation, route derivation from an existing funded relayer, deployment recovery and the complete purchase and redemption procedure. Use its explicit environment commands for that instance.
+For a funded run, follow the **[demonstration runbook](docs/funded-demo.md)**. It covers the isolated configuration, issuer and prover separation, dedicated relayer setup and funding checks, deployment recovery and the complete purchase and redemption procedure. Use its explicit environment commands for that instance.
 
 ### Start the local applications
 
-Run each application in a separate terminal.
+Use these defaults only for ordinary development. For the isolated demonstration, use the [six-file startup commands](docs/funded-demo.md#verify-and-start) instead. Run each application in a separate terminal.
 
 ```bash
 npm --prefix apps/backend start
