@@ -1,9 +1,9 @@
 // Copyright 2026 CoinCeylon / Portkey Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { MeshTxBuilder, resolveTxHash } from '@meshsdk/core';
+import { getOutputMinLovelace, MeshTxBuilder, resolveTxHash } from '@meshsdk/core';
 import { blake2b } from '@noble/hashes/blake2.js';
-import { MIN_SCRIPT_LOVELACE } from '../../../../packages/sdk/cardano/blueprint.ts';
+import { inlineAssetOutput } from '../../../../packages/sdk/cardano/inline-output.ts';
 import {
   deriveRegistryBeaconName,
   encodeEventRegistryDatum,
@@ -42,17 +42,18 @@ export async function prepareEventRegistryOnPreprod(params: {
   const beaconAssetName = deriveRegistryBeaconName(blake2b256, registry.eventId);
   const beaconUnit = policyId.toLowerCase() + beaconAssetName;
 
+  const parameters = await provider.fetchProtocolParameters(Number.NaN);
+  const registryOutput = inlineAssetOutput(scriptAddress, beaconUnit, encodeEventRegistryDatum(registry),
+    (output) => getOutputMinLovelace(output, parameters.coinsPerUtxoSize));
+
   const txBuilder = createTxBuilder(provider);
   const unsignedTx = await txBuilder
     .mintPlutusScriptV3()
     .mint('1', policyId, beaconAssetName)
     .mintingScript(scriptCbor)
     .mintRedeemerValue(encodeMintRegistryRedeemer(registry.eventId), 'JSON')
-    .txOut(scriptAddress, [
-      { unit: 'lovelace', quantity: String(MIN_SCRIPT_LOVELACE) },
-      { unit: beaconUnit, quantity: '1' },
-    ])
-    .txOutInlineDatumValue(encodeEventRegistryDatum(registry), 'JSON')
+    .txOut(scriptAddress, registryOutput.amount)
+    .txOutInlineDatumValue(registryOutput.datum.data.content, 'JSON')
     .txInCollateral(collateral.input.txHash, collateral.input.outputIndex, collateral.output.amount, collateral.output.address)
     .requiredSignerHash(relayer.pkh)
     .changeAddress(relayer.address)

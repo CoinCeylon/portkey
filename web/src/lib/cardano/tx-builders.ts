@@ -21,8 +21,10 @@ import {
   encodeMintTicketRedeemer,
   encodeTicketRefDatum,
 } from "@sdk/cardano/datum.ts";
+import { inlineAssetOutput } from "@sdk/cardano/inline-output.ts";
 import type { EventRegistryData, TicketRefData } from "@shared/cardano.ts";
 import type { WalletId } from "../data";
+import { addTicketMint } from "./ticket-mint";
 
 const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
 
@@ -71,7 +73,7 @@ export async function mintPreprodTicketTx(params: {
   beforeSubmit: (transaction: { txHash: string; assetId: string }) => void;
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string; assetId: string }> {
-  const { MeshTxBuilder, SLOT_CONFIG_NETWORK, pubKeyAddress, resolveTxHash, serializeAddressObj, unixTimeToEnclosingSlot } = await import(
+  const { MeshTxBuilder, SLOT_CONFIG_NETWORK, getOutputMinLovelace, pubKeyAddress, resolveTxHash, serializeAddressObj, unixTimeToEnclosingSlot } = await import(
     "@meshsdk/core"
   );
   const { wallet, utxos, collateral, changeAddress, pkh } = await prepareWalletTxContext(params.walletId);
@@ -144,35 +146,27 @@ export async function mintPreprodTicketTx(params: {
     params.organizerAddress ??
     serializeAddressObj(pubKeyAddress(params.registryUtxo.datum.organizerPkh), 0);
 
-  const txBuilder = new MeshTxBuilder({ network: "preprod" })
+  // Both UTxOs are supplied directly. Mesh needs the script size explicitly when there is no fetcher.
+  const builder = new MeshTxBuilder({ network: "preprod" })
     .spendingPlutusScriptV3()
-    .txIn(params.registryUtxo.txHash, params.registryUtxo.outputIndex, regInAmount, scriptAddress)
+    .txIn(params.registryUtxo.txHash, params.registryUtxo.outputIndex, regInAmount, scriptAddress, 0)
     .txInScript(scriptCbor)
     .txInInlineDatumPresent()
     .txInRedeemerValue(SPEND_RECORD_MINT_REDEEMER, "JSON")
-    .txIn(feeUtxo.input.txHash, feeUtxo.input.outputIndex, feeUtxo.output.amount, feeUtxo.output.address)
-    .mintPlutusScriptV3()
-    .mint("1", policyId, names.refName)
-    .mint("1", policyId, names.userName)
-    .mintingScript(scriptCbor)
-    .mintRedeemerValue(
-      encodeMintTicketRedeemer({
-        tierId: params.tierId,
-        buyerPkh: params.buyerPkh,
-        permit: params.permit,
-      }),
-      "JSON",
-    )
-    .txOut(scriptAddress, [
-      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
-      { unit: params.registryUtxo.beaconUnit, quantity: "1" },
-    ])
-    .txOutInlineDatumValue(encodeEventRegistryDatum(nextRegistry), "JSON")
-    .txOut(scriptAddress, [
-      { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
-      { unit: `${policyId}${names.refName}`, quantity: "1" },
-    ])
-    .txOutInlineDatumValue(encodeTicketRefDatum(refDatum), "JSON")
+    .txIn(feeUtxo.input.txHash, feeUtxo.input.outputIndex, feeUtxo.output.amount, feeUtxo.output.address, 0);
+  const mintRedeemer = encodeMintTicketRedeemer({ tierId: params.tierId, buyerPkh: params.buyerPkh, permit: params.permit });
+
+  const registryCoin = BigInt(params.registryUtxo.lovelace);
+  const registryFloor = registryCoin > BigInt(MIN_SCRIPT_LOVELACE) ? registryCoin : BigInt(MIN_SCRIPT_LOVELACE);
+  const registryOutput = inlineAssetOutput(scriptAddress, params.registryUtxo.beaconUnit,
+    encodeEventRegistryDatum(nextRegistry), getOutputMinLovelace, registryFloor);
+  const referenceOutput = inlineAssetOutput(scriptAddress, policyId + names.refName, encodeTicketRefDatum(refDatum), getOutputMinLovelace);
+
+  const txBuilder = addTicketMint(builder, policyId, scriptCbor, names, mintRedeemer)
+    .txOut(scriptAddress, registryOutput.amount)
+    .txOutInlineDatumValue(registryOutput.datum.data.content, "JSON")
+    .txOut(scriptAddress, referenceOutput.amount)
+    .txOutInlineDatumValue(referenceOutput.datum.data.content, "JSON")
     .txOut(changeAddress, [
       { unit: "lovelace", quantity: String(MIN_SCRIPT_LOVELACE) },
       { unit: `${policyId}${names.userName}`, quantity: "1" },
@@ -243,6 +237,7 @@ export async function listPreprodTicketTx(params: {
         { unit: unit100, quantity: "1" },
       ],
       scriptAddress,
+      0,
     )
     .txInScript(scriptCbor)
     .txInInlineDatumPresent()
@@ -311,6 +306,7 @@ export async function delistPreprodTicketTx(params: {
         { unit: unit222, quantity: "1" },
       ],
       scriptAddress,
+      0,
     )
     .txInScript(scriptCbor)
     .txInInlineDatumPresent()
@@ -401,6 +397,7 @@ export async function buyPreprodResaleTx(params: {
         { unit: unit222, quantity: "1" },
       ],
       scriptAddress,
+      0,
     )
     .txInScript(scriptCbor)
     .txInInlineDatumPresent()

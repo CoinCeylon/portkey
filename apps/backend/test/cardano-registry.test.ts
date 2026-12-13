@@ -5,14 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
-import { serializeData } from '@meshsdk/core';
+import { cst, DEFAULT_PROTOCOL_PARAMETERS, pubKeyAddress, serializeAddressObj, serializeData, type Action, type UTxO } from '@meshsdk/core';
 import type { EventRegistryData } from '../../../packages/shared-types/cardano.ts';
 import { encodeEventRegistryDatum } from '../../../packages/sdk/cardano/datum.ts';
 import type { CardanoAssetOutput, CardanoEvidenceReader } from '../src/cardano/blockfrost-evidence.ts';
 import { CARDANO_PREPROD_GENESIS_HASH, derivePortkeyScript, loadCardanoConfig } from '../src/cardano/config.ts';
 import type { CardanoChainClient } from '../src/cardano/queries.ts';
 import { createCardanoRegistry } from '../src/cardano/registry.ts';
-import { createSerialQueue } from '../src/cardano/relayer.ts';
+import { createSerialQueue, type BlockfrostLikeProvider } from '../src/cardano/relayer.ts';
+import { prepareEventRegistryOnPreprod } from '../src/cardano/tx-builders.ts';
 import { openDatabase } from '../src/db.ts';
 import { createPurchaseRelay } from '../src/purchase-relay.ts';
 import { relayVerificationKey } from '../src/purchase-relay-key.ts';
@@ -106,6 +107,46 @@ async function fixture(t: TestContext, student = false) {
   return { app, owner, event, path, finalize, state, worker, submit, status, row, config, client, purchases, evidence,
     async close() { await app.close(); closed = true; } };
 }
+
+test('Mesh prepares a two-tier registry funded above the validator floor when its inline datum requires it', async () => {
+  const eventId = 'a18cf5b5-3a7d-4006-a09f-e66174cec635';
+  const script = derivePortkeyScript(organizer, CARDANO_PREPROD_GENESIS_HASH);
+  const relayerAddress = serializeAddressObj(pubKeyAddress(organizer), 0);
+  const funding = (hash: string, quantity: string): UTxO => ({
+    input: { txHash: hash.repeat(32), outputIndex: 0 },
+    output: { address: relayerAddress, amount: [{ unit: 'lovelace', quantity }] },
+  });
+  const funds = [funding('63', '5000000'), funding('64', '25000000')];
+  const provider = {
+    async fetchProtocolParameters() { return DEFAULT_PROTOCOL_PARAMETERS; },
+    async fetchCostModels() { return []; },
+    async fetchUTxOs(hash: string) { return funds.filter((utxo) => utxo.input.txHash === hash); },
+    async evaluateTx(): Promise<Action[]> {
+      return [{ index: 0, tag: 'MINT', data: 'd87980', budget: { mem: 1_000_000, steps: 40_000_000 } }];
+    },
+    async submitTx() { assert.fail('Registry preparation must not broadcast'); },
+  } as unknown as BlockfrostLikeProvider;
+  const registry: EventRegistryData = {
+    eventId, sourceGenesisHash: source.sourceGenesisHash, sourceContractAddress: source.sourceContractAddress,
+    relayVerificationKey: '25'.repeat(32), organizerPkh: organizer, maxResaleBps: 10500, royaltyBps: 0, consumedPermits: [],
+    tiers: ['611d0d97-91ea-4e49-9825-b4e8994d4335', '611d0d97-91ea-4e49-9825-b4e8994d4336']
+      .map((tierId, i) => ({ tierId, studentOnly: i === 0, priceLovelace: 5_000_000, supply: 10, sold: 0 })),
+  };
+  const prepared = await prepareEventRegistryOnPreprod({
+    ...script, registry, provider,
+    relayer: {
+      address: relayerAddress, pkh: organizer,
+      async getUtxos() { return funds; },
+      async signTx(unsigned) { return unsigned; },
+    },
+  });
+  const tx = cst.Transaction.fromCbor(cst.HexBlob(prepared.signedTx));
+  const output = tx.body().outputs().find((candidate) => candidate.address().toBech32() === script.scriptAddress);
+  assert.ok(output);
+  assert.ok(output.amount().coin() > 2_000_000n);
+  assert.ok(output.datum()?.asInlineData());
+  assert.equal(tx.getId(), prepared.txHash);
+});
 
 test('student registry requires finalized matching Midnight tiers, issuer and pinned verification key', async (t) => {
   const f = await fixture(t, true);
