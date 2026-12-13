@@ -151,6 +151,20 @@ test('concurrent requests on separate connections freeze settings and submit one
   assert.equal(f.state.prepare, 1);
 });
 
+test('an unresolved transaction blocks a different event from reserving the relayer', async (t) => {
+  const f = await fixture(t);
+  const second = await f.app.createEvent(f.owner, 'Second event');
+  f.app.db.prepare('UPDATE ticket_tiers SET student_only = 0 WHERE event_id = ?').run(second.id);
+  const ownerId = f.app.db.prepare('SELECT owner_id FROM events WHERE id = ?').get(second.id)?.owner_id;
+  assert.ok(typeof ownerId === 'string');
+  assert.equal((await f.submit()).state, 'submitted');
+  const peer = openDatabase(f.path);
+  t.after(() => peer.close());
+  await assert.rejects(f.worker(peer).register(second.id, ownerId, organizer), { code: 'CARDANO_RELAYER_BUSY' });
+  assert.equal(f.state.prepare, 1);
+  assert.deepEqual(f.state.submitted, [signedTx]);
+});
+
 test('restart after preparation recovers the exact SQLite transaction before broadcasting', async (t) => {
   const f = await fixture(t);
   f.app.db.exec(`CREATE TRIGGER interrupted BEFORE UPDATE ON event_cardano_registry_attempts

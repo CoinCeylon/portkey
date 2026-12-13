@@ -15,6 +15,7 @@ import { buildExplorerTxUrl, type CardanoConfig } from './config.ts';
 import type { CardanoChainClient } from './queries.ts';
 import { expectedRegistry, registryMatches } from './registry-config.ts';
 import type { SerialTaskQueue } from './relayer.ts';
+import { relayerBusy } from './relayer-reservations.ts';
 
 type State = 'preparing' | 'prepared' | 'submitting' | 'submitted' | 'uncertain' | 'confirmed' | 'conflict';
 type Local = { policy_id: string; script_address: string; organizer_pkh: string; tx_hash: string; created_at: number };
@@ -177,6 +178,9 @@ export function createCardanoRegistry(db: DatabaseSync, config: CardanoConfig, p
         if (current && current.state !== 'preparing' && current.state !== 'prepared') return false;
         const time = now();
         if (current?.lease_until != null && current.lease_until > time) return false;
+        if (relayerBusy(db, time, eventId)) {
+          throw new ApiError(503, 'CARDANO_RELAYER_BUSY', 'A relayer transaction is still unresolved. Check its status before retrying.');
+        }
         const datum = JSON.stringify(expected);
         if (JSON.stringify(expectedRegistry(db, config, purchases, eventId, requestedOrganizer)) !== datum ||
             (current && current.registry_json !== datum)) {

@@ -12,6 +12,16 @@ const leaseMs = 30_000;
 const retryMs = 30_000;
 const pollMs = 5_000;
 
+const leaseTokens = new WeakMap<AbortSignal, string>();
+export const redemptionLeaseToken = (signal: AbortSignal) => leaseTokens.get(signal);
+
+function underLease<T>(job: Job, operation: (signal: AbortSignal) => Promise<T>) {
+  return withCardanoDeadline((signal) => {
+    leaseTokens.set(signal, job.lease);
+    return operation(signal);
+  });
+}
+
 export interface GateRedemptionOptions {
   route: TicketRoute;
   minimumConfirmations: number;
@@ -194,7 +204,7 @@ export function createGateRedemption(db: DatabaseSync, options?: GateRedemptionO
       const uncertain = job.row.submission_started_at !== null || result === 'stale_observation';
       return finish(job, { state: uncertain ? 'redemption_uncertain' : 'redemption_failed', failure: result, observation, reconciledAt });
     }
-    const reply = await withCardanoDeadline((signal) =>
+    const reply = await underLease(job, (signal) =>
       provider.submit(structuredClone(job.binding), { ...prepared }, { ...observation }, signal))
       .catch(() => undefined);
     const parsed = redemptionSubmissionSchema.safeParse(reply);
@@ -220,7 +230,7 @@ export function createGateRedemption(db: DatabaseSync, options?: GateRedemptionO
       return finish(job, { state: 'redemption_failed', failure: reading.state === 'ineligible' ? 'ticket_ineligible' : 'owner_changed', observation });
     }
     if (!windowOpen(job, now())) return finish(job, { state: 'redemption_failed', failure: 'admission_closed', observation });
-    const preparation = await withCardanoDeadline((signal) => provider.prepare(structuredClone(job.binding), { ...observation }, signal))
+    const preparation = await underLease(job, (signal) => provider.prepare(structuredClone(job.binding), { ...observation }, signal))
       .catch(() => undefined);
     if (preparation === undefined) return defer(job, 'provider_unavailable');
     const parsed = redemptionPreparationSchema.safeParse(preparation);
