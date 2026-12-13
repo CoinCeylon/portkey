@@ -85,7 +85,7 @@ cd web && npm run dev
 4. **Capped Resale (`/passes` -> `Resell` -> `/events/[id]` Resale tab)**:
    - Slider enforces `max_resale_bps` cap (e.g., 105%). List on Preprod -> `(100)+(222)` lock into escrow.
    - General-ticket resale uses the on-chain listing price and royalty rules. Student resale is temporarily unavailable.
-5. **Gate admission** remains paused in the scanner UI until B8.1d. The Preprod worker is disabled by default and can be enabled for a funded, approved backend test with `CARDANO_REDEMPTION_ENABLED=true`. The retired `POST /api/v1/gate/scan` returns `410 GATE_LEGACY_DISABLED`. With verified Cardano configuration, the secure gate APIs read current CIP-68 ownership for wallet-authorized sessions, signed QR validation and pending reservations. Unresolved legacy rows still block the affected assets. [Gate check-in API](gate-checkins.md) · [Cardano redemption handoff](gate-redemption.md)
+5. **Gate check-in** uses the wallet-authorized QR in Passes and the authenticated camera or QR text input in Scan. The Preprod worker is disabled by default and can be enabled for a funded, approved backend test with `CARDANO_REDEMPTION_ENABLED=true`. The retired `POST /api/v1/gate/scan` returns `410 GATE_LEGACY_DISABLED`. With verified Cardano configuration, the secure gate APIs read current CIP-68 ownership for wallet-authorized sessions, signed QR validation and pending reservations. Unresolved legacy rows still block the affected assets. [Gate check-in API](gate-checkins.md) · [Cardano redemption handoff](gate-redemption.md)
 
 ## Purchase confirmation and recovery
 

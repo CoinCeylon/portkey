@@ -152,7 +152,11 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
     res.json(staff.accept(identity, parse(acceptanceSchema, req.body).token));
   });
 
-  api.get('/scanner/events', (req, res) => res.json({ events: staff.scannerEvents(auth.requireIdentity(req).id) }));
+  const redemption = createGateRedemption(db, gateRedemption, now);
+  api.get('/scanner/events', (req, res) => {
+    const { id: accountId } = auth.requireIdentity(req);
+    res.json({ accountId, events: staff.scannerEvents(accountId), redemptionEnabled: redemption.enabled });
+  });
   api.get('/scanner/events/:eventId', (req, res) => {
     const { gate } = parse(scannerQuery, req.query);
     res.json(staff.scannerEvent(auth.requireIdentity(req).id, parse(uuid, req.params.eventId), gate));
@@ -165,7 +169,7 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
   const gateQr = createGateQrValidator(sessions, staff, now);
   mountGateQr(api, auth, gateQr);
   mountGateCheckIns(api, auth, createGateCheckIns(db, staff, gateQr));
-  app.locals.gateRedemption = createGateRedemption(db, gateRedemption, now);
+  app.locals.gateRedemption = redemption;
   app.use('/api/v1', api);
   app.use((_req, _res) => { throw new ApiError(404, 'NOT_FOUND', 'Route is unavailable'); });
   app.use(errorHandler);

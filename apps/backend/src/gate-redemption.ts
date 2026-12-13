@@ -65,13 +65,13 @@ export function createGateRedemption(db: DatabaseSync, options?: GateRedemptionO
   const route = ticketRouteSchema.safeParse(options?.route);
   if (!options?.provider || !route.success || !Number.isSafeInteger(options.minimumConfirmations) ||
       options.minimumConfirmations < 1) {
-    return { async processOne() { return false; } };
+    return { enabled: false, async processOne() { return false; } };
   }
   const { destinationGenesisHash, policyId } = route.data;
   const { provider, minimumConfirmations, preparationTimeoutMs } = options;
   if (preparationTimeoutMs !== undefined && (!Number.isSafeInteger(preparationTimeoutMs) ||
       preparationTimeoutMs < 1 || preparationTimeoutMs > 15_000)) {
-    return { async processOne() { return false; } };
+    return { enabled: false, async processOne() { return false; } };
   }
   const due = db.prepare(`
     SELECT c.*, r.attempt_id, r.prepared_tx_id, r.submission_ref, r.valid_until, r.prepared_after_height,
@@ -283,6 +283,7 @@ export function createGateRedemption(db: DatabaseSync, options?: GateRedemptionO
   }
 
   return {
+    enabled: true,
     async processOne() {
       const job = claim();
       if (!job) return false;

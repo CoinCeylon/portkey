@@ -95,7 +95,9 @@ export function setCsrfToken(token: string | null) {
   csrfTokenCache = token;
 }
 
-async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<{ data: T; status: number; retryAfterMs?: number }> {
+async function apiRequest<T>(path: string, init: RequestInit = {},
+  acceptError?: (status: number, body: Record<string, unknown>) => boolean,
+): Promise<{ data: T; status: number; retryAfterMs?: number }> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
@@ -128,7 +130,7 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<{ da
     }
   }
 
-  if (!res.ok) {
+  if (!res.ok && !acceptError?.(res.status, json)) {
     const errObj = (json.error ?? json) as { code?: string; message?: string; retryAfterSeconds?: number };
     throw new ApiClientError(
       res.status,
@@ -292,9 +294,9 @@ export async function acceptApiInvitation(
   );
 }
 
-export async function listApiScannerEvents(): Promise<BackendScannerEvent[]> {
-  const data = await apiFetch<{ events: BackendScannerEvent[] }>("/scanner/events");
-  return data.events;
+export function getScannerAssignmentsApi(signal?: AbortSignal) {
+  return apiFetch<{ accountId: string; events: BackendScannerEvent[]; redemptionEnabled?: boolean }>(
+    "/scanner/events", { signal, cache: "no-store" });
 }
 
 /* ───────── Midnight Eligibility, Purchases & Cardano Preprod API ───────── */
@@ -307,6 +309,7 @@ import type {
   EventRegistryData,
 } from "@shared/cardano.ts";
 import type { SignedPurchaseAuthorizationV1 } from "@shared/purchase-permit.ts";
+import type { GateCheckInConflict, GateCheckInInfo } from "@shared/gate-checkin.ts";
 import type { GateSessionInfo } from "@shared/gate-session.ts";
 import type { CardanoDataSignature, CardanoWalletChallenge } from "@shared/wallet-signature.ts";
 
@@ -441,6 +444,25 @@ export function authorizePurchaseApi(
 
 export function recoverPurchaseApi(eventId: string, tierId: string, permitId: string, signal?: AbortSignal) {
   return purchaseRequest<AuthorizedPurchase>(`/events/${eventId}/tiers/${tierId}/purchase-authorizations/${permitId}`, { signal });
+}
+
+function gateCheckInPath(eventId: string) {
+  return `/events/${encodeURIComponent(eventId)}/check-ins`;
+}
+
+export async function reserveGateCheckInApi(eventId: string, qr: string, gate: string | null, signal?: AbortSignal) {
+  const { data, status } = await apiRequest<GateCheckInInfo | GateCheckInConflict>(gateCheckInPath(eventId), {
+    method: "POST", body: JSON.stringify(gate === null ? { qr } : { qr, gate }), signal, cache: "no-store",
+  }, (status, body) => status === 409 && body?.state === "reservation_exists");
+  if (status === 202 && data?.state === "pending_redemption") return { kind: "reserved", reservation: data } as const;
+  if (status === 409 && data?.state === "reservation_exists") {
+    return { kind: "duplicate", reservation: data.reservation } as const;
+  }
+  throw new ApiClientError(502, "INVALID_CHECK_IN_RESPONSE", "The backend did not report the outcome of the reservation.");
+}
+
+export function getGateCheckInApi(eventId: string, checkInId: string, signal?: AbortSignal) {
+  return apiFetch<GateCheckInInfo>(`${gateCheckInPath(eventId)}/${encodeURIComponent(checkInId)}`, { signal, cache: "no-store" });
 }
 
 function gateSessionPath(eventId: string) {

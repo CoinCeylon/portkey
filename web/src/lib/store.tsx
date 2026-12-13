@@ -24,7 +24,6 @@ import {
   getStudentCredentialApi,
   listApiEvents,
   listApiInvitations,
-  listApiScannerEvents,
   listApiStaff,
   logoutApi,
   patchApiEvent,
@@ -35,7 +34,6 @@ import {
   verifyOtp,
   type BackendEvent,
   type BackendPortal,
-  type BackendScannerEvent,
   type StudentCredentialStatus,
 } from "./api";
 import { clearLegacyGateKeys } from "./cardano/gate-session";
@@ -53,7 +51,6 @@ import {
   POSTER_PRESETS,
   SEED_EVENTS,
   WALLETS,
-  formatGateLabel,
   randomHex,
   type EventItem,
   type EventVisibility,
@@ -78,12 +75,6 @@ export type UserSession = {
 
 export type Wallet = ConnectedCardanoWallet;
 
-export type ScanAuth = {
-  allowed: boolean;
-  badge?: "Event creator" | "Authorized staff";
-  gate?: string;
-};
-
 type Persisted = {
   theme: ThemeMode;
   currency: Currency;
@@ -100,7 +91,6 @@ type Store = Persisted & {
   apiOnline: boolean;
   backendAccountId: string | null;
   cardanoConfig: CardanoPublicConfig | null;
-  scannerEvents: BackendScannerEvent[];
   walletModalOpen: boolean;
   verifyOpen: boolean;
   verified: boolean;
@@ -126,7 +116,6 @@ type Store = Persisted & {
   syncChainState: (eventId?: string) => Promise<void>;
   getEvent: (id: string) => EventItem | undefined;
   canManageEvent: (event: EventItem) => boolean;
-  getScanAuthorization: (event: EventItem) => ScanAuth;
   refreshEventManagement: (eventId: string) => Promise<void>;
   addEventStaff: (
     eventId: string,
@@ -238,7 +227,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [apiOnline, setApiOnline] = useState(false);
   const [cardanoConfig, setCardanoConfig] = useState<CardanoPublicConfig | null>(null);
-  const [scannerEvents, setScannerEvents] = useState<BackendScannerEvent[]>([]);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const closeVerification = useCallback(() => setVerifyOpen(false), []);
@@ -316,12 +304,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ownedEvs = owned;
           if (prof?.displayName) orgName = prof.displayName;
         }
-        if (me?.account.portals.scanner) {
-          listApiScannerEvents()
-            .then((rows) => active && setScannerEvents(rows))
-            .catch(() => {});
-        }
-
         setState((s) => {
           const mappedPublic = publicEvs.map((ev) =>
             mapBackendEvent(ev, { id: "api-public", name: "Portkey Event", email: "events@portkey.lk" }),
@@ -518,15 +500,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
       }
 
-      if (input.role === "scan" || account.portals.scanner) {
-        try {
-          const scanEvs = await listApiScannerEvents();
-          setScannerEvents(scanEvs);
-        } catch {
-          setScannerEvents([]);
-        }
-      }
-
       loginAs(
         { id: account.id, role: input.role, name, email: account.email },
         { walletId: input.walletId },
@@ -540,7 +513,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     bindStudentAccount(null);
     setVerifyOpen(false);
-    setScannerEvents([]);
     patch({ session: null, guestBrowsing: false, wallet: null });
     if (apiOnline) {
       await logoutApi().catch(() => {});
@@ -554,41 +526,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return event.creatorId === s.id || event.creatorEmail.toLowerCase() === s.email.trim().toLowerCase();
     },
     [state.session],
-  );
-
-  const getScanAuthorization = useCallback(
-    (event: EventItem): ScanAuth => {
-      const s = state.session;
-      if (!s) return { allowed: false };
-      if (
-        s.role === "host" &&
-        (event.creatorId === s.id || event.creatorEmail.toLowerCase() === s.email.trim().toLowerCase())
-      ) {
-        return { allowed: true, badge: "Event creator", gate: "All gates" };
-      }
-      const apiMatch = scannerEvents.find((se) => se.id === event.id);
-      if (apiMatch) {
-        return {
-          allowed: true,
-          badge: apiMatch.authorisedAs === "owner" ? "Event creator" : "Authorized staff",
-          gate: formatGateLabel(apiMatch.gate),
-        };
-      }
-      if (s.role === "scan" || s.role === "host") {
-        const emailLower = s.email.trim().toLowerCase();
-        const codeUpper = s.staffCode?.trim().toUpperCase();
-        const match = event.staff.find(
-          (st) =>
-            (emailLower && st.email.toLowerCase() === emailLower) ||
-            (codeUpper && st.accessCode.toUpperCase() === codeUpper),
-        );
-        if (match) {
-          return { allowed: true, badge: "Authorized staff", gate: formatGateLabel(match.gate) };
-        }
-      }
-      return { allowed: false };
-    },
-    [state.session, scannerEvents],
   );
 
   const refreshEventManagement = useCallback(
@@ -728,35 +665,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [apiOnline],
   );
 
-  const acceptStaffInvitation = useCallback(
-    async (token: string): Promise<{ eventId: string; gate: string | null }> => {
-      const trimmed = token.trim();
-      if (apiOnline) {
-        const accepted = await acceptApiInvitation(trimmed);
-        const scanEvs = await listApiScannerEvents().catch(() => []);
-        setScannerEvents(scanEvs);
-        return { eventId: accepted.eventId, gate: accepted.gate };
-      }
-      // Offline fallback: match local access code on any event
-      const upper = trimmed.toUpperCase();
-      for (const ev of stateRef.current.events) {
-        const st = ev.staff.find((m) => m.accessCode.toUpperCase() === upper);
-        if (st) {
-          loginAs({
-            id: st.id,
-            role: "scan",
-            name: st.name,
-            email: st.email,
-            gate: formatGateLabel(st.gate),
-            staffCode: st.accessCode,
-          });
-          return { eventId: ev.id, gate: st.gate };
-        }
-      }
-      throw new Error("Invitation token or code not found.");
-    },
-    [apiOnline, loginAs],
-  );
+  const acceptStaffInvitation = useCallback(async (token: string) => {
+    const accepted = await acceptApiInvitation(token.trim());
+    return { eventId: accepted.eventId, gate: accepted.gate };
+  }, []);
 
   const updateEventVisibility = useCallback(
     async (eventId: string, visibility: EventVisibility) => {
@@ -857,7 +769,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const studentAccountAvailable = apiOnline && !!studentAccountId && studentAccountId === state.session?.id;
+  const backendAccountId = studentAccountId === state.session?.id ? studentAccountId : null;
+  const studentAccountAvailable = apiOnline && !!backendAccountId;
   const value = useMemo<Store>(
     () => ({
       ...state,
@@ -867,8 +780,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       hydrated,
       apiOnline,
       cardanoConfig,
-      backendAccountId: studentAccountAvailable ? studentAccountId : null,
-      scannerEvents,
+      backendAccountId,
       walletModalOpen,
       verifyOpen,
       studentAccountAvailable,
@@ -904,7 +816,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       syncChainState,
       getEvent: (id) => state.events.find((e) => e.id === id),
       canManageEvent,
-      getScanAuthorization,
       refreshEventManagement,
       addEventStaff,
       removeEventStaff,
@@ -926,12 +837,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       hydrated,
       apiOnline,
       cardanoConfig,
-      scannerEvents,
       walletModalOpen,
       verifyOpen,
       closeVerification,
       studentAccountAvailable,
-      studentAccountId,
+      backendAccountId,
       studentCredential,
       refreshStudentCredential,
       bindStudentAccount,
@@ -945,7 +855,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setupCollateral,
       syncChainState,
       canManageEvent,
-      getScanAuthorization,
       refreshEventManagement,
       addEventStaff,
       removeEventStaff,

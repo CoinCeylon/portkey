@@ -314,7 +314,10 @@ test('scanner access is event and gate scoped and revocation takes effect for ex
   const active = await api.invite(assignedEvent.id, owner, email, 'scanner', 'door-a');
   assert.equal((await api.accept(scanner, active.token)).status, 200);
 
-  const list = await api.request<{ events: { id: string }[] }>('/scanner/events', { session: scanner });
+  const list = await api.request<{ accountId: string; redemptionEnabled: boolean; events: { id: string }[] }>(
+    '/scanner/events', { session: scanner });
+  assert.equal(list.data.accountId, scanner.account.id);
+  assert.equal(list.data.redemptionEnabled, false);
   assert.deepEqual(list.data.events.map(({ id }) => id), [assignedEvent.id]);
   assert.equal((await api.request(`/scanner/events/${publicEvent.id}`, { session: scanner })).status, 403);
   const match = await api.request(`/scanner/events/${assignedEvent.id}?gate=door-a`, { session: scanner });

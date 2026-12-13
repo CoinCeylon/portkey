@@ -81,9 +81,9 @@ The server completes QR verification and the asynchronous ownership read before 
 
 The durable row keeps the ticket identity, event, tier, gate, scanner account, gate-session reference, owner payment key hash, observed block height and hash, observation time and creation time. Migration 009 adds a separate lifecycle row linked to the original reservation. Logout, QR or session expiry, restart, and failed or uncertain redemption all preserve the reservation. Read access still requires current scanner or event-owner authority.
 
-## Frontend scanner handoff
+## Frontend scanner
 
-Use the selected event and gate from the existing scanner assignment. The QR validation endpoint can be used as a preview. Send the exact scanned text to the reservation endpoint to create a pending reservation. A preview response has no authority to reserve a ticket.
+The scanner gets its event and gate from the authenticated `GET /api/v1/scanner/events` response. The response includes the account ID and `redemptionEnabled`. The scanner checks the account ID against the signed-in account before opening its controls. When the worker is disabled, the scanner explains that a new reservation will remain pending. The camera uses the decoded text verbatim. Staff can also paste QR text. The QR validation endpoint is available as a preview and creates no reservation.
 
 ```ts
 const response = await fetch(`${apiOrigin}/api/v1/events/${eventId}/check-ins`, {
@@ -100,4 +100,4 @@ if (response.status === 202 && result.state === 'pending_redemption') {
 }
 ```
 
-Show reservation, submission, uncertainty, conflict and failure as separate outcomes. Use `redemption_confirmed` to display Cardano redemption evidence. A status or duplicate response reports recorded history and conveys no permission to admit someone again. Staff still handle physical admission. Multiple presentations of a copied QR contend for the same local reservation. [Lifecycle states and Cardano integration checklist](gate-redemption.md)
+The scanner stores public check-in IDs by account, event and assigned gate and rereads their status from the server after reload. If a POST response is lost before the check-in ID arrives, scan a still-valid or freshly rotated QR for the same ticket to recover the existing reservation where the backend can return it. The scanner stops camera access and polling when leaving the selected scope. It shows reservation, submission, uncertainty, conflict and failure as separate outcomes. Use `redemption_confirmed` to display Cardano redemption evidence. A status or duplicate response reports recorded history and conveys no permission to admit someone again. Staff still handle physical admission. Multiple presentations of a copied QR contend for the same local reservation. [Lifecycle states and Cardano integration checklist](gate-redemption.md)
