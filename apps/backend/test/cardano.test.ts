@@ -300,7 +300,7 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
   };
 
   const currentTime = Date.UTC(2026, 11, 12, 12, 0, 0);
-  const relayerPkh = '11'.repeat(28);
+  const relayerPkh = '4b'.repeat(28);
   const derived = derivePortkeyScript(relayerPkh, CARDANO_PREPROD_GENESIS_HASH);
 
   // Build buyer CIP-8 signing identity + Preprod enterprise address
@@ -516,6 +516,14 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
   activeEventId = createdEvent.id;
   activeTierId = createdEvent.tiers[0]!.id;
 
+  for (const body of [{}, { organizerPkh: '11'.repeat(28) }, { organizerAddressHex: '60' + '22'.repeat(28) },
+    { organizerAddressHex: '60' + '33'.repeat(28) }, { organizerPkh: '00'.repeat(28) }]) {
+    const blocked = await httpJson(baseUrl, `/cardano/events/${activeEventId}/registry`, {
+      method: 'POST', cookie: host.cookie, csrf: host.csrf, body,
+    });
+    assert.equal(blocked.status, 400);
+    assert.equal(registryDatum, undefined);
+  }
   const regRes = await httpJson(baseUrl, `/cardano/events/${activeEventId}/registry`, {
     method: 'POST',
     cookie: host.cookie,

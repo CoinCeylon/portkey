@@ -52,8 +52,7 @@ export function insertRoutePin(db: DatabaseSync, eventId: string, pin: PurchaseR
 const testGenesisHash = '909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf';
 const testPolicyId = 'b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacb';
 const testVerificationKey = '7c6a8c31644689c63e188e15374ea84527b8b3fa0733b8a264fad01eac49fcea';
-const testBuyerHashes = new Set(['11'.repeat(28), '22'.repeat(28),
-  '303132333435363738393a3b3c3d3e3f404142434445464748494a4b']);
+export { usesFixtureBuyer } from '../../../packages/sdk/cardano/preview.ts';
 
 export function usesFixtureRoute(pin: PurchaseRoutePin) {
   return pin.destinationGenesisHash === testGenesisHash || pin.destinationPolicyId === testPolicyId ||
@@ -62,8 +61,4 @@ export function usesFixtureRoute(pin: PurchaseRoutePin) {
 
 export function isFixtureDestination(route: PurchaseRelayRoute) {
   return route.destinationGenesisHash === testGenesisHash && route.destinationPolicyId === testPolicyId;
-}
-
-export function usesFixtureBuyer(buyerPaymentKeyHash: string) {
-  return testBuyerHashes.has(buyerPaymentKeyHash);
 }

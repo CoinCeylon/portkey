@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import { GATE_OPTIONS, formatGateLabel, type StaffRole } from "@/lib/data";
 import { useStore } from "@/lib/store";
+import { organizerAddress } from "@/lib/cardano/wallet";
 
 export function ManageEventClient() {
   const { id } = useParams<{ id: string }>();
@@ -520,6 +521,7 @@ export function ManageEventClient() {
                     setChainBusy(true);
                     setChainError(null);
                     try {
+                      const organizerAddressHex = await organizerAddress(wallet);
                       if (event.tiers.some((tier) => tier.studentOnly)) {
                         const mid = await requestEventChainRegistrationApi(event.id);
                         setMidnightReg(mid);
@@ -528,10 +530,7 @@ export function ManageEventClient() {
                           return;
                         }
                       }
-                      await registerCardanoEventApi(
-                        event.id,
-                        wallet?.isLive && wallet.addressHex ? { organizerAddressHex: wallet.addressHex } : {},
-                      );
+                      await registerCardanoEventApi(event.id, { organizerAddressHex });
                       const updated = await getCardanoRegistryApi(event.id);
                       setCardanoReg(updated);
                     } catch (err) {
