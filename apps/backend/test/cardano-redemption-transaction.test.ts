@@ -90,6 +90,9 @@ test('wrong reservation bindings, reference unit, expired validity and modified 
   await assert.rejects(prepareRedemptionTransaction({
     ...f.args, ticket: { ...f.ticket, referenceOutput: { ...f.ticket.referenceOutput, amount: [{ unit: userUnit, quantity: '1' }] } },
   }), /reservation/);
+  await assert.rejects(prepareRedemptionTransaction({
+    ...f.args, ticket: { ...f.ticket, userOutput: { ...f.ticket.userOutput, address: f.relayer.address } },
+  }), /reservation/);
   await assert.rejects(prepareRedemptionTransaction({ ...f.args, admissionEndsAt: eventTime + 1 }), /expired/);
   await assert.rejects(prepareRedemptionTransaction({ ...f.args, relayer: {
     ...f.relayer, async signTx(unsigned) {

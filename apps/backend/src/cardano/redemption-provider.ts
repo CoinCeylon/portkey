@@ -126,6 +126,7 @@ export function createCardanoTicketRedemptionProvider({
           checkPoint(binding, current, stored.preparationPoint);
           if (ticket.state !== 'found' || !activeAndOwned(ticket, binding) || !sameTicketInputs(ticket, stored) ||
               !hasFunding(funds, stored, relayer.address)) return { state: 'uncertain', ...reply };
+          signal.throwIfAborted();
           const ack = await transaction(db, () => {
             const { authorizationUntil } = store.requireLease(binding, signal, prepared);
             const remaining = authorizationUntil - now();

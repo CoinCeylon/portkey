@@ -28,7 +28,7 @@ const ticketState = z.strictObject({
 type Found = Extract<TicketOwnershipObservation, { state: 'found' }>;
 const unavailable = { state: 'unavailable' } as const;
 
-function ownerKey(address: string) {
+export function cardanoOutputPaymentKey(address: string) {
   const parsed = cst.Address.fromBech32(address);
   if (!address.startsWith('addr_test1') || parsed.toBech32() !== address) {
     throw new Error('Cardano ticket output address is outside the supported testnet');
@@ -70,6 +70,7 @@ export function createCardanoTicketReader(
     const data = ticketState.parse(reference.extra);
     if (reference.version !== 1) return unavailable;
 
+    deadline.throwIfAborted();
     const organizer = registryOrganizer(db, config, data.eventId);
     if (!organizer) return unavailable;
     const expected = expectedRegistry(db, config, purchases, data.eventId, organizer);
@@ -80,7 +81,7 @@ export function createCardanoTicketReader(
     const registry = await readRegistryAt(evidence, { policyId, scriptAddress }, data.eventId, expected, point, deadline);
     if (registry.state !== 'confirmed') return unavailable;
 
-    const ownerPaymentKeyHash = ownerKey(userOutput.address);
+    const ownerPaymentKeyHash = cardanoOutputPaymentKey(userOutput.address);
     let status: Found['status'];
     switch (data.status) {
       case 'listed':
@@ -99,6 +100,7 @@ export function createCardanoTicketReader(
     matchesRoute,
     async readAt(ticket: TicketIdentity, point: CardanoChainPoint, signal: AbortSignal) {
       const result = await readAt(ticket, point, signal);
+      signal.throwIfAborted();
       if (result.state !== 'unavailable' && (result.state !== 'found' || result.status !== 'redeemed') &&
           historical.get(ticket.assetNameHex.slice(CIP68_USER_PREFIX.length))) return unavailable;
       return result;

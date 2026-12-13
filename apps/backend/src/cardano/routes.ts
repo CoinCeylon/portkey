@@ -34,7 +34,7 @@ import {
   type RelayerWalletHandle,
   type SerialTaskQueue,
 } from './relayer.ts';
-import { createBlockfrostEvidence, type CardanoEvidenceReader } from './blockfrost-evidence.ts';
+import { createBlockfrostEvidence, type CardanoEvidenceReader, type CardanoRedemptionEvidenceReader } from './blockfrost-evidence.ts';
 import { createCardanoRegistry, type PreparedRegistry } from './registry.ts';
 import { prepareEventRegistryOnPreprod } from './tx-builders.ts';
 import type { EventRegistryData } from '../../../../packages/shared-types/cardano.ts';
@@ -73,10 +73,12 @@ export interface CardanoServiceOptions {
   prepareRegistry?: (registry: EventRegistryData) => Promise<PreparedRegistry>;
 }
 
+export type PreparedCardanoService = CardanoServiceOptions & { evidence?: CardanoRedemptionEvidenceReader };
+
 export async function prepareCardanoService(
   env: NodeJS.ProcessEnv,
   log: (event: string) => void,
-): Promise<CardanoServiceOptions> {
+): Promise<PreparedCardanoService> {
   let config: CardanoConfig;
   try {
     config = loadCardanoConfig(env);

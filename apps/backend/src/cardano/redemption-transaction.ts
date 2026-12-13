@@ -7,7 +7,7 @@ import { SPEND_REDEEM_REDEEMER } from '../../../../packages/sdk/cardano/datum.ts
 import type { RedemptionBinding } from '../ticket-redemption.ts';
 import { CARDANO_PREPROD_GENESIS_HASH, derivePortkeyScript, requireMatchingRelayer, type CardanoConfig } from './config.ts';
 import type { CardanoAssetOutput } from './blockfrost-evidence.ts';
-import type { FoundCardanoTicket } from './ownership-provider.ts';
+import { cardanoOutputPaymentKey, type FoundCardanoTicket } from './ownership-provider.ts';
 import { isPureLovelaceUtxo, selectRelayerCollateral, type BlockfrostLikeProvider, type RelayerWalletHandle } from './relayer.ts';
 import { createTxBuilder } from './tx-builders.ts';
 
@@ -64,6 +64,7 @@ function requireTicketBindings(config: CardanoConfig, binding: RedemptionBinding
       ticket.status !== 'admissible' || ticket.data.status !== 'active' ||
       ticket.data.eventId !== binding.eventId || ticket.data.tierId !== binding.tierId ||
       ticket.ownerPaymentKeyHash !== binding.ownerPaymentKeyHash || ticket.data.authorizedHolderPkh !== binding.ownerPaymentKeyHash ||
+      cardanoOutputPaymentKey(ticket.userOutput.address) !== binding.ownerPaymentKeyHash ||
       ticket.referenceOutput.address !== scriptAddress || !ticket.referenceOutput.inline_datum ||
       !ticket.referenceOutput.amount.some(({ unit, quantity }) => unit === refUnit && quantity === '1') ||
       !ticket.userOutput.amount.some(({ unit, quantity }) => unit === userUnit && quantity === '1') ||
