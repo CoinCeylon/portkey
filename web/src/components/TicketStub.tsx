@@ -59,9 +59,11 @@ export function TicketStub({
           <>
             <span className="type-mono-micro uppercase text-ink-secondary">Counterfoil · Ready for gate</span>
             <div className="flex w-full items-center gap-2 sm:w-auto">
-              <Button variant="outline" className="flex-1 sm:flex-initial" onClick={onResell}>
-                Resell
-              </Button>
+              {!pass.chainTicket?.extra.studentOnly && (
+                <Button variant="outline" className="flex-1 sm:flex-initial" onClick={onResell}>
+                  Resell
+                </Button>
+              )}
               <Button className="flex-1 sm:flex-initial" onClick={onShowQr}>
                 <QrCode size={16} />
                 Show QR

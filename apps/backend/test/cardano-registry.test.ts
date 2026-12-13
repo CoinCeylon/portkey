@@ -148,6 +148,14 @@ test('Mesh prepares a two-tier registry funded above the validator floor when it
   assert.equal(tx.getId(), prepared.txHash);
 });
 
+test('direct Cardano registration rejects any tier below the validator minimum before preparation', async (t) => {
+  const f = await fixture(t);
+  f.app.db.prepare('UPDATE ticket_tiers SET price_lovelace = 1999999 WHERE id = ?').run(f.event.tiers[1].id);
+  await assert.rejects(f.submit(), { code: 'TIER_PRICE_TOO_LOW' });
+  assert.equal(f.row(), undefined);
+  assert.equal(f.state.prepare, 0);
+});
+
 test('student registry requires finalized matching Midnight tiers, issuer and pinned verification key', async (t) => {
   const f = await fixture(t, true);
   await assert.rejects(f.submit(), { code: 'MIDNIGHT_REGISTRATION_REQUIRED' });

@@ -90,6 +90,22 @@ test('registration requires ownership, derives the source, freezes sale settings
   } finally { await f.close(); }
 });
 
+test('an underpriced tier cannot freeze a student event and the owner can correct it', async () => {
+  const f = await purchaseFixture({ studentEligibility, purchases: () => ({ source }) });
+  try {
+    const owner = await f.signIn('owner@example.test');
+    const event = await f.createEvent(owner);
+    const path = `/events/${event.id}`;
+    const update = (priceLovelace: number) => f.request('PATCH', path, owner, {
+      tiers: [{ name: 'Student', priceLovelace, supply: 10, studentOnly: true }],
+    });
+    assert.equal((await update(1_999_999)).status, 200);
+    assert.equal((await f.request('POST', path + '/chain-registration', owner, {})).data.error?.code, 'TIER_PRICE_TOO_LOW');
+    assert.equal((await update(2_000_000)).status, 200);
+    assert.equal((await f.request('POST', path + '/chain-registration', owner, {})).status, 202);
+  } finally { await f.close(); }
+});
+
 test('operator reconciles an ambiguous submission without resubmitting and records tier evidence', async () => {
   const f = await purchaseFixture({ studentEligibility, purchases: () => ({ source }) });
   try {

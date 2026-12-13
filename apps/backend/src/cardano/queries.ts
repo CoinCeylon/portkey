@@ -39,6 +39,7 @@ export interface DecodedTicketRefUtxo {
   unit222: string;
   utxo: UTxO;
   holdsUserToken: boolean;
+  refUtxoLovelace: string;
   ticket: TicketRefData;
 }
 
@@ -61,12 +62,14 @@ export async function listTicketRefsAtScript(
     const assetId = unit100.slice(prefix100.length);
     if (assetId.length !== 56) continue;
     const unit222 = lowerPolicy + CIP68_USER_PREFIX + assetId;
+    const refUtxoLovelace = utxo.output.amount.find((asset) => asset.unit === 'lovelace')?.quantity;
+    if (!refUtxoLovelace || !/^[1-9][0-9]*$/.test(refUtxoLovelace)) continue;
     const raw = tryDecodeDatum(utxo.output.plutusData);
     if (!raw) continue;
     try {
       const ticket = decodeTicketRefDatum(raw);
       const holdsUserToken = utxo.output.amount.some((a) => a.unit.toLowerCase() === unit222 && BigInt(a.quantity) === 1n);
-      results.push({ assetId, unit100, unit222, utxo, holdsUserToken, ticket });
+      results.push({ assetId, unit100, unit222, utxo, holdsUserToken, refUtxoLovelace, ticket });
     } catch {
       continue;
     }
@@ -118,6 +121,7 @@ export async function getWalletTickets(
         unit100: ref.unit100,
         refUtxoTxHash: ref.utxo.input.txHash,
         refUtxoIndex: ref.utxo.input.outputIndex,
+        refUtxoLovelace: ref.refUtxoLovelace,
         ticket: ref.ticket,
       });
     }
@@ -134,6 +138,7 @@ export async function getWalletTickets(
         unit100: ref.unit100,
         refUtxoTxHash: ref.utxo.input.txHash,
         refUtxoIndex: ref.utxo.input.outputIndex,
+        refUtxoLovelace: ref.refUtxoLovelace,
         ticket: ref.ticket,
       });
     }
@@ -154,15 +159,13 @@ export async function getEventResaleListings(
     if (ref.ticket.extra.status !== 'listed' || !ref.holdsUserToken) continue;
     if (eventId && ref.ticket.extra.eventId !== eventId.toLowerCase()) continue;
     if (ref.ticket.extra.askPriceLovelace === undefined) continue;
-    const refUtxoLovelace = ref.utxo.output.amount.find((asset) => asset.unit === 'lovelace')?.quantity;
-    if (!refUtxoLovelace || !/^[1-9][0-9]*$/.test(refUtxoLovelace)) continue;
     listings.push({
       assetId: ref.assetId,
       unit222: ref.unit222,
       unit100: ref.unit100,
       refUtxoTxHash: ref.utxo.input.txHash,
       refUtxoIndex: ref.utxo.input.outputIndex,
-      refUtxoLovelace,
+      refUtxoLovelace: ref.refUtxoLovelace,
       askPriceLovelace: ref.ticket.extra.askPriceLovelace,
       sellerPkh: ref.ticket.extra.authorizedHolderPkh,
       ticket: ref.ticket,

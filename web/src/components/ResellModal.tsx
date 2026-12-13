@@ -3,6 +3,7 @@
 import { ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getCardanoTxStatusApi, submitCardanoTxApi } from "@/lib/api";
+import { pollTrackedPurchase } from "@/lib/cardano/live-purchase";
 import { listPreprodTicketTx } from "@/lib/cardano/tx-builders";
 import { computeResalePayouts } from "@sdk/cardano/datum.ts";
 import { LOVELACE_PER_ADA, maxResaleLkr, type EventItem, type Pass } from "@/lib/data";
@@ -20,7 +21,7 @@ export function ResellModal({
   onClose: () => void;
   onListed: () => void;
 }) {
-  const { listPass, cardanoConfig, wallet, apiOnline, syncChainState } = useStore();
+  const { cardanoConfig, wallet, apiOnline, syncChainState } = useStore();
   const faceLkr = event?.tiers.find((t) => t.id === pass?.tierId)?.priceLkr ?? 1200;
   const minLkr = Math.max(400, Math.round(faceLkr * 0.5));
   const capLkr = maxResaleLkr(faceLkr, event?.rules.capPct ?? 105);
@@ -58,7 +59,7 @@ export function ResellModal({
         !wallet.wrongNetwork &&
         pass.assetId &&
         pass.refUtxoTxHash &&
-        pass.refUtxoIndex !== undefined &&
+        pass.refUtxoIndex !== undefined && pass.refUtxoLovelace &&
         pass.chainTicket
       ) {
         const res = await listPreprodTicketTx({
@@ -68,21 +69,19 @@ export function ResellModal({
           assetId: pass.assetId,
           refUtxoTxHash: pass.refUtxoTxHash,
           refUtxoIndex: pass.refUtxoIndex,
+          refUtxoLovelace: pass.refUtxoLovelace,
           ticket: pass.chainTicket,
           askPriceLovelace: askLovelace,
           holderPkh: wallet.pkh,
           submitViaBackend: submitCardanoTxApi,
         });
         setLastTxUrl(`${cardanoConfig.explorerBaseUrl}/tx/${res.txHash}`);
-        for (let i = 0; i < 20; i++) {
-          const st = await getCardanoTxStatusApi(res.txHash).catch(() => null);
-          if (st?.confirmed) break;
-          await new Promise((r) => setTimeout(r, 1500));
-        }
-        listPass(pass.id, priceLkr, res.txHash);
-        void syncChainState(event.id);
+        const status = await pollTrackedPurchase(res, getCardanoTxStatusApi);
+        if (status.state === "failed") throw new Error("The listing transaction failed on Preprod.");
+        if (status.state !== "confirmed") throw new Error("Listing unconfirmed. Check the transaction before retrying.");
+        await syncChainState(event.id);
       } else {
-        listPass(pass.id, priceLkr);
+        throw new Error("Reconnect the holder wallet and refresh the current Preprod ticket.");
       }
       onListed();
       onClose();

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { connectCip30Wallet, organizerAddress } from "../src/lib/cardano/wallet.ts";
 import type { CardanoTransactionStatus } from "../../packages/shared-types/cardano.ts";
 import {
   clearPendingPurchase,
@@ -40,8 +41,33 @@ test("live checkout blocks preview wallets, wrong networks, missing collateral, 
   assert.throws(() => requireLivePurchase({ ...input, wallet: { ...wallet, isLive: false } }), /Connect a live/);
   assert.throws(() => requireLivePurchase({ ...input, wallet: { ...wallet, networkId: 1 } }), /Switch your wallet/);
   assert.throws(() => requireLivePurchase({ ...input, wallet: { ...wallet, pkh: "" } }), /payment-key wallet/);
+  for (const byte of ["00", "11", "22", "33"]) {
+    assert.throws(() => requireLivePurchase({ ...input, wallet: { ...wallet, pkh: byte.repeat(28) } }), /payment-key wallet/);
+  }
   assert.throws(() => requireLivePurchase({ ...input, wallet: { ...wallet, hasCollateral: false } }), /collateral/);
   assert.throws(() => requireLivePurchase({ ...input, apiOnline: false }), /service is unavailable/);
+});
+
+test("registration rejects cached and preview wallets and checks the current extension", async (t) => {
+  await assert.rejects(organizerAddress(null), /live Cardano/);
+  for (const id of ["lace", "eternl", "1am"] as const) {
+    const preview = await connectCip30Wallet(id);
+    await assert.rejects(organizerAddress(preview), /live Cardano/);
+    await assert.rejects(organizerAddress({ ...preview, isLive: true }), /live Cardano/);
+  }
+  const addressHex = "60" + scope.buyerPkh;
+  const live = { ...await connectCip30Wallet("lace"), isLive: true, pkh: scope.buyerPkh, addressHex };
+  await assert.rejects(organizerAddress(live), /extension/);
+  let network = 1;
+  let change = "60" + "23".repeat(28);
+  const api = { getNetworkId: async () => network, getChangeAddress: async () => change };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { cardano: { lace: { enable: async () => api } } } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "window"); });
+  await assert.rejects(organizerAddress(live), /changed/);
+  network = 0;
+  await assert.rejects(organizerAddress(live), /changed/);
+  change = addressHex;
+  assert.equal(await organizerAddress(live), addressHex);
 });
 
 for (const resale of [false, true]) {

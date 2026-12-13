@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { transaction } from './db.ts';
-import { requireEventOwner } from './events.ts';
+import { requireEventOwner, requireRegistrablePrices } from './events.ts';
 import { ApiError } from './http.ts';
 
 import {
@@ -80,6 +80,7 @@ export function createEventRegistration(db: DatabaseSync, source?: PurchaseSourc
         throw new ApiError(409, 'CREDENTIAL_DEPLOYMENT_MISMATCH', 'Student issuance must use this Midnight deployment');
       }
       if (!prior) {
+        requireRegistrablePrices(db, id);
         db.prepare(`
           INSERT INTO event_midnight_registrations (event_id, source_network, source_genesis_hash, source_contract_address, state)
           VALUES (?, ?, ?, ?, 'pending')

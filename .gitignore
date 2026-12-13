@@ -4,6 +4,7 @@ dist/
 coverage/
 *.tsbuildinfo
 npm-debug.log*
+/logs/
 
 /contracts/midnight/managed/
 /contracts/midnight/logs/

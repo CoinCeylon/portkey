@@ -538,7 +538,7 @@ export async function getCardanoRegistryApi(eventId: string): Promise<CardanoReg
 
 export async function registerCardanoEventApi(
   eventId: string,
-  input: { organizerAddressHex?: string; organizerPkh?: string },
+  input: { organizerAddressHex: string },
 ): Promise<CardanoRegistryView> {
   return apiFetch(`/cardano/events/${eventId}/registry`, {
     method: "POST",

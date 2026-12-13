@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { EventRegistryData } from '../../../../packages/shared-types/cardano.ts';
 import { createEventRegistration } from '../event-registration.ts';
+import { requireRegistrablePrices } from '../events.ts';
 import { ApiError } from '../http.ts';
 import { cardanoRouteConflict, routePinStatus, studentDeploymentMatches } from '../purchase-route.ts';
 import type { PurchaseApiOptions } from '../purchases.ts';
@@ -13,6 +14,7 @@ export function expectedRegistry(db: DatabaseSync, config: CardanoConfig, purcha
   const event = db.prepare('SELECT resale_cap_bps, royalty_bps FROM events WHERE id = ?').get(eventId) as
     { resale_cap_bps: number; royalty_bps: number } | undefined;
   if (!event) throw new ApiError(404, 'EVENT_NOT_FOUND', 'Event is unavailable');
+  requireRegistrablePrices(db, eventId);
   if (cardanoRouteConflict(db, eventId, config)) throw new ApiError(409, 'ROUTE_CONFLICT', 'Stored Cardano route requires reconciliation');
   const tiers = (db.prepare('SELECT id, price_lovelace, supply, student_only FROM ticket_tiers WHERE event_id = ? ORDER BY position')
     .all(eventId) as { id: string; price_lovelace: number; supply: number; student_only: number }[])

@@ -300,7 +300,7 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
   };
 
   const currentTime = Date.UTC(2026, 11, 12, 12, 0, 0);
-  const relayerPkh = '11'.repeat(28);
+  const relayerPkh = '4b'.repeat(28);
   const derived = derivePortkeyScript(relayerPkh, CARDANO_PREPROD_GENESIS_HASH);
 
   // Build buyer CIP-8 signing identity + Preprod enterprise address
@@ -377,7 +377,7 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
           output: {
             address: derived.scriptAddress,
             amount: [
-              { unit: 'lovelace', quantity: '2000000' },
+              { unit: 'lovelace', quantity: '2700000' },
               { unit: `${derived.policyId}${CIP68_REF_PREFIX}${listedSuffix}`, quantity: '1' },
               { unit: `${derived.policyId}${CIP68_USER_PREFIX}${listedSuffix}`, quantity: '1' },
             ],
@@ -516,6 +516,14 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
   activeEventId = createdEvent.id;
   activeTierId = createdEvent.tiers[0]!.id;
 
+  for (const body of [{}, { organizerPkh: '11'.repeat(28) }, { organizerAddressHex: '60' + '22'.repeat(28) },
+    { organizerAddressHex: '60' + '33'.repeat(28) }, { organizerPkh: '00'.repeat(28) }]) {
+    const blocked = await httpJson(baseUrl, `/cardano/events/${activeEventId}/registry`, {
+      method: 'POST', cookie: host.cookie, csrf: host.csrf, body,
+    });
+    assert.equal(blocked.status, 400);
+    assert.equal(registryDatum, undefined);
+  }
   const regRes = await httpJson(baseUrl, `/cardano/events/${activeEventId}/registry`, {
     method: 'POST',
     cookie: host.cookie,
@@ -546,9 +554,11 @@ test('Cardano registry and ticket queries remain available while legacy gate rec
   // Query live wallet tickets & resale listings
   const ticketsRes = await httpJson(baseUrl, `/cardano/tickets?walletAddress=${encodeURIComponent(walletBech32)}`);
   assert.equal(ticketsRes.status, 200);
-  const tickets = ticketsRes.body.tickets as Array<{ assetId: string; ticket: { extra: { status: string } } }>;
+  const tickets = ticketsRes.body.tickets as Array<{ assetId: string; refUtxoLovelace: string; ticket: { extra: { status: string } } }>;
   assert.equal(tickets.length, 2); // 1 held (222) active + 1 escrow listed belonging to holderPkh
 
+  assert.equal(tickets.find(t => t.assetId === listedSuffix)?.refUtxoLovelace, '2700000');
+  assert.equal(tickets.find(t => t.assetId === assetSuffix)?.refUtxoLovelace, '2000000');
   const resalesRes = await httpJson(baseUrl, `/cardano/resales?eventId=${activeEventId}`);
   assert.equal(resalesRes.status, 200);
   assert.equal((resalesRes.body.listings as unknown[]).length, 1);

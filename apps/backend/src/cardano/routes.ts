@@ -7,6 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import type { createAuth } from '../auth.ts';
 import { parseCardanoPaymentAddress } from '../cardano-address.ts';
+import { usesFixtureBuyer } from '../purchase-route.ts';
 import { requireEventOwner, uuid } from '../events.ts';
 import type { PurchaseApiOptions } from '../purchases.ts';
 import { ApiError, jsonRequired, parse } from '../http.ts';
@@ -148,8 +149,9 @@ export function mountCardanoRoutes(
       }
       organizer = address.paymentKeyHash;
     }
-    organizer ??= cfg.relayerPkh ?? undefined;
-    if (!organizer || /^0+$/.test(organizer)) throw new ApiError(400, 'ORGANIZER_WALLET_REQUIRED', 'Use a valid organizer payment key hash');
+    if (!organizer || /^0+$/.test(organizer) || usesFixtureBuyer(organizer)) {
+      throw new ApiError(400, 'ORGANIZER_WALLET_REQUIRED', 'Use a real organizer payment key hash');
+    }
     const result = await registry.register(eventId, identity.id, organizer);
     if (result.state === 'conflict') throw new ApiError(409, 'REGISTRY_CONFLICT', 'Registry beacon or on-chain parameters conflict');
     return res.status(result.registered ? 200 : 202).json(result);

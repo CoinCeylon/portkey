@@ -1,4 +1,5 @@
 import { CARDANO_PREPROD_CONFIRMATION_DEPTH, type CardanoTransactionStatus } from "../../../../packages/shared-types/cardano.ts";
+import { usesFixtureBuyer } from "../../../../packages/sdk/cardano/preview.ts";
 
 export type PurchaseScope = {
   destinationGenesisHash: string;
@@ -25,7 +26,9 @@ export function requireLivePurchase(input: {
   if (input.quantity !== 1) throw new Error("Cardano checkout supports exactly one ticket per transaction.");
   if (!input.wallet?.isLive) throw new Error("Connect a live Cardano Preprod wallet to buy a ticket.");
   if (input.wallet.wrongNetwork || input.wallet.networkId !== 0) throw new Error("Switch your wallet to Cardano Preprod.");
-  if (!assetPattern.test(input.wallet.pkh)) throw new Error("Reconnect a Cardano Preprod payment-key wallet.");
+  if (!assetPattern.test(input.wallet.pkh) || /^0+$/.test(input.wallet.pkh) || usesFixtureBuyer(input.wallet.pkh)) {
+    throw new Error("Reconnect a Cardano Preprod payment-key wallet.");
+  }
   if (!input.wallet.hasCollateral) throw new Error("Set up 5 tADA collateral in your Preprod wallet.");
   if (!input.apiOnline || !input.configured) throw new Error("The Cardano Preprod purchase service is unavailable. Try again later.");
 }
@@ -132,7 +135,7 @@ export async function observeTrackedPurchase(
 }
 
 export async function pollTrackedPurchase(
-  purchase: PendingPurchase,
+  purchase: Pick<PendingPurchase, "txHash">,
   read: Parameters<typeof observeTrackedPurchase>[1],
   { attempts = 12, wait = () => new Promise<void>((resolve) => setTimeout(resolve, 3_000)), onObservation }: {
     attempts?: number;

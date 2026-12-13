@@ -8,13 +8,14 @@ import { ReceiptModal } from "@/components/ReceiptModal";
 import { ResellModal } from "@/components/ResellModal";
 import { TicketStub } from "@/components/TicketStub";
 import { EmptyState, Tabs } from "@/components/ui";
-import { submitCardanoTxApi } from "@/lib/api";
+import { pollTrackedPurchase } from "@/lib/cardano/live-purchase";
+import { getCardanoTxStatusApi, submitCardanoTxApi } from "@/lib/api";
 import { delistPreprodTicketTx } from "@/lib/cardano/tx-builders";
 import type { Pass, PassStatus } from "@/lib/data";
 import { useStore } from "@/lib/store";
 
 export default function PassesPage() {
-  const { passes, session, hydrated, getEvent, keepPass, wallet, apiOnline, cardanoConfig, syncChainState } = useStore();
+  const { passes, session, hydrated, getEvent, wallet, apiOnline, cardanoConfig, syncChainState } = useStore();
   const [tab, setTab] = useState<PassStatus>("active");
   const [qrAssetId, setQrAssetId] = useState<string | null>(null);
   const qrPass = qrAssetId ? passes.find((pass) => pass.assetId === qrAssetId && pass.status === "active") ?? null : null;
@@ -37,7 +38,7 @@ export default function PassesPage() {
       !wallet.wrongNetwork &&
       p.assetId &&
       p.refUtxoTxHash &&
-      p.refUtxoIndex !== undefined &&
+      p.refUtxoIndex !== undefined && p.refUtxoLovelace &&
       p.chainTicket
     ) {
       try {
@@ -48,12 +49,15 @@ export default function PassesPage() {
           assetId: p.assetId,
           refUtxoTxHash: p.refUtxoTxHash,
           refUtxoIndex: p.refUtxoIndex,
+          refUtxoLovelace: p.refUtxoLovelace,
           ticket: p.chainTicket,
           holderPkh: wallet.pkh,
           submitViaBackend: submitCardanoTxApi,
         });
-        keepPass(p.id, res.txHash);
-        void syncChainState();
+        const status = await pollTrackedPurchase(res, getCardanoTxStatusApi);
+        if (status.state === "failed") throw new Error("The delisting transaction failed on Preprod.");
+        if (status.state !== "confirmed") throw new Error(`Delisting unconfirmed. Check ${res.txHash} before retrying.`);
+        await syncChainState(p.eventId);
         setTab("active");
         return;
       } catch (err) {
@@ -61,8 +65,7 @@ export default function PassesPage() {
         return;
       }
     }
-    keepPass(p.id);
-    setTab("active");
+    setDelistErr("Reconnect the holder wallet and refresh the current Preprod listing.");
   };
 
   const visible = useMemo(() => passes.filter((p) => p.status === tab), [passes, tab]);

@@ -149,8 +149,8 @@ export function NewEventClient() {
       }
       const priceAda = Number(t.priceAda);
       const supply = Number(t.supply);
-      if (!Number.isFinite(priceAda) || priceAda < 0.5) {
-        setError(`"${t.name.trim()}" must be at least 0.5 tADA.`);
+      if (!Number.isFinite(priceAda) || priceAda < 2) {
+        setError(`"${t.name.trim()}" must be at least 2 tADA to register on Cardano.`);
         return false;
       }
       if (!Number.isFinite(supply) || supply < 1) {
@@ -495,7 +495,7 @@ export function NewEventClient() {
                           <input
                             type="number"
                             step="0.5"
-                            min="0.5"
+                            min="2"
                             value={t.priceAda}
                             onChange={(e) => updateTier(idx, { priceAda: e.target.value })}
                             className="type-data h-10 rounded-control border border-subtle bg-surface px-3 text-ink-primary focus:border-strong focus:outline-none"

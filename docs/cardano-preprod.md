@@ -21,24 +21,7 @@ Portkey uses **Cardano Preprod (`networkId = 0`)** with a unified Plutus V3 CIP-
 
 ## 1. Configure Cardano Preprod Environment
 
-1. Generate a fresh Preprod relayer mnemonic & derived `policyId`:
-   ```bash
-   cd apps/backend
-   npm run cardano:generate-relayer
-   ```
-2. Fund the printed `addr_test1...` relayer address with test ADA from the [Cardano Preprod Faucet](https://docs.cardano.org/cardano-testnets/tools/faucet/).
-3. Populate `apps/backend/.env` (never commit `.env`):
-   ```env
-   BLOCKFROST_PROJECT_ID=preprod_your_project_id
-   CARDANO_RELAYER_MNEMONIC="your twenty four words..."
-   CARDANO_RELAYER_PKH=<56-hex-relayer-pkh>
-   CARDANO_SCRIPT_ADDRESS=<derived-script-address>
-   PORTKEY_RELAY_DESTINATION_GENESIS_HASH=162d29c4e1cf6b8a84f2d692e67a3ac6bc7851bc3e6e4afe64d15778bed8bd86
-   PORTKEY_RELAY_DESTINATION_POLICY_ID=<56-hex-policy-id>
-   CARDANO_EXPLORER_BASE_URL=https://preprod.cexplorer.io
-   CARDANO_REFERENCE_LKR_PER_ADA=200
-   ```
-   Use a hosted Blockfrost Preprod key. If `BLOCKFROST_URL` is provided, it must be `https://cardano-preprod.blockfrost.io/api/v0`. The service checks network magic 1 and derives the policy and address from the configured Shelley genesis and actual relayer key. [Official Preprod configuration](https://book.world.dev.cardano.org/environments/preprod/config.json) · [Blockfrost API](https://docs.blockfrost.io/)
+Follow [the funded demonstration runbook](funded-demo.md#bind-the-funded-cardano-route) for both recovery and fresh setup. Use the existing wallet for the UniHack instance. The new-wallet command is only for an approved isolated instance with no previous wallet, database or route. It writes the mnemonic and payment key hash to `.env.cardano` and the policy ID and script address to `.env.route`. Keep the approved hosted Preprod project ID in `.env.blockfrost` alone. Verify the [Shelley genesis hash](https://book.world.dev.cardano.org/environments/preprod/config.json), relayer, network magic, funding and separate collateral before registration.
 
 ### Reconcile a previous destination route
 
@@ -48,29 +31,22 @@ Portkey uses **Cardano Preprod (`networkId = 0`)** with a unified Plutus V3 CIP-
 
 Existing route conflicts block registry operations and relay authorization. Updates to environment variables do not rewrite those records.
 
-## 2. Verification Commands
+## 2. Verification commands
+
+From the repository root with dependencies already installed, run these local checks. The backend test glob excludes devnet integration commands.
 
 ```bash
-# 1. Aiken Plutus V3 contract checks & build
-cd contracts/cardano && aiken check && aiken build
-
-# 2. Backend TypeScript & test suite
-cd apps/backend && npm run typecheck
-cd apps/backend && node --test test/cardano.test.ts test/backend.test.ts test/purchases.test.ts test/wallet-challenges.test.ts test/wallet-signature.test.ts test/student-eligibility.test.ts
-
-# 3. Frontend TypeScript, ESLint, & Next.js production build
-cd web && npx tsc --noEmit && npm run lint && npm run build
+npm --prefix apps/backend run typecheck
+npm --prefix apps/backend test
+(cd web && ./node_modules/.bin/tsc --noEmit --incremental false && ./node_modules/.bin/eslint src test)
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --experimental-test-isolation=none web/test/*.test.ts
 ```
 
-## 3. Start Backend + Frontend
+When the Aiken toolchain and dependencies are available, run `(cd contracts/cardano && aiken check)` separately.
 
-```bash
-# Terminal 1: Backend API
-cd apps/backend && npm start
+## 3. Start the backend and frontend
 
-# Terminal 2: Next.js Web App
-cd web && npm run dev
-```
+Use [Verify and start](funded-demo.md#verify-and-start) to load the same six isolated files for the HTTP service and operator CLI. Keep the browser process free of backend secrets.
 
 ## 4. End-to-End Demo Verification Flow
 
@@ -81,7 +57,7 @@ cd web && npm run dev
 3. **Mint Student Ticket (`/events/[id]`)**:
    - Connect `Lace`, `Eternl`, or `1AM` on **Preprod** (`networkId = 0`; ensure 5 tADA collateral is set).
    - Select the registered student tier, use the public checkout values with `claim-managed`, then paste the permit ID. Finish wallet consent after the permit finalizes and sign the Cardano mint. [CLI-assisted checkout](purchase-api.md#cli-assisted-checkout)
-   - Attempting a second student ticket or non-student resale buy is blocked.
+   - A second student permit for the same credential and event is blocked across tiers.
 4. **Capped Resale (`/passes` -> `Resell` -> `/events/[id]` Resale tab)**:
    - Slider enforces `max_resale_bps` cap (e.g., 105%). List on Preprod -> `(100)+(222)` lock into escrow.
    - General-ticket resale uses the on-chain listing price and royalty rules. Student resale is temporarily unavailable.

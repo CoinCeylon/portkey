@@ -74,6 +74,7 @@ export interface ChainTicketView {
   unit100: string; // policyId + '000643b0' + suffix
   refUtxoTxHash: string;
   refUtxoIndex: number;
+  refUtxoLovelace: string;
   ticket: TicketRefData;
 }
 

@@ -3,6 +3,7 @@
 "use client";
 
 import type { WalletId } from "../data";
+import { usesFixtureBuyer } from "../../../../packages/sdk/cardano/preview.ts";
 
 export interface Cip30RawApi {
   getNetworkId(): Promise<number>;
@@ -161,6 +162,20 @@ export async function openCip30Wallet(id: WalletId): Promise<Cip30RawApi> {
   const ext = getCardanoExtensions()?.[id];
   if (!ext) throw new Error("Live CIP-30 wallet extension not available");
   return ext.enable();
+}
+
+// Re-read the extension before a relayer-funded registration. A cached wallet may have changed.
+export async function organizerAddress(wallet: ConnectedCardanoWallet | null) {
+  if (!wallet?.isLive || wallet.wrongNetwork || wallet.networkId !== 0 ||
+      !wallet.pkh || /^0+$/.test(wallet.pkh) || usesFixtureBuyer(wallet.pkh) ||
+      extractPkhFromAddressHex(wallet.addressHex) !== wallet.pkh) {
+    throw new Error("Connect a live Cardano Preprod organizer wallet before registration.");
+  }
+  const api = await openCip30Wallet(wallet.id);
+  if (await api.getNetworkId() !== 0 || (await api.getChangeAddress()).toLowerCase() !== wallet.addressHex) {
+    throw new Error("The organizer wallet changed. Reconnect before registration.");
+  }
+  return wallet.addressHex;
 }
 
 export async function signCip30Data(id: WalletId, addressHex: string, payloadHex: string) {
