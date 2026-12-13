@@ -1,6 +1,6 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import type { ContractAddress } from '@midnight-ntwrk/compact-runtime';
+import type { ContractAddress, SigningKey } from '@midnight-ntwrk/compact-runtime';
 import { deployContract, submitCallTx, submitCallTxAsync } from '@midnightntwrk/midnight-js/contracts';
 import { CompiledContract } from '@midnightntwrk/midnight-js/protocol/v9';
 import { SucceedEntirely, type BlockHashConfig, type PublicDataProvider } from '@midnightntwrk/midnight-js/types';
@@ -149,9 +149,9 @@ export function createPortkeyIssuer(wallet: MidnightWalletProvider, config: Loca
     authorizes(commitment: Uint8Array) {
       return commitment.length === issuerCommitment.length && timingSafeEqual(commitment, issuerCommitment);
     },
-    async deploy() {
+    async deploy(signingKey?: SigningKey) {
       const result = await deployContract(providers, {
-        compiledContract: compiledPortkey, privateStateId, initialPrivateState: state,
+        compiledContract: compiledPortkey, privateStateId, initialPrivateState: state, signingKey,
       });
       return result.deployTxData.public;
     },
