@@ -58,3 +58,63 @@ export function eventInstant(local: string, timeZone: string, original?: string)
   }
   return null; // Nonexistent wall time, e.g. a spring-forward gap.
 }
+
+export type CalendarDayCell = {
+  dateKey: string; // YYYY-MM-DD
+  day: number;
+  inCurrentMonth: boolean;
+};
+
+export function parseLocalDateTime(value: string): { dateKey: string; hour: string; minute: string } | null {
+  const m = /^(\d{4}-\d\d-\d\d)T(\d\d):(\d\d)$/.exec(value);
+  if (!m) return null;
+  return { dateKey: m[1]!, hour: m[2]!, minute: m[3]! };
+}
+
+export function addHoursLocal(localDateTime: string, hoursToAdd: number): string {
+  const parsed = parseLocalDateTime(localDateTime);
+  if (!parsed) return "";
+  const baseMs = Date.parse(`${parsed.dateKey}T${parsed.hour}:${parsed.minute}:00Z`);
+  if (!Number.isFinite(baseMs)) return "";
+  const shifted = new Date(baseMs + hoursToAdd * 3_600_000);
+  return shifted.toISOString().slice(0, 16);
+}
+
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+const DAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+export function formatDisplayDateTime(value: string): string {
+  const parsed = parseLocalDateTime(value);
+  if (!parsed) return "";
+  const [yStr, mStr, dStr] = parsed.dateKey.split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  if (utc.getUTCFullYear() !== y || utc.getUTCMonth() !== m - 1 || utc.getUTCDate() !== d) return value;
+  const weekday = DAYS_SHORT[utc.getUTCDay()]!;
+  const monthLabel = MONTHS_SHORT[m - 1]!;
+  return `${weekday}, ${String(d).padStart(2, "0")} ${monthLabel} ${y} · ${parsed.hour}:${parsed.minute}`;
+}
+
+export function buildCalendarDays(year: number, monthZeroBased: number): CalendarDayCell[] {
+  const firstDayUtc = new Date(Date.UTC(year, monthZeroBased, 1));
+  // Monday = 0 ... Sunday = 6
+  const startOffset = (firstDayUtc.getUTCDay() + 6) % 7;
+  const daysInMonth = new Date(Date.UTC(year, monthZeroBased + 1, 0)).getUTCDate();
+  const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+  const cells: CalendarDayCell[] = [];
+
+  for (let idx = 0; idx < totalCells; idx++) {
+    const dt = new Date(Date.UTC(year, monthZeroBased, idx - startOffset + 1));
+    const yy = dt.getUTCFullYear();
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+    const dd = String(dt.getUTCDate()).padStart(2, "0");
+    cells.push({
+      dateKey: `${yy}-${mm}-${dd}`,
+      day: dt.getUTCDate(),
+      inCurrentMonth: dt.getUTCMonth() === monthZeroBased && dt.getUTCFullYear() === year,
+    });
+  }
+  return cells;
+}

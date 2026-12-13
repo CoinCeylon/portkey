@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { Badge, Button, EmptyState, MicroLabel, Price, RulesStrip, cx } from "@/components/ui";
+import { DateTimePicker } from "@/components/DateTimePicker";
 import {
   LKR_PER_ADA,
   POSTER_PRESETS,
@@ -15,7 +16,7 @@ import {
 } from "@/lib/data";
 import { formatLkr } from "@/lib/format";
 import { useStore } from "@/lib/store";
-import { eventInstant, eventTime, tierDraft, tierFields, toUnits, type TierDraft } from "@/lib/event-form";
+import { addHoursLocal, eventInstant, eventTime, formatDisplayDateTime, tierDraft, tierFields, toUnits, type TierDraft } from "@/lib/event-form";
 import { ApiClientError } from "@/lib/api";
 
 const INITIAL_TIERS: TierDraft[] = [
@@ -49,7 +50,7 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
   const [end, setEnd] = useState(() => eventTime(event?.endsAt, timeZone));
   const startsAt = useMemo(() => eventInstant(start, timeZone, event?.startsAt), [start, timeZone, event?.startsAt]);
   const endsAt = useMemo(() => eventInstant(end, timeZone, event?.endsAt), [end, timeZone, event?.endsAt]);
-  const dateLabel = start ? start.replace("T", " · ") : "";
+  const dateLabel = start ? (formatDisplayDateTime(start) || start.replace("T", " · ")) : "";
   const [venue, setVenue] = useState(event?.venue ?? "");
   const [city, setCity] = useState(event?.city ?? "Colombo");
   const [category, setCategory] = useState<Category>(event?.category ?? "Campus");
@@ -310,13 +311,28 @@ export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps
 
               <fieldset className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
                 <legend className="type-micro mb-2 text-ink-muted">Event time · {timeZone}</legend>
-                {([["Starts", start, setStart], ["Ends", end, setEnd]] as const).map(([label, value, change]) => (
-                  <label key={label} className="flex min-w-0 flex-col gap-1.5">
-                    <span className="type-body font-medium text-ink-primary">{label}</span>
-                    <input type="datetime-local" value={value} onChange={(e) => change(e.target.value)}
-                      className="type-data h-11 w-full min-w-0 rounded-control border border-field bg-canvas px-2 text-ink-primary focus:border-strong md:h-10" />
-                  </label>
-                ))}
+                <DateTimePicker
+                  label="Starts"
+                  value={start}
+                  defaultTime="19:00"
+                  onChange={(nextStart) => {
+                    setStart(nextStart);
+                    if (!end && nextStart) {
+                      setEnd(addHoursLocal(nextStart, 3));
+                    }
+                    setError(null);
+                  }}
+                />
+                <DateTimePicker
+                  label="Ends"
+                  value={end}
+                  defaultTime="22:30"
+                  minDateTime={start || undefined}
+                  onChange={(nextEnd) => {
+                    setEnd(nextEnd);
+                    setError(null);
+                  }}
+                />
               </fieldset>
 
               <div>
