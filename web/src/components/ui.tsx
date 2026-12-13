@@ -27,10 +27,10 @@ export function Button({
         "type-button inline-flex h-11 items-center justify-center gap-2 rounded-control px-4 transition-colors md:h-10",
         "disabled:cursor-not-allowed",
         variant === "primary" &&
-          "bg-accent-orange text-ink-on-bright hover:bg-accent-orange-hover disabled:bg-elevated disabled:text-ink-muted",
+          "bg-accent-orange text-ink-on-bright enabled:hover:bg-accent-orange-hover disabled:bg-elevated disabled:text-ink-muted",
         variant === "outline" &&
-          "border border-strong bg-surface text-ink-primary hover:bg-elevated disabled:border-subtle disabled:text-ink-muted",
-        variant === "ghost" && "text-ink-secondary hover:text-ink-primary disabled:text-ink-muted",
+          "border border-strong bg-surface text-ink-primary enabled:hover:bg-elevated disabled:bg-canvas disabled:border-subtle disabled:text-ink-muted",
+        variant === "ghost" && "text-ink-secondary enabled:hover:text-ink-primary disabled:text-ink-muted",
         block && "w-full",
         className,
       )}
@@ -101,7 +101,7 @@ export function SelectMenu({
   }, [open]);
 
   return (
-    <div ref={rootRef} className={cx("relative inline-block", className)}>
+    <div ref={rootRef} className={cx("relative inline-block min-w-0 max-w-full", className)}>
       <button
         type="button"
         aria-label={ariaLabel}
@@ -111,8 +111,8 @@ export function SelectMenu({
         className={cx(
           "type-button flex items-center justify-between gap-2 rounded-control transition-colors",
           variant === "box"
-            ? "h-11 w-full border border-subtle bg-surface px-3 text-ink-primary hover:border-strong md:h-10"
-            : "h-9 border border-subtle bg-surface px-3 text-accent-blue hover:border-strong",
+            ? "h-11 w-full border border-field bg-surface px-3 text-ink-primary hover:border-strong md:h-10"
+            : "h-9 max-w-full border border-field bg-surface px-3 text-accent-blue hover:border-strong",
         )}
       >
         <span className="truncate">{current?.label ?? ""}</span>
@@ -126,7 +126,7 @@ export function SelectMenu({
         <ul
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute left-0 top-[calc(100%+4px)] z-50 min-w-full max-h-64 overflow-y-auto rounded-control border border-strong bg-surface p-1"
+          className="absolute left-0 top-[calc(100%+4px)] z-50 min-w-full max-w-[min(calc(100vw-2rem),24rem)] max-h-64 overflow-y-auto rounded-control border border-strong bg-surface p-1"
         >
           {options.map((o) => {
             const selected = o.value === value;
@@ -143,7 +143,7 @@ export function SelectMenu({
                     selected ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-canvas hover:text-ink-primary",
                   )}
                 >
-                  <span className="whitespace-nowrap">{o.label}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{o.label}</span>
                   {selected && <Check size={14} className="shrink-0 text-accent-orange" />}
                 </button>
               </li>
@@ -170,7 +170,7 @@ export function Price({
 }) {
   const { currency } = useStore();
   return (
-    <span className={cx(stacked ? "flex flex-col" : "inline-flex items-baseline gap-2", className)}>
+    <span className={cx("shrink-0 whitespace-nowrap", stacked ? "flex flex-col" : "inline-flex items-baseline gap-2", className)}>
       <span className={cx("type-data", primaryClassName)}>{formatPrice(lkr, currency)}</span>
       <span className="type-mono-micro text-ink-muted">{formatAlt(lkr, currency)}</span>
     </span>
@@ -244,14 +244,14 @@ export function Modal({
   useLockScroll(open, onClose);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-elevated sm:items-center sm:p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-scrim sm:items-center sm:p-6" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
         className={cx(
-          "pk-modal-in flex max-h-full w-full flex-col overflow-y-auto rounded-t-control border border-strong bg-surface sm:rounded-control",
+          "pk-modal-in flex max-h-full w-full min-w-0 flex-col text-ink-primary [overflow-wrap:anywhere] overflow-y-auto rounded-t-control border border-strong bg-surface sm:rounded-control",
           width,
         )}
       >
@@ -261,7 +261,7 @@ export function Modal({
             <X size={18} />
           </button>
         </div>
-        <div className="p-6">{children}</div>
+        <div className="p-5 sm:p-6">{children}</div>
       </div>
     </div>
   );
@@ -283,13 +283,13 @@ export function Drawer({
   useLockScroll(open, onClose);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-elevated" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-scrim" onClick={onClose}>
       <aside
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="pk-drawer-in flex h-full w-full flex-col border-l border-strong bg-surface sm:max-w-[480px]"
+        className="pk-drawer-in flex h-full w-full flex-col border-l border-strong bg-surface text-ink-primary [overflow-wrap:anywhere] sm:max-w-[480px]"
       >
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-subtle px-6">
           <h2 className="type-section">{title}</h2>

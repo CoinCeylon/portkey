@@ -247,7 +247,7 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
         </div>
         <dl className="flex items-baseline justify-between gap-2 text-[13px]">
           <dt className="type-body text-ink-secondary">Estimated Cardano network fee</dt>
-          <dd className="type-data text-ink-primary">{formatAda(NETWORK_FEE_ADA)}</dd>
+          <dd className="type-data shrink-0 text-ink-primary">{formatAda(NETWORK_FEE_ADA)}</dd>
         </dl>
         <p role="status" className="type-body flex items-center gap-2">
           {busy && <LoaderCircle size={16} className="animate-spin" />}
@@ -278,7 +278,7 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
               <dt>Midnight deployment</dt><dd className="font-mono">{studentClaim.deployment}</dd>
             </dl>
             <label className="type-body flex flex-col gap-1">Public permit ID
-              <input className="h-10 rounded-control border border-subtle bg-surface px-3 font-mono" required
+              <input className="h-10 min-w-0 rounded-control border border-field bg-surface px-3 font-mono text-ink-primary focus:border-strong" required
                 disabled={busy} spellCheck={false} autoComplete="off" value={publicPermit} onChange={(event) => setPublicPermit(event.target.value)} />
             </label>
             <Button type="submit" disabled={busy || !publicPermit.trim()}>Check permit and sign</Button>
@@ -292,12 +292,12 @@ function LiveCheckout({ item, onClose }: { item: CheckoutItem; onClose: () => vo
         {phase === "confirmed" ? (
           <Button block onClick={onClose}>Done</Button>
         ) : (
-          <div className="flex gap-2">
+          <div className="flex flex-col gap-2 min-[375px]:flex-row">
             {(!wallet?.isLive || wallet.wrongNetwork || !wallet.hasCollateral) && (
               <Button variant="outline" disabled={busy} onClick={() => openWalletModal()}>Open wallet</Button>
             )}
             {!showPermit && (
-              <Button className="flex-1" disabled={busy} onClick={() => void start()}>
+              <Button className="min-[375px]:flex-1" disabled={busy} onClick={() => void start()}>
                 {pending ? "Check confirmation" : "Continue purchase"}
               </Button>
             )}

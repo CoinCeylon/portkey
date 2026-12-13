@@ -25,16 +25,16 @@ export function EventDetailSkeleton() {
 
 export function EventDetail() {
   const { id } = useParams<{ id: string }>();
-  const { getEvent, hydrated } = useStore();
+  const { getEvent, hydrated, eventsLoading, eventsError } = useStore();
   const event = getEvent(id);
 
   if (!event) {
-    if (!hydrated) return <EventDetailSkeleton />;
+    if (!hydrated || eventsLoading) return <EventDetailSkeleton />;
     return (
       <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
         <EmptyState
-          title="Event not found"
-          body="It may have been removed by the host."
+          title={eventsError ? "Event unavailable" : "Event not found"}
+          body={eventsError ?? "It may have been removed by the host."}
           action={
             <Link href="/" className="type-button text-accent-blue hover:underline">
               Back to events
@@ -87,7 +87,7 @@ function EventView({ event }: { event: EventItem }) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1168px] px-4 pb-28 pt-5 md:px-6 md:pb-16">
+    <div className="mx-auto w-full max-w-[1168px] px-4 pb-28 pt-5 [overflow-wrap:anywhere] md:px-6 lg:pb-16">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           href={isAttendee ? "/" : isCreator ? `/host/events/${event.id}` : "/scan"}
@@ -105,7 +105,7 @@ function EventView({ event }: { event: EventItem }) {
         )}
       </div>
 
-      <div className="mt-4 grid gap-8 lg:grid-cols-12">
+      <div className="mt-4 grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Left — poster & practical event details */}
         <div className="lg:col-span-7">
           <div className="relative -mx-4 aspect-[16/10] overflow-hidden rounded-none border-y border-subtle sm:mx-0 sm:border">
@@ -208,12 +208,14 @@ function EventView({ event }: { event: EventItem }) {
       {/* Mobile sticky buy bar (Attendee view only) */}
       {isAttendee && (
         <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-30 flex items-center justify-between gap-4 border-t border-strong bg-surface px-4 py-3 lg:hidden">
-          <div className="flex flex-col">
-            <span className="type-micro text-ink-muted">{minTier.name}</span>
-            <Price lkr={minTier.priceLkr} primaryClassName="text-[15px] font-bold" />
+          <div className="flex min-w-0 flex-col">
+            <span className="type-micro truncate text-ink-muted">{minTier.name}</span>
+            <Price lkr={minTier.priceLkr} className="max-sm:flex-col max-sm:gap-0" primaryClassName="text-[15px] font-bold" />
           </div>
           <Button onClick={scrollToTickets} className="shrink-0">
-            {minTier.sold >= minTier.supply ? "Check resale" : `Get tickets · ${formatPrice(minTier.priceLkr, currency)}`}
+            {minTier.sold >= minTier.supply ? "Check resale" : (
+              <>Get tickets<span className="hidden sm:inline">· {formatPrice(minTier.priceLkr, currency)}</span></>
+            )}
           </Button>
         </div>
       )}
@@ -275,7 +277,7 @@ function TicketsPanel({ event, onCheckout }: { event: EventItem; onCheckout: (c:
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex flex-col gap-1">
-                  <span className="type-section flex items-center gap-2">
+                  <span className="type-section flex flex-wrap items-center gap-2">
                     {t.name}
                     {t.studentOnly && <Badge tone="amber">Student</Badge>}
                   </span>
@@ -380,8 +382,8 @@ function ResalePanel({ event, onCheckout }: { event: EventItem; onCheckout: (c: 
           const face = event.tiers.find((t) => t.id === l.tierId)?.priceLkr ?? l.priceLkr;
           const cap = maxResaleLkr(face, event.rules.capPct);
           return (
-            <li key={l.id} className="flex items-center justify-between gap-3 border-b border-subtle py-4 last:border-b-0">
-              <div className="flex min-w-0 flex-col gap-1">
+            <li key={l.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle py-4 last:border-b-0">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="type-section text-[14px]">{l.tierName}</span>
                 <span className="type-mono-micro truncate text-ink-muted">{l.seller}</span>
               </div>

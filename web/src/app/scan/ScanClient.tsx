@@ -136,7 +136,7 @@ function AssignedScanner({ requestedId, accountId }: { requestedId: string | nul
         <summary className="type-button cursor-pointer text-ink-primary">Accept a staff invitation token</summary>
         <form onSubmit={handleInvite} className="mt-3 flex flex-col gap-2 sm:flex-row">
           <input aria-label="Staff invitation token" type="text" value={inviteToken} onChange={(e) => setInviteToken(e.target.value)}
-            placeholder="Paste invitation token" className="h-11 flex-1 rounded-control border border-subtle bg-canvas px-3 font-mono text-[14px] md:h-10" />
+            placeholder="Paste invitation token" className="h-11 min-w-0 flex-1 rounded-control border border-field bg-canvas px-3 font-mono text-[14px] text-ink-primary focus:border-strong md:h-10" />
           <Button type="submit" disabled={inviteSubmitting || !inviteToken.trim()}>{inviteSubmitting ? "Applying…" : "Accept"}</Button>
         </form>
         {inviteStatus && <p role="status" className={cx("type-body mt-2 text-[13px]", inviteStatus.ok ? "text-status-green" : "text-status-red")}>{inviteStatus.text}</p>}

@@ -95,7 +95,7 @@ export function ResellModal({
   return (
     <Modal open={!!pass} onClose={onClose} title="List ticket for resale">
       <div className="flex flex-col gap-5">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="type-section">{event.title}</p>
             <p className="type-micro mt-1 text-ink-secondary">

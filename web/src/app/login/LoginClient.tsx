@@ -278,7 +278,7 @@ function RoleLoginForm({ role, nextPath }: { role: Role; nextPath: string | null
                     setError(null);
                   }}
                   placeholder="FCT Student Union"
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:text-[14px]"
                 />
               </label>
             )}
@@ -291,7 +291,7 @@ function RoleLoginForm({ role, nextPath }: { role: Role; nextPath: string | null
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Your name"
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:text-[14px]"
                 />
               </label>
             )}
@@ -312,7 +312,7 @@ function RoleLoginForm({ role, nextPath }: { role: Role; nextPath: string | null
                       ? "nimal@staff.kln.ac.lk"
                       : "you@stu.cmb.ac.lk"
                 }
-                className="h-11 rounded-control border border-subtle bg-canvas px-3 font-mono text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:text-[14px]"
+                className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 font-mono text-[16px] text-ink-primary focus:border-strong md:text-[14px]"
               />
             </label>
 
@@ -329,7 +329,7 @@ function RoleLoginForm({ role, nextPath }: { role: Role; nextPath: string | null
                     setError(null);
                   }}
                   placeholder={apiOnline ? "Paste 43-char invitation token" : "KLN-GATEA"}
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 font-mono text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 font-mono text-[16px] text-ink-primary focus:border-strong md:text-[14px]"
                 />
               </label>
             )}
@@ -364,7 +364,7 @@ function RoleLoginForm({ role, nextPath }: { role: Role; nextPath: string | null
                 setError(null);
               }}
               placeholder="000000"
-              className="h-12 rounded-control border border-strong bg-canvas px-4 text-center font-mono text-[20px] tracking-[0.25em] text-ink-primary focus:outline-none"
+              className="h-12 min-w-0 rounded-control border border-strong bg-canvas px-4 text-center font-mono text-[20px] tracking-[0.25em] text-ink-primary"
             />
             {error && (
               <p role="alert" className="type-body rounded-control border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] p-3 text-[13px] text-[var(--badge-red-ink)]">

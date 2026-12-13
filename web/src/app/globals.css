@@ -12,17 +12,19 @@
 
   /* Structural borders */
   --color-subtle: #dcdfe6;
+  --color-field: #7a808c;
+  --color-scrim: rgb(20 20 19 / 42%);
   --color-strong: #141413;
   --color-tearline: #b4bac7;
 
-  /* Text hierarchy (all >= 5.5:1 against canvas and surface) */
+  /* Text hierarchy */
   --color-ink-primary: #141413;
   --color-ink-secondary: #43464d;
   --color-ink-muted: #5a5f6a;
   --color-ink-on-bright: #ffffff;
 
   /* Stamp & interactive accents */
-  --color-accent-orange: #d63a1e;
+  --color-accent-orange: #cd361b;
   --color-accent-orange-hover: #b52d14;
   --color-accent-amber: #8a4f00;
   --color-accent-blue: #1d4ed8;
@@ -31,6 +33,7 @@
   --color-status-green: #146c43;
   --color-status-red: #b91c1c;
   --color-qr-paper: #ffffff;
+  --color-qr-ink: #141413;
 
   /* Sharp print radii */
   --radius-none: 0px;
@@ -123,40 +126,42 @@
 
 html {
   background: var(--color-canvas);
+  color: var(--color-ink-primary);
   color-scheme: light;
 }
 
 html[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Deep aquarium cobalt surfaces */
-  --color-canvas: #060d24;
-  --color-surface: #0b173d;
-  --color-elevated: #122459;
+  /* Charcoal surfaces */
+  --color-canvas: #09090b;
+  --color-surface: #141416;
+  --color-elevated: #202023;
 
-  /* Luminous cobalt tank borders */
-  --color-subtle: #1e377a;
-  --color-strong: #4d7cfe;
-  --color-tearline: #2d4fa3;
+  /* Structural borders */
+  --color-subtle: #343438;
+  --color-field: #75757d;
+  --color-scrim: rgb(0 0 0 / 70%);
+  --color-strong: #828288;
+  --color-tearline: #515157;
 
-  /* Tungsten-lit warm white & ice-cobalt text hierarchy (all >= 6.5:1 even on elevated) */
-  --color-ink-primary: #fff6e8;
-  --color-ink-secondary: #bdd0ff;
-  --color-ink-muted: #91aef2;
-  --color-ink-on-bright: #060d24;
+  /* Text hierarchy */
+  --color-ink-primary: #f5f4f1;
+  --color-ink-secondary: #cbcbce;
+  --color-ink-muted: #a5a5ac;
+  --color-ink-on-bright: var(--color-canvas);
 
-  /* Goldfish vermilion-orange, golden tungsten & electric tank blue */
+  /* Stamp & interactive accents */
   --color-accent-orange: #ff6b24;
   --color-accent-orange-hover: #ff853d;
   --color-accent-amber: #ffb534;
-  --color-accent-blue: #5ca0ff;
+  --color-accent-blue: #9dbff3;
 
-  /* Semantic & QR (qr-paper stays pure #ffffff in all themes) */
+  /* The scanner needs the same QR ink and paper in both themes. */
   --color-status-green: #2ce08b;
-  --color-status-red: #ff6b6b;
-  --color-qr-paper: #ffffff;
+  --color-status-red: #ff7777;
 
-  /* Opaque dark cobalt-stamped badges (>= 7:1 contrast) */
+  /* Status badges */
   --badge-amber-bg: #2b1d07;
   --badge-amber-border: #946210;
   --badge-amber-ink: #ffc966;
@@ -166,12 +171,12 @@ html[data-theme="dark"] {
   --badge-red-bg: #2e0d16;
   --badge-red-border: #9e2a3b;
   --badge-red-ink: #ff9ea8;
-  --badge-blue-bg: #0f255e;
-  --badge-blue-border: #3b6cf5;
-  --badge-blue-ink: #b8d0ff;
-  --badge-neutral-bg: #122459;
-  --badge-neutral-border: #284694;
-  --badge-neutral-ink: #e4ecff;
+  --badge-blue-bg: #18212e;
+  --badge-blue-border: #415671;
+  --badge-blue-ink: #bfd6f5;
+  --badge-neutral-bg: var(--color-elevated);
+  --badge-neutral-border: var(--color-subtle);
+  --badge-neutral-ink: var(--color-ink-primary);
 }
 
 body {
@@ -191,6 +196,27 @@ body {
   outline-offset: 2px;
 }
 
+/* Native controls follow the same ink and surface as the surrounding form. */
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-ink-muted);
+  opacity: 1;
+}
+
+input:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+  color: var(--color-ink-muted);
+  background-color: var(--color-elevated);
+  opacity: 1;
+}
+
+input:autofill {
+  -webkit-text-fill-color: var(--color-ink-primary);
+  box-shadow: inset 0 0 0 1000px var(--color-elevated);
+  caret-color: var(--color-ink-primary);
+}
+
 /* Hide scrollbar for horizontal filter strip */
 .no-scrollbar {
   scrollbar-width: none;
@@ -204,7 +230,7 @@ input[type="range"].pk-range {
   -webkit-appearance: none;
   appearance: none;
   height: 4px;
-  background: var(--color-subtle);
+  background: var(--color-field);
   border-radius: 0;
 }
 input[type="range"].pk-range::-webkit-slider-thumb {

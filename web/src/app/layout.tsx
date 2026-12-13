@@ -5,6 +5,7 @@ import { BottomBar, TopNav } from "@/components/Nav";
 import { Footer } from "@/components/Footer";
 import { WalletModal } from "@/components/WalletModal";
 import { VerifyDrawer } from "@/components/VerifyDrawer";
+import { themeScript } from "@/lib/theme";
 import "./globals.css";
 
 const bricolage = Bricolage_Grotesque({
@@ -28,7 +29,6 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#F6F7F9",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -43,11 +43,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${bricolage.variable} ${schibsted.variable} ${azeret.variable} h-full`}
     >
       <body className="flex min-h-full flex-col pb-[calc(60px+env(safe-area-inset-bottom))] pt-14 md:pb-0">
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){try{var p=new URLSearchParams(location.search).get("theme");var s=JSON.parse(localStorage.getItem("portkey:v3")||"{}");var t=(p==="dark"||p==="light")?p:(s.theme==="dark"?"dark":"light");document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme="light";}})();`,
-          }}
-        />
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         <StoreProvider>
           <TopNav />
           <main className="flex flex-1 flex-col">{children}</main>

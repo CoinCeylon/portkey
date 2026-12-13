@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, Copy, ExternalLink, LoaderCircle, Plus, ScanLine, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
-import { Badge, Button, EmptyState, MicroLabel, Price, RulesStrip, SelectMenu } from "@/components/ui";
+import { EventForm } from "@/components/EventForm";
+import { Badge, Button, Modal, EmptyState, MicroLabel, Price, RulesStrip, SelectMenu } from "@/components/ui";
 import {
+  ApiClientError,
   getCardanoRegistryApi,
   getEventChainRegistrationApi,
   registerCardanoEventApi,
@@ -18,6 +20,7 @@ import { useStore } from "@/lib/store";
 import { organizerAddress } from "@/lib/cardano/wallet";
 
 export function ManageEventClient() {
+  const router = useRouter();
   const { id } = useParams<{ id: string }>();
   const {
     hydrated,
@@ -31,7 +34,12 @@ export function ManageEventClient() {
     addEventStaff,
     removeEventStaff,
     revokeInvitation,
-    updateEventVisibility,
+    backendAccountId,
+    eventsLoading,
+    eventsError,
+    refreshEvent,
+    updateEvent,
+    deleteDraft,
   } = useStore();
 
   const [staffName, setStaffName] = useState("");
@@ -47,15 +55,25 @@ export function ManageEventClient() {
   const [chainBusy, setChainBusy] = useState(false);
   const [chainError, setChainError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!hydrated || session?.role !== "host" || !id) return;
-    void refreshEventManagement(id);
-    if (!apiOnline) return;
-    void getEventChainRegistrationApi(id).then(setMidnightReg);
-    void getCardanoRegistryApi(id).then(setCardanoReg);
-  }, [hydrated, session?.role, id, apiOnline, refreshEventManagement]);
+  const [editing, setEditing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [action, setAction] = useState<"visibility" | "delete" | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [lockUncertain, setLockUncertain] = useState(false);
+  const event = getEvent(id);
+  const ownerOnline = !!event?.fromApi && apiOnline && session?.role === "host" && backendAccountId === event.creatorId;
 
-  if (!hydrated) {
+  useEffect(() => {
+    if (!ownerOnline) return;
+    let active = true;
+    void refreshEventManagement(id);
+    void getEventChainRegistrationApi(id).then((state) => { if (active) setMidnightReg(state); });
+    void getCardanoRegistryApi(id).then((state) => { if (active) setCardanoReg(state); });
+    return () => { active = false; };
+  }, [id, ownerOnline, refreshEventManagement]);
+
+  if (!hydrated || eventsLoading || (!event && action === "delete")) {
     return (
       <div className="mx-auto w-full max-w-[1168px] px-4 py-10 md:px-6">
         <div className="h-10 w-64 rounded-control bg-surface" />
@@ -63,14 +81,12 @@ export function ManageEventClient() {
     );
   }
 
-  const event = getEvent(id);
-
   if (!event) {
     return (
       <div className="mx-auto w-full max-w-[1168px] px-4 py-12 md:px-6">
         <EmptyState
-          title="Event not found"
-          body="This event doesn't exist or was removed."
+          title={eventsError ? "Event unavailable" : "Event not found"}
+          body={eventsError ?? "This event doesn't exist or was removed."}
           action={
             <Link href="/host" className="type-button text-accent-blue hover:underline">
               Back to Manage
@@ -138,6 +154,67 @@ export function ManageEventClient() {
 
   const totalSold = event.tiers.reduce((s, t) => s + t.sold, 0);
   const registryStatus = cardanoReg?.eventId === event.id ? cardanoReg.state : "unavailable";
+  const frozen = event.settingsFrozen === true ||
+    (midnightReg?.eventId === id && midnightReg.state !== "unregistered" && midnightReg.state !== "unavailable") ||
+    (registryStatus !== "unregistered" && registryStatus !== "unavailable");
+  const canEdit = ownerOnline && !lockUncertain && event.settingsFrozen === false && !frozen;
+  const canDelete = canEdit && event.visibility === "draft";
+  const busy = !!action || chainBusy;
+
+  const refreshLock = async () => {
+    try {
+      await refreshEvent(id);
+      setLockUncertain(false);
+    } catch {
+      setLockUncertain(true);
+    }
+  };
+
+  const closeEditor = (message: string | null) => {
+    setEditing(false);
+    setNotice(message);
+    window.scrollTo(0, 0);
+  };
+
+  const handleFrozen = (message: string) => {
+    closeEditor(null);
+    setConfirmDelete(false);
+    setActionError(message);
+    setLockUncertain(true);
+    void refreshLock();
+  };
+
+  const manage = async (operation: "visibility" | "delete") => {
+    if (busy || !ownerOnline || (operation === "delete" && !canDelete)) return;
+    setAction(operation);
+    setNotice(null);
+    setActionError(null);
+    try {
+      if (operation === "delete") {
+        await deleteDraft(id);
+        router.replace("/host");
+        return;
+      }
+      const visibility = event.visibility === "listed" ? "draft" : "listed";
+      await updateEvent(id, { visibility });
+      setNotice(visibility === "listed" ? "Event published." : "Event moved to drafts.");
+    } catch (error) {
+      if (error instanceof ApiClientError && error.code === "EVENT_SETTINGS_FROZEN") {
+        handleFrozen(error.message);
+      } else {
+        setActionError(error instanceof Error ? error.message : "Could not update this event.");
+      }
+    }
+    setAction(null);
+  };
+
+  if (editing && canEdit) {
+    return (
+      <EventForm key={id} event={event} onCancel={() => closeEditor(null)}
+        onSaved={() => closeEditor("Event saved.")} onFrozen={handleFrozen} />
+    );
+  }
+
   const registryLabel = {
     confirmed: "Preprod active",
     submitted: "Awaiting Preprod confirmation",
@@ -188,13 +265,13 @@ export function ManageEventClient() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 pt-6 md:px-6 md:pt-8">
+    <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 pt-6 [overflow-wrap:anywhere] md:px-6 md:pt-8">
       <Link href="/host" className="type-button inline-flex min-h-10 items-center gap-2 text-ink-secondary hover:text-ink-primary">
         <ArrowLeft size={16} /> Manage
       </Link>
 
       {/* Event header */}
-      <div className="mt-4 flex flex-col gap-4 border-b border-subtle pb-6 md:flex-row md:items-end md:justify-between">
+      <div className="mt-4 flex flex-col gap-4 border-b border-subtle pb-6 xl:flex-row xl:items-end xl:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <p className="type-mono-micro uppercase text-ink-secondary">{event.dateLabel}</p>
@@ -205,12 +282,23 @@ export function ManageEventClient() {
           <h1 className="type-display mt-1.5">{event.title}</h1>
           <p className="type-body mt-1 text-ink-secondary">{event.venue}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            onClick={() => void updateEventVisibility(event.id, event.visibility === "listed" ? "draft" : "listed")}
-          >
-            {event.visibility === "listed" ? "Move to draft" : "Publish listing"}
+        <div className="flex flex-wrap gap-2 xl:justify-end">
+          <Button variant="outline" disabled={!canEdit || busy} onClick={() => {
+            setActionError(null);
+            setNotice(null);
+            setEditing(true);
+          }}>Edit Event</Button>
+          {canDelete && (
+            <Button variant="outline" disabled={busy} onClick={() => {
+              setNotice(null);
+              setActionError(null);
+              setConfirmDelete(true);
+            }}>
+              <Trash2 size={14} /> Delete Draft
+            </Button>
+          )}
+          <Button variant="outline" disabled={!ownerOnline || busy} onClick={() => void manage("visibility")}>
+            {action === "visibility" ? "Saving…" : event.visibility === "listed" ? "Move to draft" : "Publish listing"}
           </Button>
           <Link
             href={`/events/${event.id}`}
@@ -226,6 +314,34 @@ export function ManageEventClient() {
           </Link>
         </div>
       </div>
+
+      {frozen ? (
+        <p className="type-body mt-4 text-ink-secondary">
+          A registration request has locked event and ticket settings. Moving to draft only changes visibility.
+        </p>
+      ) : !canEdit && (
+        <p className="type-body mt-4 text-ink-secondary">Editing requires a verified owner session and current registration status. Reload to retry.</p>
+      )}
+      {notice && <p role="status" className="type-body mt-4 text-status-green">{notice}</p>}
+      {!confirmDelete && actionError && <p role="alert" className="type-body mt-4 text-status-red">{actionError}</p>}
+      <Modal open={confirmDelete} title="Delete draft?" onClose={() => {
+        if (!action) { setConfirmDelete(false); setActionError(null); }
+      }}>
+        <p className="type-body text-ink-secondary">
+          Permanently delete <strong className="text-ink-primary">{event.title}</strong> and its ticket tiers?
+          This cannot be undone.
+        </p>
+        {actionError && <p role="alert" className="type-body mt-3 text-status-red">{actionError}</p>}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => {
+            setConfirmDelete(false);
+            setActionError(null);
+          }}>Cancel</Button>
+          <Button disabled={busy || !canDelete} onClick={() => void manage("delete")}>
+            {action === "delete" ? "Deleting…" : "Delete permanently"}
+          </Button>
+        </div>
+      </Modal>
 
       {/* Horizontal typographic ledger strip */}
       <section aria-label="Event ledger totals" className="mt-6 grid grid-cols-2 border-y border-strong bg-surface sm:grid-cols-4">
@@ -387,7 +503,7 @@ export function ManageEventClient() {
                     setFormError(null);
                   }}
                   placeholder="Sahan Silva"
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                 />
               </label>
               <label className="flex flex-col gap-1.5">
@@ -400,7 +516,7 @@ export function ManageEventClient() {
                     setFormError(null);
                   }}
                   placeholder="sahan@kln.ac.lk"
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 font-mono text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 font-mono text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                 />
               </label>
             </div>
@@ -484,7 +600,7 @@ export function ManageEventClient() {
 
           {apiOnline && event.fromApi && (
             <div className="flex flex-col gap-3 border-t border-subtle pt-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <MicroLabel className="text-ink-muted">On-chain registration</MicroLabel>
                 <Badge tone={registryStatus === "confirmed" ? "green" : "neutral"}>
                   {registryLabel}
@@ -516,7 +632,7 @@ export function ManageEventClient() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={chainBusy}
+                  disabled={busy || !ownerOnline}
                   onClick={async () => {
                     setChainBusy(true);
                     setChainError(null);
@@ -536,6 +652,7 @@ export function ManageEventClient() {
                     } catch (err) {
                       setChainError(err instanceof Error ? err.message : "On-chain registration failed.");
                     } finally {
+                      await refreshLock();
                       setChainBusy(false);
                     }
                   }}
@@ -545,12 +662,13 @@ export function ManageEventClient() {
                 </Button>
               )}
               {registryStatus !== "confirmed" && registryStatus !== "unregistered" && (
-                <Button type="button" variant="outline" disabled={chainBusy} onClick={async () => {
+                <Button type="button" variant="outline" disabled={busy || !ownerOnline} onClick={async () => {
                   setChainBusy(true);
                   setChainError(null);
                   const [mid, registry] = await Promise.all([getEventChainRegistrationApi(event.id), getCardanoRegistryApi(event.id)]);
                   setMidnightReg(mid);
                   setCardanoReg(registry);
+                  await refreshLock();
                   setChainBusy(false);
                 }}>Refresh chain status</Button>
               )}

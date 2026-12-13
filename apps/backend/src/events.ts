@@ -39,6 +39,8 @@ const editTier = z.strictObject({ ...tierFields, id: uuid.optional() });
 const eventFields = {
   title: text(120),
   description: text(5_000),
+  poster: z.enum(['/posters/kelaniya.jpg', '/posters/colombo.jpg', '/posters/mora.jpg', '/posters/rooftop.jpg']).optional(),
+  doorsNote: z.string().trim().max(300).optional(),
   venue: text(200),
   city: text(100),
   category: z.enum(['Campus', 'Concerts']),
@@ -77,6 +79,7 @@ type EventRow = {
   id: string; owner_id: string; title: string; description: string; venue: string; city: string;
   category: 'Campus' | 'Concerts'; starts_at: string; ends_at: string; time_zone: string;
   visibility: z.infer<typeof visibility>; chain_status: 'unregistered';
+  poster: string | null; doors_note: string;
   resale_cap_bps: number; royalty_bps: number;
 };
 type TierRow = { id: string; name: string; price_lovelace: number; supply: number; student_only: number };
@@ -93,10 +96,14 @@ export function createEvents(db: DatabaseSync, now: () => number) {
     SELECT 1 FROM event_cardano_registry_attempts WHERE event_id = ?
     UNION ALL SELECT 1 FROM event_cardano_registries WHERE event_id = ? LIMIT 1
   `);
+  const settingsFrozen = (id: string) => Boolean(registration.get(id) || cardanoRegistration.get(id, id));
   const serialize = (row: EventRow) => ({
     id: row.id,
     title: row.title,
     description: row.description,
+    poster: row.poster ?? (row.category === 'Concerts' ? '/posters/colombo.jpg' : '/posters/kelaniya.jpg'),
+    doorsNote: row.doors_note,
+    settingsFrozen: settingsFrozen(row.id),
     venue: row.venue,
     city: row.city,
     category: row.category,
@@ -164,19 +171,20 @@ export function createEvents(db: DatabaseSync, now: () => number) {
         const time = now();
         db.prepare(`
           INSERT INTO events (id, owner_id, title, description, venue, city, category, starts_at, ends_at,
-            time_zone, visibility, resale_cap_bps, royalty_bps, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            time_zone, visibility, resale_cap_bps, royalty_bps, poster, doors_note, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(id, userId, data.title, data.description, data.venue, data.city, data.category,
-          data.startsAt, data.endsAt, data.timeZone, data.visibility, data.resaleCapBps, data.royaltyBps, time, time);
+          data.startsAt, data.endsAt, data.timeZone, data.visibility, data.resaleCapBps, data.royaltyBps,
+          data.poster ?? null, data.doorsNote ?? '', time, time);
         saveTiers(id, data.tiers);
         return serialize(requireEventOwner(db, id, userId));
       });
     },
     update(id: string, userId: string, patch: z.infer<typeof patchEventSchema>) {
       return transaction(db, () => {
-        const { chainStatus: _chain, studentClaimLimit: _limit, id: _id, ...previous } = serialize(requireEventOwner(db, id, userId));
+        const { chainStatus: _chain, studentClaimLimit: _limit, id: _id, settingsFrozen: frozen, ...previous } =
+          serialize(requireEventOwner(db, id, userId));
         const data = parse(eventValues, { ...previous, ...patch });
-        const frozen = Boolean(registration.get(id) || cardanoRegistration.get(id, id));
         if (frozen && (eventSettingKeys.some((key) => data[key] !== previous[key]) ||
             data.tiers.length !== previous.tiers.length || data.tiers.some((tier, index) => {
               const saved = previous.tiers[index];
@@ -194,16 +202,16 @@ export function createEvents(db: DatabaseSync, now: () => number) {
         }
         db.prepare(`
           UPDATE events SET title=?, description=?, venue=?, city=?, category=?, starts_at=?, ends_at=?,
-            time_zone=?, visibility=?, resale_cap_bps=?, royalty_bps=?, updated_at=? WHERE id=? AND owner_id=?
+            time_zone=?, visibility=?, resale_cap_bps=?, royalty_bps=?, poster=?, doors_note=?, updated_at=? WHERE id=? AND owner_id=?
         `).run(data.title, data.description, data.venue, data.city, data.category, data.startsAt, data.endsAt,
-          data.timeZone, data.visibility, data.resaleCapBps, data.royaltyBps, now(), id, userId);
+          data.timeZone, data.visibility, data.resaleCapBps, data.royaltyBps, data.poster ?? null, data.doorsNote ?? '', now(), id, userId);
         return serialize(requireEventOwner(db, id, userId));
       });
     },
     deleteDraft(id: string, userId: string) {
       transaction(db, () => {
         const row = requireEventOwner(db, id, userId);
-        if (registration.get(id) || cardanoRegistration.get(id, id)) {
+        if (settingsFrozen(id)) {
           throw new ApiError(409, 'EVENT_SETTINGS_FROZEN', 'A registration request already exists');
         }
         if (row.visibility !== 'draft') throw new ApiError(409, 'EVENT_NOT_DRAFT', 'Return the event to draft first');

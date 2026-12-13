@@ -87,6 +87,12 @@ test('registration requires ownership, derives the source, freezes sale settings
     const readiness = await f.request<{ purchaseReady: boolean }>('GET',
       `${path}/tiers/${event.tiers[0].id}/purchase-readiness`, outsider);
     assert.equal(readiness.data.purchaseReady, false);
+    const draft = await f.request<{ settingsFrozen: boolean }>('PATCH', path, owner, { visibility: 'draft' });
+    assert.equal(draft.data.settingsFrozen, true);
+    for (const change of [{ doorsNote: 'New time' }, { poster: '/posters/mora.jpg' }]) {
+      assert.equal((await f.request('PATCH', path, owner, change)).data.error?.code, 'EVENT_SETTINGS_FROZEN');
+    }
+    assert.equal((await f.request('DELETE', path, owner)).data.error?.code, 'EVENT_SETTINGS_FROZEN');
   } finally { await f.close(); }
 });
 

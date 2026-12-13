@@ -15,13 +15,8 @@ import {
 } from "@/lib/data";
 import { formatLkr } from "@/lib/format";
 import { useStore } from "@/lib/store";
-
-type TierDraft = {
-  name: string;
-  priceAda: string;
-  supply: string;
-  studentOnly: boolean;
-};
+import { eventInstant, eventTime, tierDraft, tierFields, toUnits, type TierDraft } from "@/lib/event-form";
+import { ApiClientError } from "@/lib/api";
 
 const INITIAL_TIERS: TierDraft[] = [
   { name: "Student GA", priceAda: "7.5", supply: "150", studentOnly: true },
@@ -36,25 +31,37 @@ const STEPS = [
 
 type StepId = (typeof STEPS)[number]["id"];
 
-export function NewEventClient() {
+type EventFormProps = {
+  event?: EventItem;
+  onCancel?: () => void;
+  onSaved?: () => void;
+  onFrozen?: (message: string) => void;
+};
+
+export function EventForm({ event, onCancel, onSaved, onFrozen }: EventFormProps) {
   const router = useRouter();
-  const { hydrated, session, addEvent } = useStore();
+  const { hydrated, session, addEvent, updateEvent, eventsLoading } = useStore();
 
+  const timeZone = event?.timeZone ?? "Asia/Colombo";
   const [step, setStep] = useState<StepId>(1);
-  const [title, setTitle] = useState("");
-  const [dateLabel, setDateLabel] = useState("SAT 16 JAN · 19:30");
-  const [venue, setVenue] = useState("");
-  const [city, setCity] = useState("Colombo");
-  const [category, setCategory] = useState<Category>("Campus");
-  const [poster, setPoster] = useState<string>(POSTER_PRESETS[0].src);
-  const [doorsNote, setDoorsNote] = useState("Doors 18:30 · Live phone QR only (screenshots won't scan)");
-  const [description, setDescription] = useState("");
+  const [title, setTitle] = useState(event?.title ?? "");
+  const [start, setStart] = useState(() => eventTime(event?.startsAt, timeZone));
+  const [end, setEnd] = useState(() => eventTime(event?.endsAt, timeZone));
+  const startsAt = useMemo(() => eventInstant(start, timeZone, event?.startsAt), [start, timeZone, event?.startsAt]);
+  const endsAt = useMemo(() => eventInstant(end, timeZone, event?.endsAt), [end, timeZone, event?.endsAt]);
+  const dateLabel = start ? start.replace("T", " · ") : "";
+  const [venue, setVenue] = useState(event?.venue ?? "");
+  const [city, setCity] = useState(event?.city ?? "Colombo");
+  const [category, setCategory] = useState<Category>(event?.category ?? "Campus");
+  const [poster, setPoster] = useState<string>(event?.poster ?? POSTER_PRESETS[0].src);
+  const [doorsNote, setDoorsNote] = useState(event?.doorsNote ?? "");
+  const [description, setDescription] = useState(event?.description ?? "");
 
-  const [tiers, setTiers] = useState<TierDraft[]>(INITIAL_TIERS);
-  const [limit, setLimit] = useState("1");
-  const [capPct, setCapPct] = useState("105");
-  const [royaltyPct, setRoyaltyPct] = useState("5");
-  const [visibility, setVisibility] = useState<EventVisibility>("listed");
+  const [tiers, setTiers] = useState<TierDraft[]>(() => event?.tiers.map(tierDraft) ?? INITIAL_TIERS);
+  const [capPct, setCapPct] = useState(String(event?.rules.capPct ?? 105));
+  const [royaltyPct, setRoyaltyPct] = useState(String(event?.rules.royaltyPct ?? 5));
+  const [visibility, setVisibility] = useState<EventVisibility>(event?.visibility ?? "listed");
+  const [createdId, setCreatedId] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,12 +72,11 @@ export function NewEventClient() {
         const priceAda = Number(t.priceAda);
         const supply = Number(t.supply);
         return {
-          id: `${t.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "tier"}-${idx}`,
+          id: t.id ?? `new-${idx}`,
           name: t.name.trim() || `Tier ${idx + 1}`,
-          priceAda: Number.isFinite(priceAda) && priceAda > 0 ? priceAda : 0,
-          priceLkr: Math.max(100, Math.round((Number.isFinite(priceAda) && priceAda > 0 ? priceAda : 5) * LKR_PER_ADA)),
-          supply: Math.max(1, Math.round(Number.isFinite(supply) && supply > 0 ? supply : 50)),
-          sold: 0,
+          priceAda: t.priceAda,
+          priceLkr: Number.isFinite(priceAda) && priceAda > 0 ? priceAda * LKR_PER_ADA : 0,
+          supply: Number.isInteger(supply) && supply > 0 ? supply : 0,
           studentOnly: t.studentOnly,
         };
       }),
@@ -78,15 +84,15 @@ export function NewEventClient() {
   );
 
   const hasStudentTier = parsedTiers.some((t) => t.studentOnly);
-  const limitNum = Math.max(1, Math.min(10, Math.round(Number(limit) || 1)));
-  const capNum = Math.max(100, Math.min(150, Math.round(Number(capPct) || 105)));
-  const royaltyNum = Math.max(0, Math.min(20, Math.round(Number(royaltyPct) || 5)));
+  const limitNum = 1;
+  const capNum = Number(capPct);
+  const royaltyNum = Number(royaltyPct);
   const totalCapacity = parsedTiers.reduce((s, t) => s + t.supply, 0);
   const maxGrossLkr = parsedTiers.reduce((s, t) => s + t.supply * t.priceLkr, 0);
   const leadTier = parsedTiers[0];
   const leadResaleMaxLkr = leadTier ? Math.round((leadTier.priceLkr * capNum) / 100) : 0;
 
-  if (!hydrated) {
+  if (!hydrated || eventsLoading) {
     return (
       <div className="mx-auto w-full max-w-[1168px] px-4 py-10 md:px-6">
         <div className="h-10 w-56 rounded-control bg-surface" />
@@ -132,8 +138,12 @@ export function NewEventClient() {
   };
 
   const validateStep1 = () => {
-    if (!title.trim() || !dateLabel.trim() || !venue.trim()) {
-      setError("Enter an event title, date & time label, and venue before continuing.");
+    if (!title.trim() || !venue.trim() || !city.trim() || !description.trim()) {
+      setError("Enter the title, venue, city and description.");
+      return false;
+    }
+    if (!startsAt || !endsAt || Date.parse(startsAt) >= Date.parse(endsAt)) {
+      setError("Enter valid dates and times. The event must end after it starts.");
       return false;
     }
     setError(null);
@@ -141,22 +151,28 @@ export function NewEventClient() {
   };
 
   const validateStep2 = () => {
-    for (let i = 0; i < tiers.length; i += 1) {
-      const t = tiers[i];
-      if (!t.name.trim()) {
-        setError(`Enter a name for Tier ${i + 1}.`);
+    const names = new Set<string>();
+    for (const tier of tiers) {
+      const { name, priceLovelace, supply } = tierFields(tier);
+      const key = name.normalize("NFC").toLowerCase();
+      if (!name || names.has(key)) {
+        setError("Give each tier a unique name.");
         return false;
       }
-      const priceAda = Number(t.priceAda);
-      const supply = Number(t.supply);
-      if (!Number.isFinite(priceAda) || priceAda < 2) {
-        setError(`"${t.name.trim()}" must be at least 2 tADA to register on Cardano.`);
+      names.add(key);
+      if (!Number.isSafeInteger(priceLovelace) || priceLovelace < 2_000_000) {
+        setError(`"${name}" must cost at least 2 tADA with up to six decimal places.`);
         return false;
       }
-      if (!Number.isFinite(supply) || supply < 1) {
-        setError(`"${t.name.trim()}" supply must be at least 1 ticket.`);
+      if (!Number.isInteger(supply) || supply < 1 || supply > 1_000_000) {
+        setError(`"${name}" needs a whole number of tickets between 1 and 1,000,000.`);
         return false;
       }
+    }
+    if (!Number.isFinite(toUnits(capPct, 2)) || capNum < 100 || capNum > 150 ||
+        !Number.isFinite(toUnits(royaltyPct, 2)) || royaltyNum < 0 || royaltyNum > 20) {
+      setError("Enter a resale cap of 100–150% and a royalty of 0–20%, with up to two decimal places.");
+      return false;
     }
     setError(null);
     return true;
@@ -177,83 +193,60 @@ export function NewEventClient() {
     }
   };
 
-  const handlePublish = async () => {
-    if (!validateStep1() || !validateStep2()) return;
-
-    const cleanTitle = title.trim();
-    const cleanDate = dateLabel.trim().toUpperCase();
-    const cleanVenue = venue.trim();
-    const slug = cleanTitle
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
-
-    const startMs = Date.now() + 14 * 86_400_000;
-    const newEvent: EventItem = {
-      id: `${slug || "event"}-${Date.now().toString(36)}`,
-      title: cleanTitle,
-      shortTitle: cleanTitle.slice(0, 24),
-      dateLabel: cleanDate,
-      startsAt: new Date(startMs).toISOString(),
-      endsAt: new Date(startMs + 4 * 3_600_000).toISOString(),
-      venue: cleanVenue,
-      city: city.trim() || "Colombo",
-      category,
-      visibility,
-      poster,
-      doorsNote: doorsNote.trim() || undefined,
-      description:
-        description.trim() ||
-        "Campus and live room night published on Portkey. Student caps and resale rules are enforced automatically.",
-      creatorId: session.id,
-      creatorName: session.name,
-      creatorEmail: session.email,
-      staff: [],
-      tiers: parsedTiers.map((t) => ({
-        id: t.id,
-        name: t.name,
-        priceLkr: t.priceLkr,
-        supply: t.supply,
-        sold: t.sold,
-        studentOnly: t.studentOnly,
-      })),
-      rules: {
-        limit: limitNum,
-        limitUnit: hasStudentTier ? "student" : "person",
-        capPct: capNum,
-        royaltyPct: royaltyNum,
-      },
-      resale: [],
-      royaltiesLkr: 0,
-      checkedIn: 0,
+  const handleSave = async () => {
+    if (submitting || createdId || !validateStep1() || !validateStep2() || !startsAt || !endsAt) return;
+    const fields = {
+      title: title.trim(), description: description.trim(), venue: venue.trim(), city: city.trim(),
+      category, poster, doorsNote: doorsNote.trim(), timeZone,
+      startsAt, endsAt,
+      resaleCapBps: toUnits(capPct, 2), royaltyBps: toUnits(royaltyPct, 2),
+      tiers: tiers.map(tierFields),
     };
-
     setSubmitting(true);
-    setError(null);
     try {
-      const created = await addEvent(newEvent);
-      router.push(`/host/events/${created.id}`);
+      if (event) {
+        await updateEvent(event.id, fields);
+        onSaved?.();
+      } else {
+        const { id, publishError } = await addEvent(fields, visibility);
+        setCreatedId(id);
+        if (publishError) {
+          setError(`Event saved. Listing could not be confirmed. ${publishError}`);
+        } else if (onSaved) {
+          onSaved();
+        } else {
+          router.push(`/host/events/${id}`);
+        }
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save event.");
+      if (err instanceof ApiClientError && err.code === "EVENT_SETTINGS_FROZEN" && onFrozen) {
+        onFrozen(err.message);
+      } else {
+        setError(err instanceof Error ? err.message : "Could not save event.");
+      }
+    } finally {
       setSubmitting(false);
     }
   };
 
+  const cancel = () => onCancel ? onCancel() : router.push("/host");
+
   return (
-    <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 pt-6 md:px-6 md:pt-8">
-      <Link href="/host" className="type-button inline-flex min-h-10 items-center gap-2 text-ink-secondary hover:text-ink-primary">
-        <ArrowLeft size={16} /> Manage
-      </Link>
+    <div className="mx-auto w-full max-w-[1168px] px-4 pb-16 pt-6 [overflow-wrap:anywhere] md:px-6 md:pt-8">
+      <button type="button" disabled={submitting} onClick={cancel}
+        className="type-button inline-flex min-h-10 items-center gap-2 text-ink-secondary hover:text-ink-primary">
+        <ArrowLeft size={16} /> {event ? "Cancel" : "Manage"}
+      </button>
 
       <div className="mt-3">
-        <h1 className="type-display">New Event</h1>
+        <h1 className="type-display">{event ? "Edit Event" : "New Event"}</h1>
         <p className="type-body mt-1 text-ink-secondary">
           Configure event details, ticket tiers, and resale protection in three steps.
         </p>
       </div>
 
       {/* Ruled 3-Step Sequence Strip */}
-      <nav aria-label="New event steps" className="mt-6 grid grid-cols-3 divide-x divide-subtle border-y border-strong bg-surface">
+      <nav aria-label="Event steps" className="mt-6 grid grid-cols-3 divide-x divide-subtle border-y border-strong bg-surface">
         {STEPS.map((s) => {
           const active = step === s.id;
           const completed = step > s.id;
@@ -261,6 +254,7 @@ export function NewEventClient() {
             <button
               key={s.id}
               type="button"
+              disabled={submitting || !!createdId}
               onClick={() => goToStep(s.id)}
               aria-current={active ? "step" : undefined}
               className={cx(
@@ -281,7 +275,7 @@ export function NewEventClient() {
                 {completed ? <Check size={11} /> : s.code}
               </span>
               <span className={cx("type-button mt-1 text-[12px] sm:mt-0 sm:text-[13px]", active && "text-ink-primary")}>
-                {s.label}
+                {event && s.id === 3 ? "Review & Save" : s.label}
               </span>
             </button>
           );
@@ -289,8 +283,8 @@ export function NewEventClient() {
       </nav>
 
       {/* Main 2-column guided workflow */}
-      <div className="mt-8 grid gap-8 lg:grid-cols-12">
-        <section className="flex flex-col gap-6 rounded-control border border-subtle bg-surface p-5 sm:p-6 lg:col-span-7">
+      <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
+        <section className="flex min-w-0 flex-col gap-6 rounded-control border border-subtle bg-surface p-5 sm:p-6 lg:col-span-7">
           {step === 1 && (
             <>
               <div>
@@ -304,37 +298,36 @@ export function NewEventClient() {
                 <span className="type-body font-medium text-ink-primary">Event title</span>
                 <input
                   type="text"
-                  value={title}
+                  maxLength={120} value={title}
                   onChange={(e) => {
                     setTitle(e.target.value);
                     setError(null);
                   }}
                   placeholder="Peradeniya Open Air '27"
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                 />
               </label>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <label className="flex flex-col gap-1.5">
-                  <span className="type-body font-medium text-ink-primary">Date &amp; time label</span>
-                  <input
-                    type="text"
-                    value={dateLabel}
-                    onChange={(e) => {
-                      setDateLabel(e.target.value);
-                      setError(null);
-                    }}
-                    placeholder="SAT 16 JAN · 19:30"
-                    className="type-data h-11 rounded-control border border-subtle bg-canvas px-3 uppercase text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10"
-                  />
-                </label>
+              <fieldset className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+                <legend className="type-micro mb-2 text-ink-muted">Event time · {timeZone}</legend>
+                {([["Starts", start, setStart], ["Ends", end, setEnd]] as const).map(([label, value, change]) => (
+                  <label key={label} className="flex min-w-0 flex-col gap-1.5">
+                    <span className="type-body font-medium text-ink-primary">{label}</span>
+                    <input type="datetime-local" value={value} onChange={(e) => change(e.target.value)}
+                      className="type-data h-11 w-full min-w-0 rounded-control border border-field bg-canvas px-2 text-ink-primary focus:border-strong md:h-10" />
+                  </label>
+                ))}
+              </fieldset>
+
+              <div>
                 <div className="flex flex-col gap-1.5">
                   <span className="type-body font-medium text-ink-primary">Category</span>
-                  <div className="grid h-11 grid-cols-2 rounded-control border border-subtle bg-canvas p-1 md:h-10">
+                  <div className="grid h-11 grid-cols-2 rounded-control border border-field bg-canvas p-1 md:h-10">
                     {(["Campus", "Concerts"] as const).map((c) => (
                       <button
                         key={c}
                         type="button"
+                        aria-pressed={category === c}
                         onClick={() => setCategory(c)}
                         className={cx(
                           "type-button rounded-badge transition-colors",
@@ -355,23 +348,23 @@ export function NewEventClient() {
                   <span className="type-body font-medium text-ink-primary">Venue</span>
                   <input
                     type="text"
-                    value={venue}
+                    maxLength={200} value={venue}
                     onChange={(e) => {
                       setVenue(e.target.value);
                       setError(null);
                     }}
                     placeholder="Sarachchandra Open Air Theatre, Peradeniya"
-                    className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                    className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                   />
                 </label>
                 <label className="flex flex-col gap-1.5">
                   <span className="type-body font-medium text-ink-primary">City</span>
                   <input
                     type="text"
-                    value={city}
+                    maxLength={100} value={city}
                     onChange={(e) => setCity(e.target.value)}
                     placeholder="Colombo"
-                    className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                    className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                   />
                 </label>
               </div>
@@ -385,6 +378,7 @@ export function NewEventClient() {
                       <button
                         key={p.id}
                         type="button"
+                        aria-pressed={selected}
                         onClick={() => setPoster(p.src)}
                         className={cx(
                           "flex flex-col overflow-hidden rounded-control border text-left transition-colors",
@@ -407,20 +401,20 @@ export function NewEventClient() {
                 <span className="type-body font-medium text-ink-primary">Doors &amp; gate note (optional)</span>
                 <input
                   type="text"
-                  value={doorsNote}
+                  maxLength={300} value={doorsNote}
                   onChange={(e) => setDoorsNote(e.target.value)}
-                  className="h-11 rounded-control border border-subtle bg-canvas px-3 text-[16px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none md:h-10 md:text-[14px]"
+                  className="h-11 min-w-0 rounded-control border border-field bg-canvas px-3 text-[16px] text-ink-primary focus:border-strong md:h-10 md:text-[14px]"
                 />
               </label>
 
               <label className="flex flex-col gap-1.5">
-                <span className="type-body font-medium text-ink-primary">Description (optional)</span>
+                <span className="type-body font-medium text-ink-primary">Description</span>
                 <textarea
                   rows={3}
-                  value={description}
+                  maxLength={5000} value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Four campus bands, one headliner, and acoustic sessions on the main lawn."
-                  className="type-body rounded-control border border-subtle bg-canvas p-3 text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none"
+                  className="type-body min-w-0 rounded-control border border-field bg-canvas p-3 text-ink-primary focus:border-strong"
                 />
               </label>
 
@@ -431,12 +425,7 @@ export function NewEventClient() {
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-subtle pt-4">
-                <Link
-                  href="/host"
-                  className="type-button inline-flex h-11 items-center justify-center whitespace-nowrap rounded-control border border-strong px-4 text-center text-ink-primary hover:bg-elevated md:h-10"
-                >
-                  Cancel
-                </Link>
+                <Button variant="outline" onClick={cancel}>Cancel</Button>
                 <Button onClick={() => validateStep1() && setStep(2)}>
                   Continue to Tiers &amp; Rules <ArrowRight size={15} />
                 </Button>
@@ -455,8 +444,9 @@ export function NewEventClient() {
                 </div>
                 <button
                   type="button"
+                  disabled={tiers.length >= 20}
                   onClick={addTier}
-                  className="type-button inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control border border-strong px-3 py-1.5 text-ink-primary hover:bg-elevated"
+                  className="type-button disabled:cursor-not-allowed disabled:border-subtle disabled:text-ink-muted inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control border border-strong px-3 py-1.5 text-ink-primary hover:bg-elevated"
                 >
                   <Plus size={14} /> Add tier
                 </button>
@@ -467,15 +457,15 @@ export function NewEventClient() {
                   const adaVal = Number(t.priceAda);
                   const previewLkr = Number.isFinite(adaVal) ? adaVal * LKR_PER_ADA : 0;
                   return (
-                    <div key={idx} className="flex flex-col gap-3 rounded-control border border-subtle bg-canvas p-4">
+                    <div key={t.id ?? idx} className="flex flex-col gap-3 rounded-control border border-subtle bg-canvas p-4">
                       <div className="flex items-center justify-between gap-2">
                         <input
                           type="text"
                           aria-label={`Tier ${idx + 1} name`}
-                          value={t.name}
+                          maxLength={80} value={t.name}
                           onChange={(e) => updateTier(idx, { name: e.target.value })}
                           placeholder="Student GA"
-                          className="h-10 flex-1 rounded-control border border-subtle bg-surface px-3 text-[14px] text-ink-primary focus:border-strong focus:outline-none"
+                          className="h-10 min-w-0 flex-1 rounded-control border border-field bg-surface px-3 text-[14px] text-ink-primary focus:border-strong"
                         />
                         {tiers.length > 1 && (
                           <button
@@ -494,11 +484,11 @@ export function NewEventClient() {
                           <span className="type-micro text-ink-muted">Price (tADA)</span>
                           <input
                             type="number"
-                            step="0.5"
+                            step="0.000001"
                             min="2"
                             value={t.priceAda}
                             onChange={(e) => updateTier(idx, { priceAda: e.target.value })}
-                            className="type-data h-10 rounded-control border border-subtle bg-surface px-3 text-ink-primary focus:border-strong focus:outline-none"
+                            className="type-data h-10 w-full min-w-0 rounded-control border border-field bg-surface px-3 text-ink-primary focus:border-strong"
                           />
                           <span className="type-micro normal-case tracking-normal text-ink-secondary">
                             ≈ {formatLkr(previewLkr)}
@@ -509,9 +499,9 @@ export function NewEventClient() {
                           <input
                             type="number"
                             min="1"
-                            value={t.supply}
+                            max="1000000" value={t.supply}
                             onChange={(e) => updateTier(idx, { supply: e.target.value })}
-                            className="type-data h-10 rounded-control border border-subtle bg-surface px-3 text-ink-primary focus:border-strong focus:outline-none"
+                            className="type-data h-10 w-full min-w-0 rounded-control border border-field bg-surface px-3 text-ink-primary focus:border-strong"
                           />
                         </label>
                       </div>
@@ -534,16 +524,12 @@ export function NewEventClient() {
                 <h3 className="type-section text-[15px]">Purchase &amp; resale rules</h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <label className="flex flex-col gap-1">
-                    <span className="type-micro text-ink-muted">
-                      {hasStudentTier ? "Limit / student" : "Limit / person"}
-                    </span>
+                    <span className="type-micro text-ink-muted">Student claim limit (fixed)</span>
                     <input
                       type="number"
-                      min="1"
-                      max="10"
-                      value={limit}
-                      onChange={(e) => setLimit(e.target.value)}
-                      className="type-data h-10 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none"
+                      readOnly
+                      value={limitNum}
+                      className="type-data h-10 w-full min-w-0 rounded-control border border-subtle bg-elevated px-3 text-ink-secondary"
                     />
                   </label>
                   <label className="flex flex-col gap-1">
@@ -552,9 +538,9 @@ export function NewEventClient() {
                       type="number"
                       min="100"
                       max="150"
-                      value={capPct}
+                      step="0.01" value={capPct}
                       onChange={(e) => setCapPct(e.target.value)}
-                      className="type-data h-10 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none"
+                      className="type-data h-10 w-full min-w-0 rounded-control border border-field bg-canvas px-3 text-ink-primary focus:border-strong"
                     />
                     {leadTier && (
                       <span className="type-micro normal-case tracking-normal text-ink-secondary">
@@ -568,9 +554,9 @@ export function NewEventClient() {
                       type="number"
                       min="0"
                       max="20"
-                      value={royaltyPct}
+                      step="0.01" value={royaltyPct}
                       onChange={(e) => setRoyaltyPct(e.target.value)}
-                      className="type-data h-10 rounded-control border border-subtle bg-canvas px-3 text-ink-primary focus:border-strong focus:outline-none"
+                      className="type-data h-10 w-full min-w-0 rounded-control border border-field bg-canvas px-3 text-ink-primary focus:border-strong"
                     />
                   </label>
                 </div>
@@ -596,16 +582,16 @@ export function NewEventClient() {
           {step === 3 && (
             <>
               <div>
-                <h2 className="type-card-title">Review &amp; Publish</h2>
+                <h2 className="type-card-title">{event ? "Review & Save" : "Review & Publish"}</h2>
                 <p className="type-body mt-1 text-ink-secondary">
-                  Confirm event details, tier capacity, and listing visibility before saving to Manage.
+                  Confirm event details, ticket capacity and sale terms before saving.
                 </p>
               </div>
 
               <div className="rounded-control border border-subtle bg-canvas p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-subtle pb-3">
                   <div>
-                    <p className="type-mono-micro uppercase text-ink-secondary">{dateLabel.trim().toUpperCase()}</p>
+                    <p className="type-mono-micro uppercase text-ink-secondary">{dateLabel} – {end.replace("T", " · ")} ({timeZone})</p>
                     <p className="type-card-title mt-1">{title.trim()}</p>
                     <p className="type-body mt-0.5 text-[13px] text-ink-secondary">
                       {venue.trim()} · {city.trim() || "Colombo"}
@@ -618,13 +604,16 @@ export function NewEventClient() {
                   {parsedTiers.map((t) => (
                     <li key={t.id} className="flex items-center justify-between gap-3 py-3">
                       <div>
-                        <p className="type-section flex items-center gap-2 text-[14px]">
+                        <p className="type-section flex flex-wrap items-center gap-2 text-[14px]">
                           {t.name}
                           {t.studentOnly && <Badge tone="amber">Student</Badge>}
                         </p>
                         <p className="type-data mt-0.5 text-[12px] text-ink-muted">{t.supply} tickets</p>
                       </div>
-                      <Price lkr={t.priceLkr} stacked className="items-end" />
+                      <div className="shrink-0 text-right">
+                        <p className="type-data">{t.priceAda} tADA</p>
+                        <p className="type-mono-micro text-ink-muted">≈ {formatLkr(t.priceLkr)}</p>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -639,41 +628,44 @@ export function NewEventClient() {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2">
-                <span className="type-body font-medium text-ink-primary">Listing visibility</span>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {(
-                    [
-                      {
-                        id: "listed",
-                        title: "Publicly listed",
-                        desc: "Visible immediately to Attendee accounts for ticket sales.",
-                      },
-                      {
-                        id: "draft",
-                        title: "Unlisted draft",
-                        desc: "Stays private inside Manage until you choose Publish listing.",
-                      },
-                    ] as const
-                  ).map((opt) => {
-                    const selected = visibility === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setVisibility(opt.id)}
-                        className={cx(
-                          "flex flex-col items-start gap-1 rounded-control border p-3.5 text-left transition-colors",
-                          selected ? "border-accent-orange bg-elevated" : "border-subtle bg-canvas hover:border-strong",
-                        )}
-                      >
-                        <span className="type-section text-[14px] text-ink-primary">{opt.title}</span>
-                        <span className="type-body text-[12px] text-ink-secondary">{opt.desc}</span>
-                      </button>
-                    );
-                  })}
+              {!event && !createdId && (
+                <div className="flex flex-col gap-2">
+                  <span className="type-body font-medium text-ink-primary">Listing visibility</span>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {(
+                      [
+                        {
+                          id: "listed",
+                          title: "Publicly listed",
+                          desc: "Visible immediately to Attendee accounts for ticket sales.",
+                        },
+                        {
+                          id: "draft",
+                          title: "Unlisted draft",
+                          desc: "Stays private inside Manage until you choose Publish listing.",
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const selected = visibility === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setVisibility(opt.id)}
+                          className={cx(
+                            "flex flex-col items-start gap-1 rounded-control border p-3.5 text-left transition-colors",
+                            selected ? "border-accent-orange bg-elevated" : "border-subtle bg-canvas hover:border-strong",
+                          )}
+                        >
+                          <span className="type-section text-[14px] text-ink-primary">{opt.title}</span>
+                          <span className="type-body text-[12px] text-ink-secondary">{opt.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {error && (
                 <p role="alert" className="type-body rounded-control border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] p-3 text-[13px] text-[var(--badge-red-ink)]">
@@ -682,13 +674,19 @@ export function NewEventClient() {
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-subtle pt-4">
-                <Button variant="outline" onClick={() => setStep(2)} disabled={submitting}>
-                  <ArrowLeft size={15} /> Back
-                </Button>
-                <Button onClick={() => void handlePublish()} disabled={submitting}>
-                  {submitting && <LoaderCircle size={16} className="animate-spin" />}
-                  {submitting ? "Saving..." : visibility === "listed" ? "Publish event" : "Save draft"}
-                </Button>
+                {createdId ? (
+                  <Link href={`/host/events/${createdId}`} className="type-button text-accent-blue underline">Manage saved event</Link>
+                ) : (
+                  <>
+                    <Button variant="outline" onClick={() => setStep(2)} disabled={submitting}>
+                      <ArrowLeft size={15} /> Back
+                    </Button>
+                    <Button onClick={() => void handleSave()} disabled={submitting}>
+                      {submitting && <LoaderCircle size={16} className="animate-spin" />}
+                      {submitting ? "Saving..." : event ? "Save changes" : visibility === "listed" ? "Publish event" : "Save draft"}
+                    </Button>
+                  </>
+                )}
               </div>
             </>
           )}

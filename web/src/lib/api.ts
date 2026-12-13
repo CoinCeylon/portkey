@@ -41,7 +41,10 @@ export type BackendEvent = {
   endsAt: string;
   timeZone: string;
   visibility: BackendVisibility;
-  chainStatus: "unregistered";
+  chainStatus: ChainRegistrationStatus["state"];
+  settingsFrozen: boolean;
+  poster: string;
+  doorsNote: string;
   resaleCapBps: number;
   royaltyBps: number;
   studentClaimLimit: number;
@@ -209,23 +212,24 @@ export async function putOrganiserProfile(displayName: string): Promise<{ displa
 }
 
 export async function listApiEvents(scope: "public" | "owned" = "public"): Promise<BackendEvent[]> {
-  const data = await apiFetch<{ events: BackendEvent[] }>(`/events?scope=${scope}`);
-  return data.events;
+  const events: BackendEvent[] = [];
+  const limit = 50;
+  for (let offset = 0; ; offset += limit) {
+    const page = await apiFetch<{ events: BackendEvent[] }>(`/events?scope=${scope}&limit=${limit}&offset=${offset}`);
+    events.push(...page.events);
+    if (page.events.length < limit) return events;
+  }
 }
 
-export async function createApiEvent(input: {
-  title: string;
-  description: string;
-  venue: string;
-  city: string;
-  category: "Campus" | "Concerts";
-  startsAt: string;
-  endsAt: string;
-  timeZone: string;
-  resaleCapBps: number;
-  royaltyBps: number;
-  tiers: Array<{ name: string; priceLovelace: number; supply: number; studentOnly: boolean }>;
-}): Promise<BackendEvent> {
+export function getApiEvent(id: string) {
+  return apiFetch<BackendEvent>(`/events/${id}`);
+}
+
+export type EventFields = Omit<BackendEvent, "id" | "chainStatus" | "settingsFrozen" | "studentClaimLimit" | "visibility" | "tiers"> & {
+  tiers: Array<Omit<BackendTier, "id"> & { id?: string }>;
+};
+
+export async function createApiEvent(input: EventFields): Promise<BackendEvent> {
   return apiFetch<BackendEvent>("/events", {
     method: "POST",
     body: JSON.stringify(input),
@@ -234,15 +238,7 @@ export async function createApiEvent(input: {
 
 export async function patchApiEvent(
   eventId: string,
-  patch: Partial<{
-    title: string;
-    description: string;
-    venue: string;
-    city: string;
-    visibility: BackendVisibility;
-    resaleCapBps: number;
-    royaltyBps: number;
-  }>,
+  patch: Partial<EventFields & { visibility: BackendVisibility }>,
 ): Promise<BackendEvent> {
   return apiFetch<BackendEvent>(`/events/${eventId}`, {
     method: "PATCH",

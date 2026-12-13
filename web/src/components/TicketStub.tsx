@@ -24,7 +24,7 @@ export function TicketStub({
   const faceLkr = tier?.priceLkr ?? 0;
 
   return (
-    <article className="relative flex flex-col rounded-control border border-subtle bg-surface">
+    <article className="relative flex min-w-0 flex-col rounded-control border border-subtle bg-surface text-ink-primary [overflow-wrap:anywhere]">
       {/* Top metadata section */}
       <div className="flex gap-4 p-4 md:p-5">
         <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-none border border-subtle sm:h-24 sm:w-28">

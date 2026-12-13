@@ -1,5 +1,5 @@
-import { NewEventClient } from "./NewEventClient";
+import { EventForm } from "@/components/EventForm";
 
 export default function NewEventPage() {
-  return <NewEventClient />;
+  return <EventForm />;
 }

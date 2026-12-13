@@ -233,11 +233,11 @@ function RotatingGateQr({ active, onEnd }: { active: ActiveGateSession; onEnd: (
 
   return (
     <>
-      <div className="flex min-h-[272px] min-w-[272px] items-center justify-center rounded-control border border-strong bg-qr-paper p-5 sm:p-6">
-        {display ? <QRCodeSVG value={display.qr} size={232} bgColor="#FFFFFF" fgColor="#141413" level="M" marginSize={0} />
-          : <span className="type-body text-[#141413]">Waiting for a fresh QR…</span>}
+      <div className="flex aspect-square w-full max-w-[282px] items-center justify-center rounded-control border border-strong bg-qr-paper p-5 sm:p-6">
+        {display ? <QRCodeSVG value={display.qr} size={232} className="h-auto w-full max-w-[232px]" bgColor="var(--color-qr-paper)" fgColor="var(--color-qr-ink)" level="M" marginSize={0} />
+          : <span className="type-body text-qr-ink">Waiting for a fresh QR…</span>}
       </div>
-      <div className="mt-4 w-[272px] sm:w-[280px]">
+      <div className="mt-4 w-full max-w-[280px]">
         <div className="h-1 w-full bg-subtle">
           <div className="h-full bg-accent-orange" style={{ width: `${(display?.seconds ?? 0) / (GATE_QR_SLOT_MS / 1000) * 100}%` }} />
         </div>
