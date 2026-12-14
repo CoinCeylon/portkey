@@ -3,7 +3,7 @@
 import { ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getCardanoTxStatusApi, submitCardanoTxApi } from "@/lib/api";
-import { pollTrackedPurchase } from "@/lib/cardano/live-purchase";
+import { trackEscrowChange } from "@/lib/cardano/live-purchase";
 import { listPreprodTicketTx } from "@/lib/cardano/tx-builders";
 import { computeResalePayouts } from "@sdk/cardano/datum.ts";
 import { LOVELACE_PER_ADA, maxResaleLkr, type EventItem, type Pass } from "@/lib/data";
@@ -22,9 +22,13 @@ export function ResellModal({
   onListed: () => void;
 }) {
   const { cardanoConfig, wallet, apiOnline, syncChainState } = useStore();
+  const rate = cardanoConfig?.referenceRateLkrPerAda || 200;
   const faceLkr = event?.tiers.find((t) => t.id === pass?.tierId)?.priceLkr ?? 1200;
   const minLkr = Math.max(400, Math.round(faceLkr * 0.5));
-  const capLkr = maxResaleLkr(faceLkr, event?.rules.capPct ?? 105);
+  const terms = pass?.chainTicket?.extra;
+  const capLkr = terms
+    ? Math.floor(terms.faceValueLovelace * terms.maxResaleBps / 10_000 * rate / LOVELACE_PER_ADA)
+    : maxResaleLkr(faceLkr, event?.rules.capPct ?? 105);
   const [priceLkr, setPriceLkr] = useState(capLkr);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -39,7 +43,6 @@ export function ResellModal({
 
   if (!pass || !event) return null;
 
-  const rate = cardanoConfig?.referenceRateLkrPerAda || 200;
   const royaltyBps = pass.chainTicket?.extra.royaltyBps ?? event.rules.royaltyPct * 100;
   const askLovelace = Math.max(2_000_000, Math.round((priceLkr / rate) * LOVELACE_PER_ADA));
   const { royaltyLovelace, sellerProceedsLovelace } = computeResalePayouts(askLovelace, royaltyBps);
@@ -54,7 +57,7 @@ export function ResellModal({
       if (
         apiOnline &&
         cardanoConfig?.enabled &&
-        cardanoConfig.relayerPkh &&
+        cardanoConfig.relayerPkh && cardanoConfig.policyId &&
         wallet?.isLive &&
         !wallet.wrongNetwork &&
         pass.assetId &&
@@ -62,23 +65,16 @@ export function ResellModal({
         pass.refUtxoIndex !== undefined && pass.refUtxoLovelace &&
         pass.chainTicket
       ) {
-        const res = await listPreprodTicketTx({
-          walletId: wallet.id,
-          relayerPkh: cardanoConfig.relayerPkh,
-          destinationGenesisHash: cardanoConfig.destinationGenesisHash,
-          assetId: pass.assetId,
-          refUtxoTxHash: pass.refUtxoTxHash,
-          refUtxoIndex: pass.refUtxoIndex,
-          refUtxoLovelace: pass.refUtxoLovelace,
-          ticket: pass.chainTicket,
-          askPriceLovelace: askLovelace,
-          holderPkh: wallet.pkh,
+        const { assetId, refUtxoTxHash, refUtxoIndex, refUtxoLovelace, chainTicket } = pass;
+        const { relayerPkh, destinationGenesisHash, policyId, explorerBaseUrl } = cardanoConfig;
+        await trackEscrowChange({
+          eventId: pass.eventId, tierId: pass.tierId, buyerPkh: wallet.pkh, policyId, destinationGenesisHash,
+          escrow: "list", resaleAssetId: assetId,
+        }, beforeSubmit => listPreprodTicketTx({
+          walletId: wallet.id, relayerPkh, destinationGenesisHash, assetId, refUtxoTxHash, refUtxoIndex, refUtxoLovelace,
+          ticket: chainTicket, askPriceLovelace: askLovelace, holderPkh: wallet.pkh, beforeSubmit,
           submitViaBackend: submitCardanoTxApi,
-        });
-        setLastTxUrl(`${cardanoConfig.explorerBaseUrl}/tx/${res.txHash}`);
-        const status = await pollTrackedPurchase(res, getCardanoTxStatusApi);
-        if (status.state === "failed") throw new Error("The listing transaction failed on Preprod.");
-        if (status.state !== "confirmed") throw new Error("Listing unconfirmed. Check the transaction before retrying.");
+        }), getCardanoTxStatusApi, hash => setLastTxUrl(`${explorerBaseUrl}/tx/${hash}`));
         await syncChainState(event.id);
       } else {
         throw new Error("Reconnect the holder wallet and refresh the current Preprod ticket.");
@@ -122,7 +118,8 @@ export function ResellModal({
             aria-label="Resale price"
             min={minLkr}
             max={capLkr}
-            step={25}
+            step={1}
+            disabled={submitting}
             value={priceLkr}
             onChange={(e) => setPriceLkr(Number(e.target.value))}
             className="w-full accent-accent-orange"
@@ -149,6 +146,10 @@ export function ResellModal({
             </dd>
           </div>
         </dl>
+
+        <p className="type-body text-[13px] text-ink-secondary">
+          You can’t use this ticket for entry while it’s listed for resale.
+        </p>
 
         {lastTxUrl && (
           <a

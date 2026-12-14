@@ -34,9 +34,10 @@ test("Mesh funds escrow, preserves real reference values and pays royalties with
   });
   const built: cst.Transaction[] = [];
   const forbidden = async () => assert.fail("unexpected broadcast");
+  let spendable = () => [utxo("43", "25000000", !escrow), utxo("50", "5000000")];
   t.mock.method(BrowserWallet, "enable", async () => ({
     getNetworkId: async () => 0, getChangeAddress: async () => address(pkh),
-    getUtxos: async () => [utxo("43", "25000000", !escrow), utxo("50", "5000000")],
+    getUtxos: async () => spendable(),
     getCollateral: async () => [utxo("50", "5000000")], submitTx: forbidden,
     signTx: async (unsigned: string) => {
       built.push(cst.Transaction.fromCbor(cst.HexBlob(unsigned)));
@@ -44,7 +45,7 @@ test("Mesh funds escrow, preserves real reference values and pays royalties with
     },
   }));
   const args = { walletId: "lace" as const, relayerPkh, destinationGenesisHash, assetId, refUtxoTxHash: "30".repeat(32),
-    refUtxoIndex: 0, refUtxoLovelace: "2000000", ticket, askPriceLovelace: 5_100_000, holderPkh, submitViaBackend: forbidden };
+    refUtxoIndex: 0, refUtxoLovelace: "2000000", ticket, askPriceLovelace: 5_100_000, holderPkh, beforeSubmit: () => assert.fail("no signing"), submitViaBackend: forbidden };
   const inspect = (index: number) => {
     const body = built[index].body();
     assert.equal(body.outputs().reduce((sum, out) => sum + out.amount().coin(), body.fee()), 25_000_000n + BigInt(args.refUtxoLovelace));
@@ -53,10 +54,44 @@ test("Mesh funds escrow, preserves real reference values and pays royalties with
     return ref.amount();
   };
   await assert.rejects(listPreprodTicketTx({ ...args, ticket: { ...ticket, extra: { ...ticket.extra, studentOnly: true } } }), /unavailable/);
+  await assert.rejects(listPreprodTicketTx({ ...args, askPriceLovelace: 5_250_001 }), /resale price range/);
   await assert.rejects(listPreprodTicketTx(args), /stop before signing/);
   const locked = inspect(0);
   assert.ok(locked.coin() > 2_000_000n);
   assert.equal(locked.multiasset()?.get(cst.AssetId(unit222)), 1n);
+  await t.test("listing rechecks a delayed wallet once and locks only the selected pass", async (subtest) => {
+    const original = spendable;
+    subtest.after(() => { spendable = original; });
+    // Leave too little for fees and minimum change, so the separate ADA input is required.
+    const general = utxo("30", "1500000", true);
+    general.input.outputIndex = 2;
+    const change = utxo("30", "5000000");
+    change.input.outputIndex = 4;
+    const other = utxo("52", "2000000");
+    other.output.amount.push({ unit: policy + "000de140" + "77".repeat(28), quantity: "1" });
+    const available = [other, change, utxo("50", "5000000")];
+    let reads = 0;
+    spendable = () => ++reads === 1 ? available : [...available, general];
+    await assert.rejects(listPreprodTicketTx({ ...args, refUtxoIndex: 1 }), /stop before signing/);
+    assert.equal(reads, 2);
+    const body = built.pop()!.body();
+    assert.deepEqual(body.inputs().values().map(i => [i.transactionId(), Number(i.index())]),
+      [1, 2, 4].map(index => [args.refUtxoTxHash, index]));
+    assert.equal(body.collateral()?.values()[0].transactionId(), "50".repeat(32));
+    assert.ok(body.outputs().some(out => out.amount().multiasset()?.get(cst.AssetId(unit100)) === 1n &&
+      out.amount().multiasset()?.get(cst.AssetId(unit222)) === 1n));
+
+    reads = 0;
+    spendable = () => { reads++; return available; };
+    await assert.rejects(listPreprodTicketTx(args), /sync.*Preprod.*Passes/);
+    assert.equal(reads, 2);
+    spendable = () => [...available, general, utxo("53", "2000000", true)];
+    await assert.rejects(listPreprodTicketTx(args), /Could not verify/);
+    general.output.address = address(buyerPkh);
+    spendable = () => [...available, general];
+    await assert.rejects(listPreprodTicketTx(args), /Could not verify/);
+    assert.equal(built.length, 1, "no signature requested for missing, duplicated or wrong-owner tokens");
+  });
   args.refUtxoLovelace = locked.coin().toString();
   ticket.extra.status = "listed";
   ticket.extra.askPriceLovelace = args.askPriceLovelace;

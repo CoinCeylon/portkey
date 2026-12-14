@@ -26,7 +26,7 @@ import type { EventRegistryData, TicketRefData } from "@shared/cardano.ts";
 import type { WalletId } from "../data";
 import { addTicketMint } from "./ticket-mint.ts";
 import { signTicketTransaction } from "./sign-ticket.ts";
-import { readPreprodInputs, requireOrganizerPayout } from "./wallet.ts";
+import { extractPkhFromAddressHex, readPreprodInputs, requireOrganizerPayout } from "./wallet.ts";
 
 const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
 
@@ -191,24 +191,16 @@ export async function mintPreprodTicketTx(params: {
 
 async function submitEscrowChange(
   context: Awaited<ReturnType<typeof prepareWalletTxContext>>,
-  reference: { refUtxoTxHash: string; refUtxoIndex: number },
+  reference: { refUtxoTxHash: string; refUtxoIndex: number; beforeSubmit: (txHash: string) => void },
   unsignedTx: string,
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>,
 ) {
   const { signedTx, txHash } = await signTicketTransaction(unsignedTx, context, {
     txHash: reference.refUtxoTxHash, outputIndex: reference.refUtxoIndex,
   });
-  let acknowledged: string;
-  try {
-    acknowledged = await context.wallet.submitTx(signedTx);
-  } catch {
-    // Only the same signed bytes may be retried. Keep the original ID on a lost response.
-    try {
-      acknowledged = (await submitViaBackend(signedTx)).txHash;
-    } catch {
-      throw new Error(`Submission uncertain. Check ${txHash} before retrying.`);
-    }
-  }
+  reference.beforeSubmit(txHash);
+  // One broadcast only. Passes reconciles the saved hash on any lost response.
+  const { txHash: acknowledged } = await submitViaBackend(signedTx);
   if (acknowledged !== txHash) throw new Error(`Unexpected transaction ID. Check ${txHash} before retrying.`);
   return { txHash };
 }
@@ -224,21 +216,51 @@ export async function listPreprodTicketTx(params: {
   ticket: TicketRefData;
   askPriceLovelace: number;
   holderPkh: string;
+  beforeSubmit: (txHash: string) => void;
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string }> {
   if (params.ticket.extra.studentOnly) throw new Error("Student ticket resale is temporarily unavailable.");
-  const { getOutputMinLovelace, MeshTxBuilder } = await import("@meshsdk/core");
-  const context = await prepareWalletTxContext(params.walletId);
-  const { utxos, collateral, changeAddress, pkh } = context;
-  if (pkh !== params.holderPkh || pkh !== params.ticket.extra.authorizedHolderPkh) {
-    throw new Error("Reconnect the current ticket holder’s wallet.");
+  const { faceValueLovelace, maxResaleBps, status } = params.ticket.extra;
+  if (status !== "active" || !Number.isSafeInteger(params.askPriceLovelace) ||
+      params.askPriceLovelace < MIN_SCRIPT_LOVELACE ||
+      BigInt(params.askPriceLovelace) * 10_000n > BigInt(faceValueLovelace) * BigInt(maxResaleBps)) {
+    throw new Error("Only active tickets within the on-chain resale price range can be listed.");
   }
+  const { cst, getOutputMinLovelace, MeshTxBuilder } = await import("@meshsdk/core");
   const { scriptCbor, policyId, scriptAddress } = await deriveClientScript(
     params.relayerPkh,
     params.destinationGenesisHash,
   );
   const unit100 = `${policyId}${CIP68_REF_PREFIX}${params.assetId.toLowerCase()}`;
   const unit222 = `${policyId}${CIP68_USER_PREFIX}${params.assetId.toLowerCase()}`;
+  const readHolder = async () => {
+    const context = await prepareWalletTxContext(params.walletId);
+    if (context.pkh !== params.holderPkh || context.pkh !== params.ticket.extra.authorizedHolderPkh) {
+      throw new Error("Reconnect the current ticket holder’s wallet.");
+    }
+    const tickets = context.utxos.filter(u => u.output.amount.some(a => a.unit === unit222));
+    return { context, tickets };
+  };
+  // The chain indexer can see a new mint before the wallet reports its spendable outputs.
+  // Refresh the snapshot once, before building anything. Never retry a signature or broadcast.
+  let snapshot = await readHolder();
+  if (!snapshot.tickets.length) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    snapshot = await readHolder();
+  }
+  const { context, tickets } = snapshot;
+  const { utxos, collateral, changeAddress } = context;
+  const ticketInput = tickets[0];
+  if (!ticketInput) {
+    throw new Error("Your wallet hasn’t made this ticket available yet. Let it sync, reconnect the same Preprod account and refresh Passes before listing again.");
+  }
+  if (tickets.length !== 1 || ticketInput.output.amount.find(a => a.unit === unit222)?.quantity !== "1" ||
+      extractPkhFromAddressHex(cst.Address.fromBech32(ticketInput.output.address).toBytes()) !== context.pkh) {
+    throw new Error("Could not verify this ticket in the holder’s wallet. Reconnect the correct Preprod account and refresh Passes.");
+  }
+  // The reference, user token and change can all share a mint transaction hash.
+  const funding = utxos.filter(u => u.input.txHash !== ticketInput.input.txHash ||
+    u.input.outputIndex !== ticketInput.input.outputIndex);
   const nextDatum: TicketRefData = {
     ...params.ticket,
     extra: {
@@ -265,6 +287,7 @@ export async function listPreprodTicketTx(params: {
     .txInScript(scriptCbor)
     .txInInlineDatumPresent()
     .txInRedeemerValue(encodeListRedeemer(params.askPriceLovelace), "JSON")
+    .txIn(ticketInput.input.txHash, ticketInput.input.outputIndex, ticketInput.output.amount, ticketInput.output.address, 0)
     .txOut(scriptAddress, continuing.amount)
     .txOutInlineDatumValue(continuing.datum.data.content, "JSON")
     .txInCollateral(
@@ -275,7 +298,7 @@ export async function listPreprodTicketTx(params: {
     )
     .requiredSignerHash(params.holderPkh.toLowerCase())
     .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
+    .selectUtxosFrom(funding)
     .complete();
 
   return submitEscrowChange(context, params, unsignedTx, params.submitViaBackend);
@@ -291,6 +314,7 @@ export async function delistPreprodTicketTx(params: {
   refUtxoLovelace: string;
   ticket: TicketRefData;
   holderPkh: string;
+  beforeSubmit: (txHash: string) => void;
   submitViaBackend: (txHex: string) => Promise<{ txHash: string }>;
 }): Promise<{ txHash: string }> {
   const { getOutputMinLovelace, MeshTxBuilder } = await import("@meshsdk/core");

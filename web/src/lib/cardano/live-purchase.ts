@@ -8,6 +8,7 @@ export type PurchaseScope = {
   eventId: string;
   tierId: string;
   resaleAssetId?: string;
+  escrow?: "list" | "delist";
 };
 
 type TransactionIdentity = { txHash: string; assetId: string };
@@ -36,7 +37,8 @@ export function requireLivePurchase(input: {
 
 function storageKey(scope: PurchaseScope) {
   return prefix + [
-    scope.destinationGenesisHash, scope.policyId, scope.buyerPkh, scope.eventId, scope.tierId, scope.resaleAssetId ?? "mint",
+    scope.destinationGenesisHash, scope.policyId, scope.buyerPkh, scope.eventId, scope.tierId,
+    scope.escrow ? `escrow:${scope.resaleAssetId}` : scope.resaleAssetId ?? "mint",
   ].join(":");
 }
 
@@ -45,7 +47,8 @@ function decodeRecord(value: string, key: string): PendingPurchase {
   try { record = JSON.parse(value) as PendingPurchase; }
   catch { throw new Error("The saved purchase needs recovery before another transaction can be sent."); }
   if (!record || storageKey(record) !== key || !txHashPattern.test(record.txHash) || !assetPattern.test(record.assetId) ||
-      typeof record.acknowledged !== "boolean") {
+      (record.escrow !== undefined && (record.escrow !== "list" && record.escrow !== "delist" ||
+        record.assetId !== record.resaleAssetId)) || typeof record.acknowledged !== "boolean") {
     throw new Error("The saved purchase needs recovery before another transaction can be sent.");
   }
   return record;
@@ -86,6 +89,7 @@ export async function submitTrackedPurchase(
   buildAndSubmit: (save: (transaction: TransactionIdentity) => void) => Promise<{ txHash: string }>,
 ): Promise<PendingPurchase> {
   const prior = readPendingPurchase(storage, scope);
+  if (prior && prior.escrow !== scope.escrow) throw new Error("Resolve the pending escrow transaction in Passes first.");
   if (prior) return prior;
   let saved: PendingPurchase | undefined;
   try {
@@ -153,4 +157,28 @@ export async function pollTrackedPurchase(
     if (attempt + 1 < attempts && !deadline.aborted) await wait();
   }
   return status;
+}
+
+// A lost wallet response must leave the original hash recoverable in Passes.
+// Listing and delisting share a lock for the same ticket across browser tabs.
+export async function trackEscrowChange(
+  scope: PurchaseScope & { escrow: "list" | "delist"; resaleAssetId: string },
+  submit: (beforeSubmit: (txHash: string) => void) => Promise<{ txHash: string }>,
+  read: Parameters<typeof pollTrackedPurchase>[1],
+  onSaved: (txHash: string) => void,
+) {
+  return withPurchaseLock(scope, async () => {
+    const storage = window.localStorage;
+    const record = await submitTrackedPurchase(storage, scope, save =>
+      submit(txHash => save({ txHash, assetId: scope.resaleAssetId })));
+    onSaved(record.txHash);
+    const status = await pollTrackedPurchase(record, read);
+    if (status.state === "confirmed" || status.state === "failed") {
+      clearPendingPurchase(storage, record);
+    } else {
+      window.dispatchEvent(new Event("portkey:pending-escrow"));
+      throw new Error(`Escrow unconfirmed. Check ${record.txHash} in Passes before retrying.`);
+    }
+    if (status.state === "failed") throw new Error("Cardano recorded a failed escrow transaction.");
+  });
 }

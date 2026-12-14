@@ -144,3 +144,23 @@ test("a browser storage failure stops submission before any network side effect"
     assert.fail("broadcast ran without durable storage");
   }), /storage disabled/);
 });
+
+test("uncertain listing survives reload, blocks delisting and never re-signs the original listing", async () => {
+  const db = storage();
+  const listing = { ...scope, escrow: "list" as const, resaleAssetId: transaction.assetId };
+  let sent = 0;
+  const submit = async (save: (value: typeof transaction) => void) => {
+    save(transaction);
+    sent++;
+    throw new Error("wallet acknowledgement lost");
+  };
+  const first = await submitTrackedPurchase(db, listing, submit);
+  assert.equal(first.acknowledged, false);
+  assert.equal(walletPendingPurchases(db, scope)[0]?.escrow, "list");
+  assert.deepEqual(await submitTrackedPurchase(db, listing, submit), first);
+  assert.equal(readPendingPurchase(db, { ...scope, resaleAssetId: transaction.assetId }), null);
+  await assert.rejects(submitTrackedPurchase(db, { ...listing, escrow: "delist" }, submit), /pending escrow/);
+  assert.equal(sent, 1);
+  clearPendingPurchase(db, first);
+  assert.equal(readPendingPurchase(db, listing), null);
+});

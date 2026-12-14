@@ -57,7 +57,7 @@ export function TicketStub({
       <div className="flex flex-wrap items-center justify-between gap-3 p-4 md:px-5">
         {pass.status === "active" && (
           <>
-            <span className="type-mono-micro uppercase text-ink-secondary">Counterfoil · Ready for gate</span>
+            <span className="type-mono-micro uppercase text-ink-secondary">Entry QR available during admission</span>
             <div className="flex w-full items-center gap-2 sm:w-auto">
               {!pass.chainTicket?.extra.studentOnly && (
                 <Button variant="outline" className="flex-1 sm:flex-initial" onClick={onResell}>
@@ -81,6 +81,9 @@ export function TicketStub({
             <Button variant="outline" className="w-full sm:w-auto" onClick={onKeep}>
               Keep ticket
             </Button>
+            <p className="type-body w-full text-[13px] text-ink-secondary">
+              Entry QR unavailable while listed. To attend, choose Keep ticket and confirm the cancellation in your wallet.
+            </p>
           </>
         )}
 

@@ -8,7 +8,7 @@ import { ReceiptModal } from "@/components/ReceiptModal";
 import { ResellModal } from "@/components/ResellModal";
 import { TicketStub } from "@/components/TicketStub";
 import { EmptyState, Tabs } from "@/components/ui";
-import { pollTrackedPurchase } from "@/lib/cardano/live-purchase";
+import { trackEscrowChange } from "@/lib/cardano/live-purchase";
 import { getCardanoTxStatusApi, submitCardanoTxApi } from "@/lib/api";
 import { delistPreprodTicketTx } from "@/lib/cardano/tx-builders";
 import type { Pass, PassStatus } from "@/lib/data";
@@ -33,7 +33,7 @@ export default function PassesPage() {
     if (
       apiOnline &&
       cardanoConfig?.enabled &&
-      cardanoConfig.relayerPkh &&
+      cardanoConfig.relayerPkh && cardanoConfig.policyId &&
       wallet?.isLive &&
       !wallet.wrongNetwork &&
       p.assetId &&
@@ -42,21 +42,15 @@ export default function PassesPage() {
       p.chainTicket
     ) {
       try {
-        const res = await delistPreprodTicketTx({
-          walletId: wallet.id,
-          relayerPkh: cardanoConfig.relayerPkh,
-          destinationGenesisHash: cardanoConfig.destinationGenesisHash,
-          assetId: p.assetId,
-          refUtxoTxHash: p.refUtxoTxHash,
-          refUtxoIndex: p.refUtxoIndex,
-          refUtxoLovelace: p.refUtxoLovelace,
-          ticket: p.chainTicket,
-          holderPkh: wallet.pkh,
-          submitViaBackend: submitCardanoTxApi,
-        });
-        const status = await pollTrackedPurchase(res, getCardanoTxStatusApi);
-        if (status.state === "failed") throw new Error("The delisting transaction failed on Preprod.");
-        if (status.state !== "confirmed") throw new Error(`Delisting unconfirmed. Check ${res.txHash} before retrying.`);
+        const { assetId, refUtxoTxHash, refUtxoIndex, refUtxoLovelace, chainTicket } = p;
+        const { relayerPkh, destinationGenesisHash, policyId } = cardanoConfig;
+        await trackEscrowChange({
+          eventId: p.eventId, tierId: p.tierId, buyerPkh: wallet.pkh, policyId, destinationGenesisHash,
+          escrow: "delist", resaleAssetId: assetId,
+        }, beforeSubmit => delistPreprodTicketTx({
+          walletId: wallet.id, relayerPkh, destinationGenesisHash, assetId, refUtxoTxHash, refUtxoIndex, refUtxoLovelace,
+          ticket: chainTicket, holderPkh: wallet.pkh, beforeSubmit, submitViaBackend: submitCardanoTxApi,
+        }), getCardanoTxStatusApi, () => {});
         await syncChainState(p.eventId);
         setTab("active");
         return;

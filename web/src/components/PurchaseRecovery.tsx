@@ -31,9 +31,11 @@ function PendingPurchases({ route }: { route: Route }) {
     }
     const timer = window.setTimeout(load, 0);
     window.addEventListener("storage", load);
+    window.addEventListener("portkey:pending-escrow", load);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("storage", load);
+      window.removeEventListener("portkey:pending-escrow", load);
     };
   }, [policyId, buyerPkh, destinationGenesisHash]);
 
@@ -46,11 +48,11 @@ function PendingPurchases({ route }: { route: Route }) {
         clearPendingPurchase(window.localStorage, record);
         setRecords((previous) => previous.filter((row) => row.txHash !== record.txHash));
         if (result.state === "confirmed") {
-          setMessage("Purchase confirmed. Updating your passes from Cardano.");
-          await syncChainState(record.eventId);
+          setMessage("Transaction confirmed. Updating your passes from Cardano.");
         } else setMessage("Cardano recorded a failed transaction. Check your wallet before retrying.");
+        await syncChainState(record.eventId);
       } else if (result.state === "awaiting_confirmation" && record.acknowledged) {
-        setMessage("The purchase is awaiting Cardano confirmation.");
+        setMessage("The transaction is awaiting Cardano confirmation.");
       } else setMessage("Confirmation is unavailable. The saved transaction can be checked again.");
     } catch {
       setMessage("The saved purchase could not be updated. Check browser storage and retry.");
@@ -62,11 +64,11 @@ function PendingPurchases({ route }: { route: Route }) {
   if (!records.length && !message) return null;
   return (
     <section className="mt-5 flex flex-col gap-3 rounded-control border border-subtle bg-surface p-4">
-      {records.length > 0 && <h2 className="type-section">Pending Cardano purchases</h2>}
+      {records.length > 0 && <h2 className="type-section">Pending Cardano transactions</h2>}
       {records.map((record) => (
         <div key={record.txHash} className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="type-body">{getEvent(record.eventId)?.title ?? "Cardano ticket"} · {record.resaleAssetId ? "Resale" : "Mint"}</p>
+            <p className="type-body">{getEvent(record.eventId)?.title ?? "Cardano ticket"} · {record.escrow === "list" ? "Listing" : record.escrow === "delist" ? "Delisting" : record.resaleAssetId ? "Resale" : "Mint"}</p>
             <p className="type-data break-all text-[12px] text-ink-muted" title={record.txHash}>{record.txHash}</p>
           </div>
           <Button variant="outline" disabled={busy} onClick={() => void check(record)}>Check confirmation</Button>
