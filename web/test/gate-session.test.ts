@@ -42,7 +42,13 @@ function fixture(t: TestContext) {
     key: "a22c", proofRequests: [] as string[][], revoked: false, change: {} as Partial<GateSessionInfo>,
     beforeSign: undefined as (() => void) | undefined, returnedAddress: addressHex };
   let session: GateSessionInfo;
+  const clockSamples: number[] = [];
   const fetch = t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {
+    if (path === "/api/v1/health") {
+      assert.equal(init.cache, "no-store");
+      assert.ok(clockSamples.length);
+      return Response.json({ status: "ok" }, { headers: { "X-Portkey-Time": String(clockSamples.shift()) } });
+    }
     assert.equal(init.credentials, "same-origin");
     assert.ok(path.startsWith(`/api/v1/events/${eventId}/gate-sessions`));
     if (init.method === "POST" || init.method === "DELETE") assert.equal(new Headers(init.headers).get("X-CSRF-Token"), "gate-test-token");
@@ -75,7 +81,7 @@ function fixture(t: TestContext) {
       return { signature: state.signature, key: state.key };
     },
   });
-  return { signal, state, fetch, now: () => state.time,
+  return { signal, state, fetch, openWallet, clockSamples, now: () => state.time,
     activate: (connected = wallet) => activateGateSession({ pass, config, connected, openWallet, signal: signal.signal, now: () => state.time }),
   };
 }
@@ -225,6 +231,28 @@ test("QR admission guidance uses the event time zone and the server's inclusive 
   assert.match(gateAdmissionNotice(event, end)!, /ended on 20 Mar 2027.*22:00/);
   assert.equal(gateAdmissionNotice({ ...event, startsAt: undefined }, start - 1), null);
   assert.match(gateAdmissionNotice({ ...event, timeZone: "invalid" }, start - 1)!, /13:30:00 GMT/);
+});
+
+test("activation resynchronises after wallet approval without another signature or activation", async t => {
+  const f = fixture(t);
+  f.clockSamples.push(start - 24_000, start + 1_000);
+  const active = await activateGateSession({ pass, config, connected: wallet, openWallet: f.openWallet, signal: f.signal.signal });
+  assert.equal(f.state.proofRequests.length, 1);
+  assert.deepEqual(f.fetch.mock.calls.map(call => call.arguments[0]), [
+    "/api/v1/health", `/api/v1/events/${eventId}/gate-sessions/challenge`,
+    `/api/v1/events/${eventId}/gate-sessions`, "/api/v1/health",
+  ]);
+  const signed = await renderGateQr(active, f.signal.signal);
+  assert.equal(decodeGateQr(signed?.qr)?.timeSlot, start / GATE_QR_SLOT_MS);
+});
+
+test("a fresh API clock still rejects future or expired gate sessions", async t => {
+  const f = fixture(t);
+  const activate = () => activateGateSession({ pass, config, connected: wallet, openWallet: f.openWallet, signal: f.signal.signal });
+  f.clockSamples.push(start - 24_000, start - 5_000);
+  await assert.rejects(activate(), /ahead of the API clock/);
+  f.clockSamples.push(start - 24_000, start + 88_000);
+  await assert.rejects(activate(), /expired/);
 });
 
 test("the current gate slot tracks the API even when the browser clock is behind", async t => {

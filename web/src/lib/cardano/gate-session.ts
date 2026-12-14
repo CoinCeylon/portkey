@@ -102,7 +102,7 @@ function verifySession(info: GateSessionInfo, expected: GateSessionBinding, now:
   if (info.state === "expired" || info.expiresAtUnixMs <= now) throw new Error("The gate session expired. Activate a new QR.");
   if (info.state === "revoked") throw new Error("The gate session was revoked. Activate a new QR.");
   if (info.state !== "active") throw new Error("The backend invalidated the gate session.");
-  if (info.createdAtUnixMs > now) throw new Error("Check your device clock and activate a new gate session.");
+  if (info.createdAtUnixMs > now) throw new Error("The gate session is ahead of the API clock. Try activating again in a moment.");
   return info;
 }
 
@@ -121,7 +121,7 @@ export async function activateGateSession(params: {
 }): Promise<ActiveGateSession> {
   const { pass, config, connected, openWallet, signal } = params;
   const ticket = admissionTicket(pass, config, connected);
-  const now = params.now ?? await gateClock(signal);
+  const challengeNow = params.now ?? await gateClock(signal);
   const addressHex = connected.addressHex.toLowerCase();
   let pair: CryptoKeyPair;
   let temporaryPublicKey: string;
@@ -145,7 +145,7 @@ export async function activateGateSession(params: {
   }, signal);
   if (challenge?.addressHex !== addressHex || !identifier.test(challenge.challengeId) ||
       typeof challenge.payloadHex !== "string" || !/^(?:[0-9a-f]{2})+$/.test(challenge.payloadHex) ||
-      !Number.isSafeInteger(challenge.expiresAtUnixMs) || challenge.expiresAtUnixMs <= now()) {
+      !Number.isSafeInteger(challenge.expiresAtUnixMs) || challenge.expiresAtUnixMs <= challengeNow()) {
     throw new Error("The wallet challenge is invalid or expired. Activate again.");
   }
   await checkWallet(wallet, addressHex, signal);
@@ -155,8 +155,11 @@ export async function activateGateSession(params: {
     throw new Error("The wallet did not return a CIP-30 signature and public key.");
   }
   await checkWallet(wallet, addressHex, signal);
-  if (challenge.expiresAtUnixMs <= now()) throw new Error("The wallet challenge expired. Activate again.");
+  if (challenge.expiresAtUnixMs <= challengeNow()) throw new Error("The wallet challenge expired. Activate again.");
   const info = await activateGateSessionApi(eventId, { challengeId: challenge.challengeId, signature: proof.signature, key: proof.key }, signal);
+  // Wallet approval and both ownership reads can outlast the initial clock
+  // sample. Take a new API timestamp after the session has actually been created.
+  const now = params.now ?? await gateClock(signal);
   await checkWallet(wallet, addressHex, signal);
   verifySession(info, { ticket, eventId, tierId, temporaryPublicKey }, now());
   return { info, privateKey: pair.privateKey, wallet, addressHex, now };
