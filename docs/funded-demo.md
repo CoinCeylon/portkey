@@ -366,8 +366,8 @@ Keep the transaction ID and browser recovery data even if submission times out. 
 
 ## Check in and redeem
 
-1. Use synchronized clocks and the interval from event start inclusive to end exclusive. In **Passes** use the current owner wallet to authorize the gate session. The ephemeral signing key remains in browser memory. Confirm rotation across 30-second boundaries.
-2. In a different browser profile sign in as assigned staff, open **Scan** and select the event and gate. Use a secure browser context for camera access or paste the exact current QR. A preview reports `verified_not_admitted`. Submit once and retain the `checkInId` from `202 pending_redemption`. While the worker is off, a second valid scan should find the same reservation. Do not grant entry twice.
+1. Use synchronized clocks. Admission starts at the event start unless an operator has recorded an earlier opening for that confirmed event in `gate_openings`. The event API then returns `admissionOpensAt`. The signed schedule stays unchanged and admission closes at `endsAt`. In **Passes → Active** use the current owner wallet to authorize the gate session. Listed tickets cannot activate a QR. The ephemeral signing key remains in browser memory. Confirm rotation across 30-second boundaries.
+2. In a different browser profile sign in as assigned staff, open **Scan** and select the event and gate. A camera scan or submission of the current QR text creates a persistent reservation. Only the separate validation endpoint returns `verified_not_admitted` without reserving. Submit once and retain the `checkInId` from `202 pending_redemption`. While the worker is off, a second valid scan should find the same reservation. Do not grant entry twice.
 3. For an explicitly approved redemption, review the isolated queue first. The worker can process **all** eligible pending reservations. Stop the normal backend cleanly. With the same operator `demo_files` array, start one instance with a process-only override. Leave the protected configuration set to false.
 
 ```bash

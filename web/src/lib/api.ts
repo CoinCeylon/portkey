@@ -40,6 +40,7 @@ export type BackendEvent = {
   city: string;
   category: "Campus" | "Concerts";
   startsAt: string;
+  admissionOpensAt?: string;
   endsAt: string;
   timeZone: string;
   visibility: BackendVisibility;
@@ -227,7 +228,7 @@ export function getApiEvent(id: string) {
   return apiFetch<BackendEvent>(`/events/${id}`);
 }
 
-export type EventFields = Omit<BackendEvent, "id" | "chainStatus" | "settingsFrozen" | "studentClaimLimit" | "visibility" | "tiers"> & {
+export type EventFields = Omit<BackendEvent, "id" | "chainStatus" | "settingsFrozen" | "admissionOpensAt" | "studentClaimLimit" | "visibility" | "tiers"> & {
   tiers: Array<Omit<BackendTier, "id"> & { id?: string }>;
 };
 
@@ -536,7 +537,7 @@ export type CardanoRegistryView = {
 export async function getCardanoRegistryApi(eventId: string): Promise<CardanoRegistryView | null> {
   try {
     return await apiFetch<CardanoRegistryView>(`/cardano/events/${eventId}/registry`, {
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(13_000),
       cache: "no-store",
     });
   } catch {

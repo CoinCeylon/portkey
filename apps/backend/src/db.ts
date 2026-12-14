@@ -4,7 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 const migrations = ['001_initial.sql', '002_indexes.sql', '003_student_credentials.sql',
   '004_purchase_relay.sql', '005_event_registration.sql', '006_wallet_challenges.sql', '007_gate_sessions.sql',
   '008_gate_checkins.sql', '009_gate_redemption.sql', '010_cardano_and_gate.sql', '011_cardano_registry_attempts.sql',
-  '012_cardano_redemption_transactions.sql', '013_event_presentation.sql', '014_event_registration_jobs.sql'] as const;
+  '012_cardano_redemption_transactions.sql', '013_event_presentation.sql', '014_event_registration_jobs.sql',
+  '015_gate_openings.sql'] as const;
 
 export function transaction<T>(db: DatabaseSync, operation: () => T): T {
   db.exec('BEGIN IMMEDIATE');

@@ -49,7 +49,7 @@ export function createApp({ db, mailer, frontendOrigin, authKey, secureCookies, 
   const staff = createStaff(db, mailer, now);
   const api = express.Router();
 
-  api.get('/health', (_req, res) => res.json({ status: 'ok' }));
+  api.get('/health', (_req, res) => res.set('X-Portkey-Time', String(now())).set('Cache-Control', 'no-store').json({ status: 'ok' }));
   api.get('/ready', (_req, res) => {
     try {
       db.prepare('SELECT 1 FROM schema_migrations LIMIT 1').get();

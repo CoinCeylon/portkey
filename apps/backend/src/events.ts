@@ -98,6 +98,7 @@ export function createEvents(db: DatabaseSync, now: () => number) {
     UNION ALL SELECT 1 FROM event_cardano_registries WHERE event_id = ? LIMIT 1
   `);
   const settingsFrozen = (id: string) => Boolean(registration.get(id) || cardanoRegistration.get(id, id, id));
+  const opening = db.prepare('SELECT starts_at FROM gate_windows WHERE id = ? AND starts_at < ?');
   const serialize = (row: EventRow) => ({
     id: row.id,
     title: row.title,
@@ -109,6 +110,7 @@ export function createEvents(db: DatabaseSync, now: () => number) {
     city: row.city,
     category: row.category,
     startsAt: row.starts_at,
+    admissionOpensAt: opening.get(row.id, row.starts_at)?.starts_at as string | undefined,
     endsAt: row.ends_at,
     timeZone: row.time_zone,
     visibility: row.visibility,
@@ -183,7 +185,8 @@ export function createEvents(db: DatabaseSync, now: () => number) {
     },
     update(id: string, userId: string, patch: z.infer<typeof patchEventSchema>) {
       return transaction(db, () => {
-        const { chainStatus: _chain, studentClaimLimit: _limit, id: _id, settingsFrozen: frozen, ...previous } =
+        const { chainStatus: _chain, studentClaimLimit: _limit, id: _id, settingsFrozen: frozen,
+          admissionOpensAt: _opening, ...previous } =
           serialize(requireEventOwner(db, id, userId));
         const data = parse(eventValues, { ...previous, ...patch });
         if (frozen && (eventSettingKeys.some((key) => data[key] !== previous[key]) ||

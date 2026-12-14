@@ -92,7 +92,7 @@ export function createGateRedemption(db: DatabaseSync, options?: GateRedemptionO
   `);
   const admission = db.prepare(`
     SELECT e.starts_at, e.ends_at
-    FROM events e JOIN ticket_tiers t ON t.event_id = e.id
+    FROM gate_windows e JOIN ticket_tiers t ON t.event_id = e.id
     WHERE e.id = ? AND t.id = ?
   `);
   const fence = 'check_in_id = ? AND lease_token = ? AND lease_until > ?';

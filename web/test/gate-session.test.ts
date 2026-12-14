@@ -4,7 +4,7 @@ import { decodeGateQr, encodeGateQrSigningBytes, GATE_QR_SLOT_MS } from "../../p
 import type { CardanoPublicConfig } from "../../packages/shared-types/cardano.ts";
 import type { GateSessionInfo } from "../../packages/shared-types/gate-session.ts";
 import { revokeGateSessionApi, setCsrfToken } from "../src/lib/api.ts";
-import { activateGateSession, admissionTicket, clearLegacyGateKeys, gateAdmissionNotice, renderGateQr, verifyActiveGateSession } from "../src/lib/cardano/gate-session.ts";
+import { activateGateSession, admissionTicket, clearLegacyGateKeys, copyGateQr, gateAdmissionNotice, gateClock, renderGateQr, verifyActiveGateSession } from "../src/lib/cardano/gate-session.ts";
 import type { ConnectedCardanoWallet } from "../src/lib/cardano/wallet.ts";
 import type { Pass } from "../src/lib/data.ts";
 
@@ -117,6 +117,24 @@ test("rotates the canonical QR at the slot boundary and stops at session expiry 
   await assert.rejects(renderGateQr(active, f.signal.signal, f.now), { name: "AbortError" });
 });
 
+test("clipboard gets only the currently displayed signed QR of a live session", async (t) => {
+  const f = fixture(t);
+  const active = await f.activate();
+  const first = await renderGateQr(active, f.signal.signal, f.now);
+  assert.ok(first);
+  const writes: string[] = [];
+  const copy = (qr: string) => copyGateQr(active, qr, f.signal.signal, async text => { writes.push(text); }, f.now);
+  await copy(first.qr);
+  await assert.rejects(copy(first.qr + " "), /QR changed/);
+  f.state.time += GATE_QR_SLOT_MS;
+  await assert.rejects(copy(first.qr), /QR changed/);
+  const next = await renderGateQr(active, f.signal.signal, f.now);
+  assert.ok(next);
+  await revokeGateSessionApi(eventId, active.info.gateSessionId);
+  await assert.rejects(copy(next.qr), /revoked/);
+  assert.deepEqual(writes, [first.qr]);
+});
+
 test("discards a signature that finishes after its QR slot closes", async (t) => {
   const f = fixture(t);
   const active = await f.activate();
@@ -159,6 +177,14 @@ test("explicit revocation, server logout and provider unavailable all fail close
   await assert.rejects(f.activate(), { status: 503 });
 });
 
+test("a listed General ticket cannot open a gate session even if the pass display is stale", () => {
+  const ticket = pass.chainTicket!;
+  const listed = { ...ticket, extra: { ...ticket.extra, status: "listed" as const, askPriceLovelace: 2_000_000 } };
+  assert.throws(() => admissionTicket({ ...pass, status: "listed" }, config, wallet), /active on-chain ticket/);
+  assert.throws(() => admissionTicket({ ...pass, chainTicket: listed }, config, wallet), /active on-chain ticket/);
+  assert.equal(admissionTicket(pass, config, wallet).assetNameHex, expectedAssetName);
+});
+
 test("rejects a fabricated pass, preview wallet, zero proof and a substituted session binding", async (t) => {
   const f = fixture(t);
   assert.throws(() => admissionTicket({ ...pass, chainTicket: undefined }, config, wallet), /active on-chain ticket/);
@@ -190,9 +216,28 @@ test("QR admission guidance uses the event time zone and the server's inclusive 
   const start = Date.parse(event.startsAt);
   const end = Date.parse(event.endsAt);
   assert.match(gateAdmissionNotice(event, start - 1)!, /opens on 20 Mar 2027.*19:00.*GMT\+5:30/);
+  const early = { ...event, admissionOpensAt: new Date(start - 3_600_000).toISOString() };
+  assert.match(gateAdmissionNotice(early, start - 3_600_001)!, /18:00/);
+  assert.equal(gateAdmissionNotice(early, start - 3_600_000), null);
+  assert.match(gateAdmissionNotice(early, end)!, /ended/);
   assert.equal(gateAdmissionNotice(event, start), null);
   assert.equal(gateAdmissionNotice(event, end - 1), null);
   assert.match(gateAdmissionNotice(event, end)!, /ended on 20 Mar 2027.*22:00/);
   assert.equal(gateAdmissionNotice({ ...event, startsAt: undefined }, start - 1), null);
   assert.match(gateAdmissionNotice({ ...event, timeZone: "invalid" }, start - 1)!, /13:30:00 GMT/);
+});
+
+test("the current gate slot tracks the API even when the browser clock is behind", async t => {
+  const f = fixture(t);
+  const active = await f.activate();
+  f.fetch.mock.mockImplementation(async () => Response.json({ status: "ok" }, {
+    headers: { "X-Portkey-Time": String(start + 1000) },
+  }));
+  t.mock.method(Date, "now", () => start - 84_000);
+  active.now = await gateClock(f.signal.signal);
+  const signed = await renderGateQr(active, f.signal.signal);
+  assert.equal(decodeGateQr(signed?.qr)?.timeSlot, start / GATE_QR_SLOT_MS);
+  assert.equal(signed?.expiresAtUnixMs, start + GATE_QR_SLOT_MS);
+  f.fetch.mock.mockImplementation(async () => Response.json({ status: "ok" }));
+  await assert.rejects(gateClock(f.signal.signal), /synchronise/);
 });

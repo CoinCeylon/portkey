@@ -154,6 +154,8 @@ test('migration 012 preserves a version 11 registry database and creates an empt
   const path = f.app.db.prepare("SELECT file FROM pragma_database_list WHERE name = 'main'").get()?.file;
   assert.ok(typeof path === 'string');
   f.app.db.exec(`
+    DROP VIEW gate_windows;
+    DROP TABLE gate_openings;
     DROP TABLE event_registration_jobs;
     ALTER TABLE events DROP COLUMN poster;
     ALTER TABLE events DROP COLUMN doors_note;

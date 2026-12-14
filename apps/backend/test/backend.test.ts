@@ -398,7 +398,10 @@ test('invalid dates, prices, supplies, policy flags and tier configurations are 
 
 test('health and readiness, origin policy, and logging exclude private request fields', async (t) => {
   const api = await fixture(t);
-  assert.equal((await api.request('/health')).status, 200);
+  const health = await api.request('/health');
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get('x-portkey-time'), String(windowStart));
+  assert.equal(health.headers.get('cache-control'), 'no-store');
   assert.equal((await api.request('/ready')).status, 200);
   const denied = await api.request('/auth/otp/request', { method: 'POST', body: { email },
     headers: { Origin: 'https://untrusted.example.test' } });
@@ -457,7 +460,7 @@ test('SQLite applies migrations once, persists accounts and events, and enforces
 
     const reopened = openDatabase(file);
     try {
-      assert.deepEqual(reopened.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+      assert.deepEqual(reopened.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
       assert.equal(reopened.prepare('SELECT email FROM users WHERE id = ?').get(owner.account.id)?.email, hostEmail);
       assert.equal(reopened.prepare('SELECT owner_id FROM events WHERE id = ?').get(event.id)?.owner_id, owner.account.id);
       assert.ok(reopened.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'event_staff_user_role'").get());

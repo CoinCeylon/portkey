@@ -14,8 +14,8 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const legacyPrefix = "portkey.gate.session.v1:";
 
 // Only a hint for the attendee. The server checks admission again on each request.
-export function gateAdmissionNotice(event: Pick<EventItem, "startsAt" | "endsAt" | "timeZone">, now: number) {
-  const start = Date.parse(event.startsAt ?? "");
+export function gateAdmissionNotice(event: Pick<EventItem, "startsAt" | "admissionOpensAt" | "endsAt" | "timeZone">, now: number) {
+  const start = Date.parse(event.admissionOpensAt ?? event.startsAt ?? "");
   const end = Date.parse(event.endsAt ?? "");
   if (!(start < end) || (now >= start && now < end)) return null;
   const opening = now < start;
@@ -37,7 +37,24 @@ export function gateAdmissionNotice(event: Pick<EventItem, "startsAt" | "endsAt"
 type GateWallet = Pick<Cip30RawApi, "getChangeAddress" | "getNetworkId" | "signData">;
 type GateSessionBinding = { ticket: CardanoTicketIdentity; eventId: string; tierId: string; temporaryPublicKey: string };
 
+// The browser and the API can have different wall clocks. Use a fresh
+// same-origin time sample and monotonic elapsed time for this session only.
+export async function gateClock(signal: AbortSignal) {
+  const start = performance.now();
+  const response = await fetch("/api/v1/health", {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(3_000)]), cache: "no-store", redirect: "error",
+  });
+  const end = performance.now();
+  const server = Number(response.headers.get("X-Portkey-Time"));
+  if (!response.ok || !Number.isSafeInteger(server) || server <= 0 || end - start > 2_000) {
+    throw new Error("Could not synchronise gate time. Check the API connection and try again.");
+  }
+  const midpoint = (start + end) / 2;
+  return () => Math.floor(server + performance.now() - midpoint);
+}
+
 export type ActiveGateSession = {
+  now: () => number;
   info: GateSessionInfo;
   privateKey: CryptoKey;
   wallet: GateWallet;
@@ -102,8 +119,9 @@ export async function activateGateSession(params: {
   pass: Pass; config: CardanoPublicConfig; connected: ConnectedCardanoWallet;
   openWallet: () => Promise<GateWallet>; signal: AbortSignal; now?: () => number;
 }): Promise<ActiveGateSession> {
-  const { pass, config, connected, openWallet, signal, now = Date.now } = params;
+  const { pass, config, connected, openWallet, signal } = params;
   const ticket = admissionTicket(pass, config, connected);
+  const now = params.now ?? await gateClock(signal);
   const addressHex = connected.addressHex.toLowerCase();
   let pair: CryptoKeyPair;
   let temporaryPublicKey: string;
@@ -141,10 +159,10 @@ export async function activateGateSession(params: {
   const info = await activateGateSessionApi(eventId, { challengeId: challenge.challengeId, signature: proof.signature, key: proof.key }, signal);
   await checkWallet(wallet, addressHex, signal);
   verifySession(info, { ticket, eventId, tierId, temporaryPublicKey }, now());
-  return { info, privateKey: pair.privateKey, wallet, addressHex };
+  return { info, privateKey: pair.privateKey, wallet, addressHex, now };
 }
 
-export async function verifyActiveGateSession(active: ActiveGateSession, signal: AbortSignal, now = Date.now) {
+export async function verifyActiveGateSession(active: ActiveGateSession, signal: AbortSignal, now = active.now) {
   const expected = active.info;
   const [info] = await Promise.all([
     getGateSessionApi(expected.eventId, expected.gateSessionId, signal),
@@ -156,9 +174,22 @@ export async function verifyActiveGateSession(active: ActiveGateSession, signal:
   return verifySession(info, expected, now());
 }
 
-export async function renderGateQr(active: ActiveGateSession, signal: AbortSignal, now = Date.now) {
+export async function renderGateQr(active: ActiveGateSession, signal: AbortSignal, now = active.now) {
   signal.throwIfAborted();
   const result = await signGateQr(active.info, active.privateKey, now);
   signal.throwIfAborted();
   return result && result.expiresAtUnixMs > now() ? result : null;
+}
+
+// Ed25519 signing is deterministic. Only copy the displayed payload if it
+// still matches this session's signed slot after the wallet and server checks.
+export async function copyGateQr(active: ActiveGateSession, displayed: string, signal: AbortSignal,
+  write: (text: string) => Promise<void>, now = active.now) {
+  await verifyActiveGateSession(active, signal, now);
+  const current = await renderGateQr(active, signal, now);
+  signal.throwIfAborted();
+  if (!current || current.qr !== displayed || current.expiresAtUnixMs <= now()) {
+    throw new Error("The QR changed. Copy the current code.");
+  }
+  await write(current.qr);
 }

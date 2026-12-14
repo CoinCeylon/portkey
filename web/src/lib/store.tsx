@@ -198,6 +198,7 @@ function mapBackendEvent(ev: BackendEvent, owner: { id: string; name: string; em
     shortTitle: ev.title.slice(0, 24),
     dateLabel: formatIsoDateLabel(ev.startsAt, ev.timeZone),
     startsAt: ev.startsAt,
+    admissionOpensAt: ev.admissionOpensAt,
     endsAt: ev.endsAt,
     venue: ev.venue,
     city: ev.city,

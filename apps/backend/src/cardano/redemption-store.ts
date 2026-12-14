@@ -17,7 +17,7 @@ export function createRedemptionStore(db: DatabaseSync, now: () => number) {
     SELECT e.starts_at, e.ends_at, r.state, r.prepared_tx_id, r.submission_ref, r.valid_until, r.lease_until
     FROM gate_redemptions r
     JOIN gate_checkins c ON c.id = r.check_in_id
-    JOIN events e ON e.id = c.event_id
+    JOIN gate_windows e ON e.id = c.event_id
     JOIN ticket_tiers t ON t.id = c.tier_id AND t.event_id = e.id
     WHERE r.attempt_id = ? AND c.id = ? AND r.lease_token = ? AND r.lease_until > ?
       AND c.destination_genesis_hash = ? AND c.policy_id = ? AND c.asset_name_hex = ?
@@ -26,7 +26,7 @@ export function createRedemptionStore(db: DatabaseSync, now: () => number) {
   `);
   const read = db.prepare('SELECT * FROM cardano_redemption_transactions WHERE attempt_id = ? AND check_in_id = ?');
   const admissionQuery = db.prepare(`
-    SELECT e.starts_at, e.ends_at FROM gate_checkins c JOIN events e ON e.id = c.event_id
+    SELECT e.starts_at, e.ends_at FROM gate_checkins c JOIN gate_windows e ON e.id = c.event_id
     WHERE c.id = ? AND e.id = ? AND c.tier_id = ?
   `);
   function admissionOpen(binding: RedemptionBinding) {

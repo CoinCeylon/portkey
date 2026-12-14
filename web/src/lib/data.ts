@@ -76,6 +76,7 @@ export type EventItem = {
   timeZone?: string;
   settingsFrozen?: boolean;
   startsAt?: string;
+  admissionOpensAt?: string;
   endsAt?: string;
   venue: string;
   city: string;

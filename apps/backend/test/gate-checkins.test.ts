@@ -67,6 +67,33 @@ for (const student of [false, true]) {
   });
 }
 
+test('early doors allow a verified scan for one confirmed event without changing its signed schedule', async t => {
+  const f = await gateQrFixture(t, { student: true });
+  const { db } = f.app;
+  const startsAt = new Date(eventTime + 3_600_000).toISOString();
+  const admissionOpensAt = new Date(eventTime).toISOString();
+  assert.equal((await f.app.request('PATCH', f.base, f.owner, { startsAt })).status, 200);
+  db.prepare(`INSERT INTO event_registration_jobs(event_id,owner_id,address_hex,organizer_pkh,settings_hash,
+    needs_midnight,phase,next_attempt_at,created_at,updated_at) VALUES (?,?,?,?,?,1,'requested',?,?,?)`)
+    .run(f.event.id, f.userId(f.owner), '60' + '54'.repeat(28), '54'.repeat(28), 'af'.repeat(32), eventTime, eventTime, eventTime);
+  db.prepare('INSERT INTO gate_openings VALUES (?,?)').run(f.event.id, admissionOpensAt);
+  const read = async () => (await f.app.request<{ startsAt: string; admissionOpensAt?: string }>('GET', f.base, f.owner)).data;
+  assert.equal((await read()).admissionOpensAt, undefined);
+  db.prepare("UPDATE event_registration_jobs SET phase='confirmed' WHERE event_id=?").run(f.event.id);
+  assert.equal((await read()).admissionOpensAt, admissionOpensAt);
+  assert.equal((await read()).startsAt, startsAt);
+  assert.equal((await f.app.request('PATCH', f.base, f.owner, { admissionOpensAt })).status, 400);
+  assert.equal((await f.app.request('PATCH', f.base, f.owner, { startsAt: admissionOpensAt })).status, 409);
+  const other = await f.app.createEvent(f.owner, 'Other event');
+  assert.equal(db.prepare('SELECT starts_at FROM gate_windows WHERE id=?').get(other.id)?.starts_at, '2027-01-02T10:00:00.000Z');
+  f.grant();
+  const qr = await f.render(await f.activate());
+  assert.equal((await f.scan(qr)).data.state, 'verified_not_admitted');
+  pending(await reserve(f.app, f.base, qr, f.scanner));
+  assert.equal((await reserve(f.app, f.base, qr, f.scanner)).data.state, 'reservation_exists');
+  assert.equal(count(f.app), 1);
+});
+
 test('same code, later slot and replacement session all recover the original reservation', async (t) => {
   const f = await gateQrFixture(t);
   f.grant();

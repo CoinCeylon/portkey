@@ -5,7 +5,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GATE_QR_SLOT_MS } from "@sdk/gate-qr.ts";
 import { revokeGateSessionApi } from "@/lib/api";
-import { activateGateSession, gateAdmissionNotice, renderGateQr, verifyActiveGateSession, type ActiveGateSession } from "@/lib/cardano/gate-session";
+import { activateGateSession, copyGateQr, gateAdmissionNotice, renderGateQr, verifyActiveGateSession, type ActiveGateSession } from "@/lib/cardano/gate-session";
 import { openCip30Wallet } from "@/lib/cardano/wallet";
 import type { EventItem, Pass } from "@/lib/data";
 import { useStore } from "@/lib/store";
@@ -19,7 +19,7 @@ export function GateQrModal({ pass, event, onClose }: ModalProps) {
   const scope = JSON.stringify([backendAccountId, session?.role, wallet?.id, wallet?.addressHex, wallet?.pkh,
     wallet?.isLive, wallet?.wrongNetwork, cardanoConfig?.enabled, cardanoConfig?.destinationGenesisHash,
     cardanoConfig?.policyId, pass.assetId, pass.eventId, pass.tierId, pass.status, pass.chainTicket?.extra?.status,
-    event.startsAt, event.endsAt]);
+    event.startsAt, event.admissionOpensAt, event.endsAt]);
   return <GateQrDialog key={scope} pass={pass} event={event} onClose={onClose} />;
 }
 
@@ -33,7 +33,7 @@ function GateQrDialog({ pass, event, onClose }: { pass: Pass; event: EventItem; 
   const notice = gateAdmissionNotice(event, now);
   useEffect(() => {
     const refresh = () => setNow(Date.now());
-    const boundary = [Date.parse(event.startsAt ?? ""), Date.parse(event.endsAt ?? "")].find(time => time > now);
+    const boundary = [Date.parse(event.admissionOpensAt ?? event.startsAt ?? ""), Date.parse(event.endsAt ?? "")].find(time => time > now);
     if (boundary === undefined) return;
     const timer = window.setTimeout(refresh, Math.min(2_147_483_647, Math.max(0, boundary - Date.now())));
     window.addEventListener("focus", refresh);
@@ -41,7 +41,7 @@ function GateQrDialog({ pass, event, onClose }: { pass: Pass; event: EventItem; 
       window.clearTimeout(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [event.startsAt, event.endsAt, now]);
+  }, [event.startsAt, event.admissionOpensAt, event.endsAt, now]);
   const blocked = session?.role !== "attendee" || !backendAccountId ? "Sign in to your attendee account to activate this ticket."
     : !wallet?.isLive || wallet.wrongNetwork ? "Connect the ticket holder’s Cardano Preprod wallet."
     : !cardanoConfig?.enabled ? "The Cardano gate service is unavailable." : null;
@@ -153,6 +153,26 @@ function GateQrDialog({ pass, event, onClose }: { pass: Pass; event: EventItem; 
 
 function RotatingGateQr({ active, onEnd }: { active: ActiveGateSession; onEnd: (reason: string) => void }) {
   const [display, setDisplay] = useState<{ qr: string; seconds: number } | null>(null);
+  const [copyStatus, setCopyStatus] = useState("");
+  const copyRequest = useRef<AbortController | null>(null);
+
+  async function copy() {
+    if (!display || copyRequest.current || document.hidden) return;
+    const request = new AbortController();
+    copyRequest.current = request;
+    setCopyStatus("Checking QR…");
+    try {
+      await copyGateQr(active, display.qr, AbortSignal.any([request.signal, AbortSignal.timeout(3_500)]), text => {
+        if (document.hidden || !document.hasFocus()) throw new Error();
+        return navigator.clipboard.writeText(text);
+      });
+      if (!request.signal.aborted) setCopyStatus("Copied. Paste at the gate before the code changes.");
+    } catch {
+      if (!request.signal.aborted) setCopyStatus("Could not copy. Check clipboard permission and try a fresh QR.");
+    } finally {
+      if (copyRequest.current === request) copyRequest.current = null;
+    }
+  }
 
   useEffect(() => {
     const lifetime = new AbortController();
@@ -165,7 +185,13 @@ function RotatingGateQr({ active, onEnd }: { active: ActiveGateSession; onEnd: (
     let signing = false;
     let qr: Awaited<ReturnType<typeof renderGateQr>> = null;
 
-    function clearQr() { generation++; qr = null; setDisplay(null); }
+    function clearQr() {
+      generation++;
+      qr = null;
+      copyRequest.current?.abort();
+      setCopyStatus("");
+      setDisplay(null);
+    }
     function end(reason: string) {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
@@ -176,7 +202,7 @@ function RotatingGateQr({ active, onEnd }: { active: ActiveGateSession; onEnd: (
 
     function tick() {
       if (lifetime.signal.aborted) return;
-      const now = Date.now();
+      const now = active.now();
       if (now >= active.info.expiresAtUnixMs) return end("The gate session expired. Activate a new QR.");
       if (qr && (now >= qr.expiresAtUnixMs || !verified || document.hidden)) clearQr();
       if (qr) setDisplay({ qr: qr.qr, seconds: Math.ceil((qr.expiresAtUnixMs - now) / 1000) });
@@ -185,11 +211,11 @@ function RotatingGateQr({ active, onEnd }: { active: ActiveGateSession; onEnd: (
         const revision = generation;
         void renderGateQr(active, lifetime.signal).then((signed) => {
           if (lifetime.signal.aborted || revision !== generation || !verified || document.hidden ||
-              !signed || signed.expiresAtUnixMs <= Date.now()) return;
+              !signed || signed.expiresAtUnixMs <= active.now()) return;
           qr = signed;
-          setDisplay({ qr: signed.qr, seconds: Math.ceil((signed.expiresAtUnixMs - Date.now()) / 1000) });
+          setDisplay({ qr: signed.qr, seconds: Math.ceil((signed.expiresAtUnixMs - active.now()) / 1000) });
           window.clearTimeout(timer);
-          timer = window.setTimeout(tick, Math.max(0, Math.min(250, signed.expiresAtUnixMs - Date.now())));
+          timer = window.setTimeout(tick, Math.max(0, Math.min(250, signed.expiresAtUnixMs - active.now())));
         }).catch(() => end("Could not sign a fresh gate QR. Activate the session again.")).finally(() => { signing = false; });
       }
       timer = window.setTimeout(tick, Math.max(0, Math.min(250, (qr?.expiresAtUnixMs ?? active.info.expiresAtUnixMs) - now)));
@@ -231,6 +257,7 @@ function RotatingGateQr({ active, onEnd }: { active: ActiveGateSession; onEnd: (
     checkTimer = window.setTimeout(() => void check(), 5_000);
     return () => {
       lifetime.abort();
+      copyRequest.current?.abort();
       checking?.abort();
       window.clearTimeout(timer);
       window.clearTimeout(checkTimer);
@@ -263,7 +290,10 @@ function RotatingGateQr({ active, onEnd }: { active: ActiveGateSession; onEnd: (
           <span className="type-data text-ink-primary">{display ? `QR valid for ${display.seconds}s` : "Verifying session"}</span>
           <span className="type-micro text-ink-secondary">Session ends {new Date(active.info.expiresAtUnixMs).toLocaleTimeString()}</span>
         </div>
-        <p className="type-body mt-3 text-center text-ink-secondary">A copy can be scanned while valid. Each ticket allows one reservation.</p>
+        <Button className="mt-3" block variant="outline" disabled={!display} onClick={() => void copy()}>Copy QR payload</Button>
+        <p role="status" className="type-body mt-2 text-center text-ink-secondary">
+          {copyStatus || "Only share with gate staff. A copy can be scanned while valid."}
+        </p>
       </div>
     </>
   );

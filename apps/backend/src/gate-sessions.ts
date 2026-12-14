@@ -96,13 +96,13 @@ export function createGateSessions(db: DatabaseSync, now: () => number, options?
   const route = config.success ? config.data : undefined;
   const provider = options?.ownershipProvider;
   const challenges = createWalletChallenges(db, now);
-  const event = db.prepare('SELECT starts_at, ends_at FROM events WHERE id = ?');
+  const event = db.prepare('SELECT starts_at, ends_at FROM gate_windows WHERE id = ?');
   const tier = db.prepare('SELECT 1 FROM ticket_tiers WHERE id = ? AND event_id = ?');
   const login = db.prepare('SELECT expires_at FROM sessions WHERE token_hash = ? AND user_id = ? AND expires_at > ?');
   const joined = `
     SELECT g.*, s.user_id, s.expires_at AS login_expiry, e.starts_at, e.ends_at
     FROM gate_sessions g JOIN sessions s ON s.token_hash = g.session_hash
-    JOIN events e ON e.id = g.event_id
+    JOIN gate_windows e ON e.id = g.event_id
     JOIN ticket_tiers t ON t.id = g.tier_id AND t.event_id = e.id
   `;
   const byId = db.prepare(`${joined} WHERE g.id = ? AND g.event_id = ?`);
