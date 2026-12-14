@@ -111,7 +111,7 @@ export function createCardanoRegistry(db: DatabaseSync, config: CardanoConfig, p
       if (result.state === 'confirmed' && prior?.tx_hash && result.onChain.txHash !== prior.tx_hash) {
         const expectedTx = prior.tx_hash;
         if (!client) throw new Error('Cardano transaction evidence is unavailable');
-        const initial = await withCardanoDeadline(() => client.fetchTxInfo(expectedTx));
+        const initial = await withCardanoDeadline(() => client.fetchTxInfo(expectedTx), 4_000);
         if (initial.state !== 'confirmed') return { state: 'conflict' } as const;
       }
       return result;

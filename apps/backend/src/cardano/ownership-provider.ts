@@ -1,3 +1,4 @@
+import { CARDANO_PREPROD_CONFIRMATION_DEPTH } from '../../../../packages/shared-types/cardano.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { cst, deserializeDatum } from '@meshsdk/core';
 import { z } from 'zod';
@@ -81,6 +82,9 @@ export function createCardanoTicketReader(
     const registry = await readRegistryAt(evidence, { policyId, scriptAddress }, data.eventId, expected, point, deadline);
     if (registry.state !== 'confirmed') return unavailable;
 
+    // A delist or secondary purchase can be newer than the registry itself.
+    if (data.status === 'active' && outputs.some(output =>
+      point.height - output.block_height + 1 < CARDANO_PREPROD_CONFIRMATION_DEPTH)) return unavailable;
     const ownerPaymentKeyHash = cardanoOutputPaymentKey(userOutput.address);
     let status: Found['status'];
     switch (data.status) {

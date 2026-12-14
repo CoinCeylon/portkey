@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { CARDANO_READ_DEADLINE_MS } from '../src/ticket-ownership.ts';
 import { CIP68_REF_PREFIX } from '../../../packages/sdk/cardano/blueprint.ts';
 import { signGateQr } from '../../../packages/sdk/gate-qr.ts';
 import type { GateSessionInfo } from '../../../packages/shared-types/gate-session.ts';
@@ -146,7 +147,18 @@ test('429, 5xx, malformed evidence, incomplete result and aborted fetches are un
   assert.ok(cancelled);
 });
 
-test('ownership reads time out even when the caller has no deadline', { timeout: 5_000 }, async (t) => {
+test('active ticket outputs newer than the confirmed registry must reach confirmation depth', async t => {
+  const f = await fixture(t);
+  for (const unit of [f.userUnit, f.refUnit]) {
+    const saved = f.state.assets.get(unit)!;
+    f.state.assets.set(unit, [{ ...saved[0], block: stableTip.hash, block_height: stableTip.height, block_time: stableTip.time }]);
+    assert.deepEqual(await f.read(), { state: 'unavailable' });
+    f.state.assets.set(unit, saved);
+  }
+  assert.equal((await f.read()).state, 'found');
+});
+
+test('ownership reads time out even when the caller has no deadline', { timeout: CARDANO_READ_DEADLINE_MS + 2_000 }, async (t) => {
   const f = await fixture(t);
   let failure: unknown;
   f.state.response = async (path, signal) => {
@@ -155,7 +167,7 @@ test('ownership reads time out even when the caller has no deadline', { timeout:
       signal.addEventListener('abort', () => { failure = signal.reason; reject(failure); }, { once: true });
     });
   };
-  const keepAlive = setTimeout(() => {}, 4_500);
+  const keepAlive = setTimeout(() => {}, CARDANO_READ_DEADLINE_MS + 1_000);
   try {
     assert.deepEqual(await f.read(), { state: 'unavailable' });
     assert.ok(failure instanceof DOMException);

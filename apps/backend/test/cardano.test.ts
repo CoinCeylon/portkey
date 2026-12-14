@@ -34,13 +34,25 @@ import { CARDANO_PREPROD_GENESIS_HASH, buildDemeterPreprodUrl, derivePortkeyScri
 import { cardanoRouteConflict, insertRoutePin } from '../src/purchase-route.ts';
 import type { CardanoChainClient } from '../src/cardano/queries.ts';
 import { createPreprodBlockfrostProvider, createSerialQueue } from '../src/cardano/relayer.ts';
-import type { CardanoServiceOptions } from '../src/cardano/routes.ts';
+import { checkPreprodAtStartup, type CardanoServiceOptions } from '../src/cardano/routes.ts';
 import { openDatabase } from '../src/db.ts';
 import type { Mailer } from '../src/mail.ts';
 import { purchaseFixture } from './support/purchase-fixture.ts';
 import type { EventRegistryData } from '../../../packages/shared-types/cardano.ts';
 
 const origin = 'http://localhost:3000';
+test('startup retries a transient genesis read once and fails closed on wrong network or repeated outage', async () => {
+  let calls = 0;
+  const offline = new TypeError('fetch failed', { cause: new Error('timeout') });
+  await checkPreprodAtStartup({ async assertPreprod() { if (++calls === 1) throw offline; } });
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(checkPreprodAtStartup({ async assertPreprod() { calls++; throw offline; } }), /fetch failed/);
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(checkPreprodAtStartup({ async assertPreprod() { calls++; throw Error('network mismatch'); } }), /network mismatch/);
+  assert.equal(calls, 1);
+});
 const blake2b256 = (data: Uint8Array) => blake2b(data, { dkLen: 32 });
 const byronGenesis = 'd4b8de7a11d929a323373cbab6c1a9bdc931beffff11db111cf9d57356ee1937';
 

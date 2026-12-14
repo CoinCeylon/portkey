@@ -77,6 +77,19 @@ export interface CardanoServiceOptions {
 
 export type PreparedCardanoService = CardanoServiceOptions & { evidence?: CardanoRedemptionEvidenceReader };
 
+// Startup is the only chance to enable the provider for this process. Give a
+// cold connection one more attempt, without retrying invalid genesis data.
+export async function checkPreprodAtStartup(evidence: Pick<CardanoEvidenceReader, 'assertPreprod'>) {
+  const check = (signal: AbortSignal) => evidence.assertPreprod(signal);
+  try {
+    await withCardanoDeadline(check, 3_000);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 503) &&
+        !(error instanceof TypeError && error.cause)) throw error;
+    await withCardanoDeadline(check, 8_000);
+  }
+}
+
 export async function prepareCardanoService(
   env: NodeJS.ProcessEnv,
   log: (event: string) => void,
@@ -101,7 +114,7 @@ export async function prepareCardanoService(
     const relayer = await createRelayerWallet(config.relayerMnemonicWords, provider);
     requireMatchingRelayer(config.relayerPkh, relayer.pkh);
     const evidence = createBlockfrostEvidence(providerSource);
-    await withCardanoDeadline((signal) => evidence.assertPreprod(signal));
+    await checkPreprodAtStartup(evidence);
     const client: CardanoChainClient = {
       fetchScriptUtxos: (address) => provider.fetchAddressUTxOs(address),
       fetchAddressUtxos: (address) => provider.fetchAddressUTxOs(address),
@@ -204,7 +217,7 @@ export function mountCardanoRoutes(
     const explorerUrl = buildExplorerTxUrl(cfg.explorerBaseUrl, hash);
     if (!client) throw new ApiError(503, 'CARDANO_PROVIDER_UNAVAILABLE', 'Cardano Preprod confirmation is unavailable');
     try {
-      const info = await withCardanoDeadline(() => client.fetchTxInfo(hash));
+      const info = await withCardanoDeadline(() => client.fetchTxInfo(hash), 4_000);
       return res.json({ ...info, txHash: hash, confirmed: info.state === 'confirmed', explorerUrl });
     } catch {
       throw new ApiError(503, 'CARDANO_CONFIRMATION_UNAVAILABLE', 'Cardano Preprod confirmation is unavailable');

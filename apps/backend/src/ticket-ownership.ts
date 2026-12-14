@@ -6,7 +6,10 @@ import { ApiError } from './http.ts';
 export const genesisHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
 export const policyIdSchema = z.string().regex(/^[0-9a-f]{56}$/);
 export const assetNameSchema = z.string().regex(/^(?:[0-9a-f]{2}){0,32}$/);
-export const CARDANO_READ_DEADLINE_MS = 3_000;
+// Stable reads include network identity, both tips, asset UTxOs and canonical
+// blocks. Still bounded by the scanner request and redemption lease. This
+// changes only the I/O timeout, never the age of acceptable evidence.
+export const CARDANO_READ_DEADLINE_MS = 8_000;
 export const ticketRouteSchema = z.strictObject({ destinationGenesisHash: genesisHashSchema, policyId: policyIdSchema });
 export const ticketSchema = ticketRouteSchema.extend({ assetNameHex: assetNameSchema });
 export const pointSchema = z.strictObject({
