@@ -7,8 +7,9 @@ import { GATE_QR_MAX_BYTES } from "@sdk/gate-qr.ts";
 import type { GateCheckInInfo } from "@shared/gate-checkin.ts";
 import { Button, SelectMenu } from "@/components/ui";
 import { ApiClientError } from "@/lib/api";
+import { gateClock } from "@/lib/cardano/gate-session";
 import { checkInError, checkInLabel, createReservationRequest, isAmbiguousReservation, loadCheckInRecovery, pollCheckIn,
-  rememberCheckIn, reserveCheckIn, saveCheckInRecovery, type Recovery, type ScannerScope } from "@/lib/gate-check-in";
+  pastedQrExpiry, pastedQrSeconds, rememberCheckIn, reserveCheckIn, saveCheckInRecovery, type Recovery, type ScannerScope } from "@/lib/gate-check-in";
 
 function recoveryStorage() {
   try { return window.localStorage; } catch { return undefined; }
@@ -28,6 +29,10 @@ export function GateScanner({ scope, redemptionEnabled }: { scope: ScannerScope;
   const [pollNotice, setPollNotice] = useState<string | null>(null);
   const [storageWarning, setStorageWarning] = useState(false);
   const [manual, setManual] = useState("");
+  const expiry = pastedQrExpiry(manual, eventId);
+  const [timing, setTiming] = useState<{ expiry: number; seconds: number | null } | null>(null);
+  const checkingTime = expiry !== null && timing?.expiry !== expiry;
+  const seconds = timing?.expiry === expiry ? timing.seconds : null;
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -37,6 +42,35 @@ export function GateScanner({ scope, redemptionEnabled }: { scope: ScannerScope;
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => () => request.cancel(), [request]);
+
+  useEffect(() => {
+    if (expiry === null) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    void gateClock(controller.signal).then(now => {
+      const tick = () => {
+        if (controller.signal.aborted) return;
+        const time = now();
+        const seconds = pastedQrSeconds(expiry, time);
+        setTiming({ expiry, seconds });
+        if (seconds > 0) timer = window.setTimeout(tick, expiry - time - (seconds - 1) * 1000);
+      };
+      tick();
+    }).catch(() => {
+      // If time sampling fails, leave the authoritative check to the scanner API.
+      if (!controller.signal.aborted) setTiming({ expiry, seconds: null });
+    });
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [expiry]);
+
+  function replaceManual(text: string) {
+    if (pastedQrExpiry(text, eventId) !== expiry) setTiming(null);
+    setManual(text);
+    setNotice(null);
+  }
 
   const saveRecovery = useCallback((next: Recovery) => {
     recoveryRef.current = next;
@@ -70,6 +104,9 @@ export function GateScanner({ scope, redemptionEnabled }: { scope: ScannerScope;
       } catch (error) {
         if (lifetime.aborted) return;
         if (!isAmbiguousReservation(error)) saveRecovery(rememberCheckIn(recoveryRef.current));
+        if (error instanceof ApiClientError && error.code === "GATE_QR_EXPIRED") {
+          setManual(previous => previous === raw ? "" : previous);
+        }
         setNotice(checkInError(error));
       } finally {
         if (!lifetime.aborted) setSubmitting(false);
@@ -200,11 +237,30 @@ export function GateScanner({ scope, redemptionEnabled }: { scope: ScannerScope;
       </div>
       {cameraError && <p role="status" className="type-body text-[13px] text-ink-secondary">{cameraError}</p>}
 
-      <form className="w-full rounded-control border border-subtle bg-surface p-4" onSubmit={(e) => { e.preventDefault(); submit(manual); }}>
+      <form className="w-full rounded-control border border-subtle bg-surface p-4" onSubmit={(e) => {
+        e.preventDefault();
+        if (expiry !== null && !checkingTime && seconds !== 0) submit(manual);
+      }}>
         <label className="type-button block" htmlFor="gate-qr-text">Paste QR text</label>
-        <textarea id="gate-qr-text" rows={2} maxLength={GATE_QR_MAX_BYTES + 1} value={manual} onChange={(e) => setManual(e.target.value)}
+        <textarea id="gate-qr-text" rows={2} maxLength={GATE_QR_MAX_BYTES + 1} value={manual} disabled={submitting}
+          onChange={e => replaceManual(e.target.value)}
+          onPaste={e => {
+            e.preventDefault();
+            replaceManual(e.clipboardData.getData("text/plain").slice(0, GATE_QR_MAX_BYTES + 1));
+          }}
           autoComplete="off" spellCheck={false} className="mt-2 w-full rounded-control border border-field bg-canvas p-2 font-mono text-[13px] text-ink-primary focus:border-strong" />
-        <Button type="submit" disabled={submitting || !manual} className="mt-2">{submitting ? "Reserving…" : "Reserve check-in"}</Button>
+        {manual && !submitting && (
+          <p className={`type-body mt-2 text-[13px] ${expiry === null || seconds === 0 ? "text-status-red" : "text-ink-secondary"}`}>
+            {expiry === null ? "Paste the complete Portkey QR for this event."
+              : checkingTime ? "Checking QR time…"
+              : seconds === 0 ? "This copy expired. Copy the new QR from the pass and paste it here."
+              : seconds === null ? "The server will check expiry when you submit."
+              : `This copy expires in ${seconds}s.${seconds <= 10 ? " Use a fresh copy to allow time for verification." : ""}`}
+          </p>
+        )}
+        <Button type="submit" disabled={submitting || expiry === null || checkingTime || seconds === 0} className="mt-2">
+          {submitting ? "Reserving…" : "Reserve check-in"}
+        </Button>
       </form>
 
       {(notice || recovery.uncertain || duplicate || tracking) && (

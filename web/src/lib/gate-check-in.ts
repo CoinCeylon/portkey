@@ -1,4 +1,4 @@
-import { GATE_QR_MAX_BYTES } from "../../../packages/sdk/gate-qr.ts";
+import { decodeGateQr, GATE_QR_MAX_BYTES } from "../../../packages/sdk/gate-qr.ts";
 import { CARDANO_PREPROD_CONFIRMATION_DEPTH } from "../../../packages/shared-types/cardano.ts";
 import type { GateCheckInInfo, GateRedemptionState } from "../../../packages/shared-types/gate-checkin.ts";
 import { ApiClientError, getGateCheckInApi, reserveGateCheckInApi } from "./api.ts";
@@ -8,6 +8,17 @@ export type Recovery = { ids: string[]; uncertain: boolean };
 const checkInId = /^[0-9a-f]{64}$/;
 const scopeKey = (scope: ScannerScope) => `portkey.gate.check-ins.v1:${JSON.stringify([scope.accountId, scope.eventId, scope.gate])}`;
 const maxSaved = 12;
+
+// A pasted code is a snapshot. Its countdown is only a hint. The API checks
+// the signature, time and current ownership again before reserving a ticket.
+export function pastedQrExpiry(text: string, eventId: string) {
+  const qr = decodeGateQr(text);
+  return qr?.eventId === eventId ? qr.expiresAtUnixMs : null;
+}
+
+export function pastedQrSeconds(expiresAt: number, now: number) {
+  return Math.max(0, Math.ceil((expiresAt - now) / 1000));
+}
 
 export function loadCheckInRecovery(storage: Pick<Storage, "getItem"> | undefined, scope: ScannerScope): Recovery {
   try {

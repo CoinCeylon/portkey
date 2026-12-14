@@ -4,7 +4,7 @@ import vector from "../../tests/gate-qr-v1.fixture.json" with { type: "json" };
 import type { GateCheckInInfo } from "../../packages/shared-types/gate-checkin.ts";
 import { getScannerAssignmentsApi, setCsrfToken } from "../src/lib/api.ts";
 import { checkInError, checkInLabel, createReservationRequest, isAmbiguousReservation, isTerminalCheckIn, loadCheckInRecovery,
-  pollCheckIn, rememberCheckIn, reserveCheckIn, saveCheckInRecovery } from "../src/lib/gate-check-in.ts";
+  pastedQrExpiry, pastedQrSeconds, pollCheckIn, rememberCheckIn, reserveCheckIn, saveCheckInRecovery } from "../src/lib/gate-check-in.ts";
 
 const scope = { accountId: "scanner-account", eventId: "a18cf5b5-3a7d-4006-a09f-e66174cec635", gate: "door-b" };
 const path = `/api/v1/events/${scope.eventId}/check-ins`;
@@ -26,6 +26,17 @@ function useFetch(t: TestContext, reply: (url: string, init?: RequestInit) => Re
     return reply(url, init);
   });
 }
+
+test("the pasted copy expires independently of the attendee's next QR and must match the scanner event", () => {
+  const expiry = pastedQrExpiry(vector.qr, scope.eventId);
+  assert.equal(expiry, 1_798_884_330_000);
+  assert.equal(pastedQrSeconds(expiry, expiry - 13_000), 13);
+  assert.equal(pastedQrSeconds(expiry, expiry - 1), 1);
+  assert.equal(pastedQrSeconds(expiry, expiry), 0);
+  assert.equal(pastedQrSeconds(expiry, expiry + 30_000), 0);
+  assert.equal(pastedQrExpiry(vector.qr, "other-event"), null);
+  assert.equal(pastedQrExpiry(vector.qr + vector.qr, scope.eventId), null);
+});
 
 test("submits exact signed QR to the scoped reservation endpoint and handles 202 as pending", async (t) => {
   const fetch = useFetch(t, (_url, init) => {
