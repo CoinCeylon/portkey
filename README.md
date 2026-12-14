@@ -1,6 +1,10 @@
 # Portkey
 
-> **[UniHack 2026 Demo Video](https://drive.google.com/drive/folders/1fEayuRf-LMHwRoetvWtxnB6nL_k6S1HP)** · Google Drive · [Demo walkthrough](#demonstration)
+## 🎬 UniHack 2026 Demo Video — Team fih_portkey
+
+**[▶ Watch the Portkey demo on Google Drive](https://drive.google.com/drive/folders/1fEayuRf-LMHwRoetvWtxnB6nL_k6S1HP)**
+
+---
 
 Portkey lets students prove eligibility for a discounted ticket without publishing their university email address. **Midnight** verifies eligibility and limits each credential to one discounted claim per event. **Cardano** records ticket ownership, payments and resale. At the gate, staff scan a rotating QR and check current ownership.
 
@@ -338,7 +342,7 @@ The automated suite covers transaction construction, registration recovery, cred
 
 ## Team and license
 
-**Team Portkey · University of Peradeniya**
+**Team fih_portkey · University of Peradeniya**
 
 Built for UniHack 2026 to demonstrate how privacy-preserving verification and programmable digital ownership can address a practical campus problem.
 
